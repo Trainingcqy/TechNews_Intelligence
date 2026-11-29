@@ -42,23 +42,23 @@ class _Conn:
         pass
 
 
-def _patch(monkeypatch, *, candidates=(), members=None, browse=()):
+def _patch(monkeypatch, *, candidates=(), members=None, browse=None):
     calls = {}
 
     def lookup(query, **kwargs):
         calls["lookup"] = kwargs
         return list(candidates)
 
-    def browse_story_ids(cur, **kwargs):
+    def browse_stories(cur, **kwargs):
         calls["browse"] = kwargs
-        return list(browse)
+        return dict(browse or {})
 
     def fetch_story_members(cur, story_ids):
         calls["members"] = list(story_ids)
         return {sid: group for sid, group in (members or {}).items() if sid in story_ids}
 
     monkeypatch.setattr(search, "lookup_candidates_by_query", lookup)
-    monkeypatch.setattr(search, "browse_story_ids", browse_story_ids)
+    monkeypatch.setattr(search, "browse_stories", browse_stories)
     monkeypatch.setattr(search, "fetch_story_members", fetch_story_members)
     monkeypatch.setattr(search, "get_conn", _Conn)
     monkeypatch.setattr(search, "put_conn", lambda conn: None)
@@ -100,7 +100,8 @@ def test_importance_query_puts_multi_source_stories_about_it_first_then_fills_by
     official3 = _article(30, 3, publisher_kind="official")
     media5, official5 = _article(50, 5), _article(51, 5, publisher_kind="official")
     calls = _patch(monkeypatch, candidates=[_candidate(a, 0.1) for a in (a3, a1, a2, a4)],
-                   members={1: [a1], 2: [a2], 3: [a3, official3], 4: [a4], 5: [media5, official5]}, browse=[5, 3])
+                   members={1: [a1], 2: [a2], 3: [a3, official3], 4: [a4], 5: [media5, official5]},
+                   browse={5: [50, 51], 3: [30]})
 
     result = _search("Nvidia", sort="importance", limit=4)
 
@@ -139,7 +140,7 @@ def test_weak_match_uses_the_first_candidate(monkeypatch, scores, weak):
 
 def test_no_query_browses_event_kinds_by_default_and_picks_lead(monkeypatch):
     media, official = _article(1, 4, day=1), _article(2, 4, day=2, publisher_kind="official")
-    calls = _patch(monkeypatch, members={4: [media, official]}, browse=[4])
+    calls = _patch(monkeypatch, members={4: [media, official]}, browse={4: [1, 2]})
 
     result = _search(None, sort="importance")
 
@@ -171,35 +172,34 @@ def test_filters_reach_lookup_and_browse(monkeypatch, query):
         assert (calls["lookup"]["seen_after"], calls["lookup"]["exclude_url_keys"]) == (None, ())
 
 
-def test_with_filters_the_browsed_lead_comes_from_passing_members_and_the_rest_uses_all(monkeypatch):
-    excluded = _article(1, 4, day=1, publisher_kind="official")
-    seen_at_cutoff = _article(2, 4, day=2, publisher_kind="official", first_seen_at=_at(5))
-    passing = _article(3, 4, day=3, first_seen_at=_at(6))
-    _patch(monkeypatch, members={4: [excluded, seen_at_cutoff, passing]}, browse=[4])
+def test_semantic_recall_is_on_by_default_and_the_flag_reaches_lookup(monkeypatch):
+    calls = _patch(monkeypatch)
 
-    hit = _search(None, sort="importance", seen_after=_at(5), exclude_url_keys={"x.com/1"}).hits[0]
+    _search("x")
+    assert calls["lookup"]["semantic"] is True
+
+    _search("x", semantic=False)
+    assert calls["lookup"]["semantic"] is False
+
+
+def test_the_browsed_lead_comes_from_passing_members_and_the_rest_uses_all(monkeypatch):
+    failing_official = _article(1, 4, day=1, publisher_kind="official")
+    failing = _article(2, 4, day=2, publisher_kind="official")
+    passing = _article(3, 4, day=3)
+    _patch(monkeypatch, members={4: [failing_official, failing, passing]}, browse={4: [3]})
+
+    hit = _search(None, sort="importance").hits[0]
 
     assert hit.lead.article_id == 3
     assert [a.article_id for a in hit.related] == [1, 2]
     assert (hit.stats.report_count, hit.stats.first_at) == (3, _at(1))
 
 
-@pytest.mark.parametrize("filters", [{"seen_after": _at(5)}, {"exclude_url_keys": {"x.com/2"}}],
-                         ids=["seen_after", "excluded"])
-def test_each_filter_alone_restricts_the_browsed_lead(monkeypatch, filters):
-    media = _article(1, 4, day=1, first_seen_at=_at(6))
-    official = _article(2, 4, day=2, publisher_kind="official", first_seen_at=_at(5))
-    _patch(monkeypatch, members={4: [media, official]}, browse=[4])
-
-    assert _search(None, sort="importance").hits[0].lead.article_id == 2
-    assert _search(None, sort="importance", **filters).hits[0].lead.article_id == 1
-
-
-def test_with_filters_a_story_without_passing_members_is_dropped(monkeypatch):
+def test_a_browsed_story_without_loaded_passing_members_is_dropped(monkeypatch):
     gone, kept = _article(1, 4), _article(2, 5)
-    _patch(monkeypatch, members={4: [gone], 5: [kept]}, browse=[4, 5])
+    _patch(monkeypatch, members={4: [gone], 5: [kept]}, browse={4: [9], 5: [2]})
 
-    result = _search(None, sort="importance", exclude_url_keys={"x.com/1"})
+    result = _search(None, sort="importance")
 
     assert [hit.stats.story_id for hit in result.hits] == [5]
 

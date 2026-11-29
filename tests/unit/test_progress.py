@@ -45,6 +45,7 @@ def _payload(name, args, data, ok=True, index=0) -> ToolPayload:
 
 @pytest.mark.parametrize("fields, expected", [
     ({"days": 7}, "最近 7 天"),
+    ({"days": 1}, "今天"),
     ({"start_date": "2026-11-27"}, "今天"),
     ({"start_date": "2026-11-01"}, "2026-11-01 至今"),
     ({"start_date": "2026-11-27", "end_date": "2026-11-27"}, "今天"),
@@ -60,6 +61,7 @@ def test_window(fields, expected):
     (SearchNewsArgs(query="Huawei verdict"), "Huawei verdict"),
     (SearchNewsArgs(query="Huawei verdict", topic="ai", sort="time", start_date="2026-11-27"), "Huawei verdict"),
     (BrowseNewsArgs(), "最近 14 天的要闻"),
+    (BrowseNewsArgs(days=1), "今天的要闻"),
     (BrowseNewsArgs(topic="ai", start_date="2026-11-27"), "今天的人工智能要闻"),
     (BrowseNewsArgs(topic="ai", sort="time", start_date="2026-11-01", end_date="2026-11-15"),
      "2026-11-01 至 2026-11-15 的人工智能最新新闻"),
@@ -158,6 +160,7 @@ def test_found_counts_distinct_stories_and_read_bodies():
 
 @pytest.mark.parametrize("fields, expected", [
     ({"days": 7}, "最近 7 天内找到 1 条新闻"),
+    ({"days": 1}, "今天找到 1 条新闻"),
     ({"start_date": "2026-11-27"}, "今天找到 1 条新闻"),
     ({"start_date": "2026-11-01"}, "2026-11-01 至今找到 1 条新闻"),
     ({"start_date": "2026-11-20", "end_date": "2026-11-20"}, "2026-11-20 找到 1 条新闻"),
@@ -178,6 +181,8 @@ def test_record_lists_filters_failures_and_each_article_once():
     browse = BrowseNewsArgs(topic="ai", days=7)
     assert progress.record(_payload("browse_news", browse, SearchResult(hits=[_hit(1)], weak_match=False)), TODAY,
                            set()) == [ProcessItem("检索", "最近 7 天的人工智能要闻", "找到 1 条新闻")]
+    assert progress.record(_payload("browse_news", BrowseNewsArgs(days=1), SearchResult(hits=[_hit(1)], weak_match=False)),
+                           TODAY, set()) == [ProcessItem("检索", "今天的要闻", "找到 1 条新闻")]
     filtered = BrowseNewsArgs(topic="ai", kind="research", publisher_kind="media", days=7)
     assert progress.record(_payload("browse_news", filtered, SearchResult(hits=[], weak_match=False)), TODAY,
                            set()) == [ProcessItem("检索", "最近 7 天的人工智能要闻", "仅研究类、媒体报道，没有找到")]

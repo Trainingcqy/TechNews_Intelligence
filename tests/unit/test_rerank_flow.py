@@ -148,6 +148,52 @@ def test_lookup_candidates_by_query_passes_filters_and_records_them(traced) -> N
         "2026-04-01T08:00:00+00:00", 2)
 
 
+@pytest.mark.parametrize(("kwargs", "requested", "vector", "channels"), [
+    ({}, ["OpenAI"], [0.1, 0.2], ["lexical", "semantic", "exact"]),
+    ({"semantic": False}, [], None, ["lexical", "exact"]),
+])
+def test_lookup_candidates_by_query_requests_the_query_vector_only_with_semantic_recall(
+        traced, kwargs, requested, vector, channels) -> None:
+    embedded, received = [], {}
+
+    def embed(query):
+        embedded.append(query)
+        return [0.1, 0.2]
+
+    def fetch(cur, **fetch_kwargs):
+        received.update(fetch_kwargs)
+        return ROWS
+
+    with (
+        patch.object(retrieval_mod, "get_conn", lambda: _FakeConn(ROWS)),
+        patch.object(retrieval_mod, "put_conn", lambda _conn: None),
+        patch.object(retrieval_mod, "_get_query_embedding", embed),
+        patch.object(retrieval_mod, "fetch_hybrid_rows", fetch),
+    ):
+        candidates, spans = traced(lambda: retrieval_mod.lookup_candidates_by_query(
+            query="OpenAI", limit=2, rerank_mode="none", **kwargs))
+
+    assert [item["url"] for item in candidates] == ["https://1.com", "https://2.com"]
+    assert (embedded, received["query_vec"]) == (requested, vector)
+    assert (spans["retrieval"].attributes["channels"], spans["retrieval"].warnings) == (channels, [])
+
+
+@pytest.mark.parametrize(("kwargs", "warned"), [({}, ["semantic_skipped"]), ({"semantic": False}, None)])
+def test_lookup_candidates_by_query_without_semantic_recall_never_warns_of_a_skipped_embedding(
+        monkeypatch, traced, kwargs, warned) -> None:
+    monkeypatch.setenv("JINA_API_KEY", "")
+
+    with (
+        patch.object(retrieval_mod, "get_conn", lambda: _FakeConn(ROWS)),
+        patch.object(retrieval_mod, "put_conn", lambda _conn: None),
+    ):
+        _, spans = traced(lambda: retrieval_mod.lookup_candidates_by_query(
+            query="OpenAI", limit=2, rerank_mode="none", **kwargs))
+
+    assert (spans["retrieval"].attributes["channels"], spans["retrieval"].warnings) == (["lexical", "exact"], [])
+    assert (spans["embedding"].warnings if "embedding" in spans else None) == warned
+
+
 def test_lookup_candidates_by_query_keeps_sql_order_and_maps_columns() -> None:
     rows = [
         _row(1, "Headline A", "标题A", "TechCrunch", score=2.0, match_score=0.3),

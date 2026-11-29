@@ -111,12 +111,12 @@ def pick_lead(members: list[Article]) -> Article:
     return min(members, key=lambda m: (m.publisher_kind != "official", m.body_level != "full", m.published_at))
 
 
-def browse_story_ids(cur, *, start_at: datetime, end_at: datetime, topic: str | None,
-                     kinds: tuple[str, ...] | None, publisher_kind: str | None,
-                     sort: str, limit: int, about: str | None = None, min_publishers: int = 1,
-                     seen_after: datetime | None = None, exclude_url_keys: Collection[str] = ()) -> list[int]:
-    """With about, only stories with an article that names it in the title or comes from the official publisher of
-    that name."""
+def browse_stories(cur, *, start_at: datetime, end_at: datetime, topic: str | None,
+                   kinds: tuple[str, ...] | None, publisher_kind: str | None,
+                   sort: str, limit: int, about: str | None = None, min_publishers: int = 1,
+                   seen_after: datetime | None = None, exclude_url_keys: Collection[str] = ()) -> dict[int, list[int]]:
+    """Map each story with members passing every condition, in ranking order, to the ids of those members. With
+    about, a member must name it in the title or come from the official publisher of that name."""
     pattern = exact_pattern(about) if about else None
     about_hit = ""
     if about:
@@ -125,7 +125,7 @@ def browse_story_ids(cur, *, start_at: datetime, end_at: datetime, topic: str | 
     cur.execute(
         f"""
         WITH win AS (
-            SELECT DISTINCT m.story_id
+            SELECT m.story_id, array_agg(a.article_id) AS article_ids
             FROM news.article a
             JOIN news.publisher p ON p.publisher_id = a.publisher_id
             JOIN news.story_member m ON m.article_id = a.article_id
@@ -137,6 +137,7 @@ def browse_story_ids(cur, *, start_at: datetime, end_at: datetime, topic: str | 
               AND (%(seen_after)s::timestamptz IS NULL OR a.first_seen_at > %(seen_after)s)
               AND (%(exclude_url_keys)s::text[] IS NULL OR a.url_key <> ALL(%(exclude_url_keys)s::text[]))
               {about_hit}
+            GROUP BY m.story_id
         ),
         stats AS (
             SELECT m.story_id,
@@ -147,8 +148,9 @@ def browse_story_ids(cur, *, start_at: datetime, end_at: datetime, topic: str | 
             JOIN news.article a ON a.article_id = m.article_id AND a.status = 'ready'
             GROUP BY m.story_id
         )
-        SELECT story_id
+        SELECT stats.story_id, win.article_ids
         FROM stats
+        JOIN win ON win.story_id = stats.story_id
         WHERE publisher_count >= %(min_publishers)s
         ORDER BY
             CASE WHEN %(sort)s = 'importance' THEN publisher_count END DESC NULLS LAST,
@@ -171,4 +173,4 @@ def browse_story_ids(cur, *, start_at: datetime, end_at: datetime, topic: str | 
             "min_publishers": min_publishers,
         },
     )
-    return [row[0] for row in cur.fetchall()]
+    return {story_id: article_ids for story_id, article_ids in cur.fetchall()}

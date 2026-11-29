@@ -90,7 +90,7 @@ def test_each_follow_is_searched_with_its_search_query_since_its_last_check_with
 
     assert lookups == [("email:u", 20)]
     common = {"start_date": None, "end_date": None, "topic": None, "kinds": None, "publisher_kind": None,
-              "sort": "importance", "limit": 5, "exclude_url_keys": {"a.com/1", "b.com/2"}}
+              "sort": "importance", "limit": 5, "exclude_url_keys": {"a.com/1", "b.com/2"}, "semantic": False}
     assert searched == {
         "Google": {**common, "query": "Google", "days": 30, "seen_after": CHECKED},
         "embodied AI": {**common, "query": "embodied AI", "days": 14, "seen_after": None},

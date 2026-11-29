@@ -72,7 +72,7 @@ def _check(follow: Follow, told: dict[str, date]) -> FollowCheck:
     try:
         result = search_stories(query=query, days=days, start_date=None, end_date=None, topic=None, kinds=None,
                                 publisher_kind=None, sort="importance", limit=STORY_LIMIT,
-                                seen_after=follow.last_checked_at, exclude_url_keys=told.keys())
+                                seen_after=follow.last_checked_at, exclude_url_keys=told.keys(), semantic=False)
     except Exception as exc:  # noqa: BLE001
         logger.exception("checking follow %r failed", follow.query)
         return FollowCheck(follow, query, days, None, type(exc).__name__)

@@ -12,13 +12,12 @@ from agent.trace import trace_span
 from agent.types import Article, StoryHit
 from common.db import get_conn, put_conn
 from common.taxonomy import EVENT_KINDS
-from common.urls import url_key
 
 from .embeddings import get_query_embedding as _get_query_embedding
 from .hybrid import _clamp_int, candidate_from_row, fetch_hybrid_rows
 from .recall_profile import resolve_recall_profile
 from .rerank import RERANK_MODE_NONE, rerank_candidates, resolve_rerank_mode
-from .stories import RELATED_LIMIT, browse_story_ids, fetch_story_members, pick_lead, stats_from_members
+from .stories import RELATED_LIMIT, browse_stories, fetch_story_members, pick_lead, stats_from_members
 
 MAX_ARTICLE_LIMIT = 45
 WEAK_MATCH_THRESHOLD = 0.30
@@ -61,6 +60,7 @@ def lookup_candidates_by_query(
     topic: str | None = None, kinds: tuple[str, ...] | None = None,
     publisher_kind: str | None = None,
     seen_after: datetime | None = None, exclude_url_keys: Collection[str] = (),
+    semantic: bool = True,
 ) -> list[dict[str, Any]]:
     """Return ranked article candidates in the shape of hybrid.candidate_from_row."""
     query_clean = (query or "").strip()
@@ -79,7 +79,7 @@ def lookup_candidates_by_query(
             limit * int(recall_profile.query_cand_multiplier),
             int(recall_profile.query_cand_max),
         )
-    query_vec = _get_query_embedding(query_clean)
+    query_vec = _get_query_embedding(query_clean) if semantic else None
 
     conn = get_conn()
     try:
@@ -132,6 +132,7 @@ def search_stories(
     topic: str | None, kinds: tuple[str, ...] | None,
     publisher_kind: str | None, sort: str, limit: int,
     seen_after: datetime | None = None, exclude_url_keys: Collection[str] = (),
+    semantic: bool = True,
 ) -> SearchResult:
     candidates: list[dict[str, Any]] = []
     leads: dict[int, dict[str, Any]] = {}
@@ -139,12 +140,12 @@ def search_stories(
         candidates = lookup_candidates_by_query(
             query, days=days, start_date=start_date, end_date=end_date, limit=MAX_ARTICLE_LIMIT,
             topic=topic, kinds=kinds, publisher_kind=publisher_kind,
-            seen_after=seen_after, exclude_url_keys=exclude_url_keys,
+            seen_after=seen_after, exclude_url_keys=exclude_url_keys, semantic=semantic,
         )
         for candidate in candidates:
             leads.setdefault(candidate["article"].story_id, candidate)
 
-    browsed: list[int] = []
+    browsed: dict[int, list[int]] = {}
     conn = get_conn()
     try:
         cur = conn.cursor()
@@ -152,14 +153,14 @@ def search_stories(
             # With a query, only stories about it that several publishers reported are ranked by importance; the
             # relevance order fills the remaining places.
             start_at, end_at = time_window(days, start_date, end_date, now=datetime.now(timezone.utc))
-            browsed = browse_story_ids(
+            browsed = browse_stories(
                 cur, start_at=start_at, end_at=end_at, topic=topic,
                 kinds=kinds if kinds is not None else EVENT_KINDS,
                 publisher_kind=publisher_kind, sort=sort, limit=limit,
                 about=query, min_publishers=PROMOTED_MIN_PUBLISHERS if query else 1,
                 seen_after=seen_after, exclude_url_keys=exclude_url_keys,
             )
-        story_ids = (browsed + [story_id for story_id in leads if story_id not in browsed])[:limit]
+        story_ids = (list(browsed) + [story_id for story_id in leads if story_id not in browsed])[:limit]
         members = fetch_story_members(cur, story_ids)
         stories = [
             (story_id, members[story_id], stats_from_members(story_id, members[story_id]))
@@ -176,8 +177,7 @@ def search_stories(
         if candidate:
             lead = candidate["article"]
         else:
-            eligible = [m for m in group if (seen_after is None or m.first_seen_at > seen_after)
-                        and url_key(m.url) not in exclude_url_keys]
+            eligible = [m for m in group if m.article_id in browsed[story_id]]
             if not eligible:
                 continue
             lead = pick_lead(eligible)

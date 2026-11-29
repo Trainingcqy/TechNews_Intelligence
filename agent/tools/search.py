@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
 from agent.config import user_zone
@@ -28,9 +28,17 @@ def run_browse_news(args: BrowseNewsArgs) -> SearchResult:
     return _search(args, None)
 
 
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
 def _search(args: SearchNewsArgs | BrowseNewsArgs, query: str | None) -> SearchResult:
+    start_date = args.start_date
+    if start_date is None:
+        # days counts calendar days in the user's zone, today included.
+        start_date = _now().astimezone(user_zone()).date() - timedelta(days=args.days - 1)
     return search_stories(
-        query=query, days=args.days, start_date=args.start_date, end_date=args.end_date,
+        query=query, days=args.days, start_date=start_date, end_date=args.end_date,
         topic=args.topic, kinds=(args.kind,) if args.kind else None,
         publisher_kind=args.publisher_kind, sort=args.sort, limit=args.limit,
     )
@@ -85,7 +93,7 @@ def _scope(args: SearchNewsArgs | BrowseNewsArgs) -> str:
         if value is not None:
             parts.append(f"{name}={value}")
     if args.start_date is None:
-        parts.append(f"last {counted(args.days, 'day', 'days')}")
+        parts.append("today" if args.days == 1 else f"last {counted(args.days, 'day', 'days')}")
     elif args.end_date is None:
         parts.append(f"{args.start_date} to today")
     else:

@@ -3,12 +3,13 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import date, datetime, timezone
 from functools import partial
+from zoneinfo import ZoneInfo
 
 import pytest
 from pydantic import ValidationError
 
 from agent import trace_store
-from agent.config import AgentConfig
+from agent.config import AgentConfig, using_zone
 from agent.trace import request_trace
 from agent.evidence import EvidenceRegistry
 from agent.retrieval.search import SearchResult
@@ -128,10 +129,10 @@ def test_read_args_defaults_and_bounds():
     assert (args.ids, args.urls, args.max_chars) == (["E1"], [], 4000)
     assert ReadArticlesArgs(urls=["https://a.com/x"]).max_chars == 4000
     assert ReadArticlesArgs(ids=["E1"], max_chars=800).max_chars == 800
-    assert ReadArticlesArgs(ids=["E1"], max_chars=12000).max_chars == 12000
+    assert ReadArticlesArgs(ids=["E1"], max_chars=40000).max_chars == 40000
     assert len(ReadArticlesArgs(ids=[f"E{i}" for i in range(5)]).ids) == 5
     for fields in ({}, {"ids": [], "urls": []}, {"ids": ["E1"], "max_chars": 799},
-                   {"ids": ["E1"], "max_chars": 12001}, {"ids": [f"E{i}" for i in range(6)]},
+                   {"ids": ["E1"], "max_chars": 40001}, {"ids": [f"E{i}" for i in range(6)]},
                    {"urls": [f"https://a.com/{i}" for i in range(6)]}):
         with pytest.raises(ValidationError):
             ReadArticlesArgs(**fields)
@@ -270,10 +271,15 @@ def test_run_call_of_a_browse_records_its_stories(monkeypatch):
     assert story_hits(payload) == [hit]
 
 
+# 01:00 on 2026-11-28 in Shanghai, 12:00 on 2026-11-27 in New York.
+NOW = datetime(2026, 11, 27, 17, 0, tzinfo=timezone.utc)
+
+
 def test_search_and_browse_pass_their_arguments_to_search_stories(monkeypatch):
     calls = []
     monkeypatch.setattr(search, "search_stories",
                         lambda **kwargs: calls.append(kwargs) or SearchResult(hits=[], weak_match=False))
+    monkeypatch.setattr(search, "_now", lambda: NOW)
     search.run_search_news(SearchNewsArgs(query="Genie 4", days=3, start_date="2026-11-01", end_date="2026-11-02",
                                           topic="ai", kind="release", publisher_kind="media", sort="time", limit=5))
     search.run_browse_news(BrowseNewsArgs())
@@ -282,11 +288,27 @@ def test_search_and_browse_pass_their_arguments_to_search_stories(monkeypatch):
     assert calls == [
         {"query": "Genie 4", "days": 3, "start_date": date(2026, 11, 1), "end_date": date(2026, 11, 2),
          "topic": "ai", "kinds": ("release",), "publisher_kind": "media", "sort": "time", "limit": 5},
-        {"query": None, "days": 14, "start_date": None, "end_date": None, "topic": None, "kinds": None,
+        {"query": None, "days": 14, "start_date": date(2026, 11, 15), "end_date": None, "topic": None, "kinds": None,
          "publisher_kind": None, "sort": "importance", "limit": 20},
-        {"query": None, "days": 14, "start_date": None, "end_date": None, "topic": None, "kinds": ("research",),
-         "publisher_kind": None, "sort": "time", "limit": 20},
+        {"query": None, "days": 14, "start_date": date(2026, 11, 15), "end_date": None, "topic": None,
+         "kinds": ("research",), "publisher_kind": None, "sort": "time", "limit": 20},
     ]
+
+
+def test_days_are_calendar_days_in_the_user_zone(monkeypatch):
+    starts = []
+    monkeypatch.setattr(search, "search_stories",
+                        lambda **kwargs: starts.append(kwargs["start_date"]) or SearchResult(hits=[], weak_match=False))
+    monkeypatch.setattr(search, "_now", lambda: NOW)
+    search.run_browse_news(BrowseNewsArgs(days=1))
+    search.run_search_news(SearchNewsArgs(query="Genie 4", days=7))
+    with using_zone(ZoneInfo("America/New_York")):
+        search.run_browse_news(BrowseNewsArgs(days=1))
+        search.run_search_news(SearchNewsArgs(query="Genie 4", days=7))
+        search.run_browse_news(BrowseNewsArgs(days=1, start_date="2026-11-20"))
+
+    assert starts == [date(2026, 11, 28), date(2026, 11, 22), date(2026, 11, 27), date(2026, 11, 21),
+                      date(2026, 11, 20)]
 
 
 def _commit(name: str, args, hits: list[StoryHit]) -> ToolOutcome:
@@ -307,6 +329,11 @@ def test_search_and_browse_texts_name_their_tool():
     assert (browsed.name, browsed.ok) == ("browse_news", True)
     assert browsed.gather_text.startswith(
         "browse_news results, topic=ai, last 7 days, by importance: 1 story\n[E1] Genie 4 adds audio\n")
+    assert _commit("browse_news", BrowseNewsArgs(days=1), [hit]).gather_text.startswith(
+        "browse_news results, today, by importance: 1 story\n")
+    dated = _commit("search_news", SearchNewsArgs(query="Genie 4", days=1, start_date="2026-11-01"), [hit])
+    assert dated.gather_text.startswith(
+        'search_news results, query="Genie 4", 2026-11-01 to today, by relevance: 1 story\n')
 
 
 def test_hit_line_shows_the_story_coverage():

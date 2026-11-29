@@ -32,7 +32,7 @@ SEARCH_TOOLS = ("search_news", "browse_news")
 def window(args: SearchNewsArgs | BrowseNewsArgs, today: date) -> str:
     start, end = args.start_date, args.end_date
     if start is None:
-        return f"最近 {args.days} 天"
+        return "今天" if args.days == 1 else f"最近 {args.days} 天"
     if end is None:
         return "今天" if start == today else f"{start} 至今"
     if start == end:

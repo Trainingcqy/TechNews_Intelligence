@@ -5,7 +5,7 @@ no_result_hint = 'You can widen the time window, use different English wording, 
 
 [search_news.fields]
 query = 'Search terms, which MUST be in English.'
-days = 'Time window: the number of most recent days. Ignored when start_date is set.'
+days = 'Time window: the number of most recent calendar days, including today; 1 means today. Ignored when start_date is set.'
 start_date = 'Start date of a past period, in YYYY-MM-DD format.'
 end_date = 'End date of the period, inclusive. MUST be set together with start_date. When empty, the period ends today.'
 topic = 'Topic. Set it ONLY when the question names a topic; when empty, all topics are covered.'
@@ -20,7 +20,7 @@ Browse the stories in the news database within a time window, without a specific
 no_result_hint = 'You can widen the time window or remove filters, and try again.'
 
 [browse_news.fields]
-days = 'Time window: the number of most recent days. Ignored when start_date is set.'
+days = 'Time window: the number of most recent calendar days, including today; 1 means today. Ignored when start_date is set.'
 start_date = 'Start date of a past period, in YYYY-MM-DD format.'
 end_date = 'End date of the period, inclusive. MUST be set together with start_date. When empty, the period ends today.'
 topic = 'Topic to browse. Set it ONLY when the question names a topic; when empty, all topics are covered.'

@@ -99,7 +99,8 @@ def gather(state, config) -> dict:
     chosen = next((index for index, result in checked.items() if isinstance(result, str)), None)
     if chosen is not None:
         step.output = {"calls": [_call_record(index, call, None, "reply" if index == chosen else "skipped")
-                                 for index, call in enumerate(reply.tool_calls)]}
+                                 for index, call in enumerate(reply.tool_calls)],
+                       "reply": checked[chosen]}
         step.finish()
         runtime.step_span = None
         return {"reply_text": checked[chosen], "pending": [], "rejected": []}
@@ -182,7 +183,8 @@ def route(state, config) -> dict:
     tools_called = bool(state.get("tools_called"))
     citable = len(runtime.registry.citable_ids())
     if "reply_text" in state or not tools_called:
-        runtime.route = {"decision": "direct", "tools_called": tools_called, "citable": citable}
+        runtime.route = {"decision": "direct", "via": "reply_to_user" if "reply_text" in state else "text",
+                         "tools_called": tools_called, "citable": citable}
         text = state.get("reply_text", state.get("direct_text", ""))
         return {"answer": Answer(status="direct", text=clean_direct_reply(text, question))}
     checks = _follow_checks(state, runtime.registry)

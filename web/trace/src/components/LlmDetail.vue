@@ -1,14 +1,15 @@
 <script setup>
 import { computed, ref } from "vue";
 import { compactArgs, formatCount, formatMs } from "../format";
-import { ROLE } from "../labels";
+import { DISPOSITION, ROLE } from "../labels";
 import { durationMs, nodeTitle } from "../trace";
 import JsonBlock from "./JsonBlock.vue";
 import WarningList from "./WarningList.vue";
 
 const CLOSING_NOTE = {
-  end: "取证模型没有再提出调用，取证到此结束；这次回复不进入回答。",
-  direct: "取证模型没有调用工具，这次回复去掉链接、表情和证据编号后即为回答。"
+  end: "取证模型没有再提出调用，取证到此结束；下面这段文字不进入回答。",
+  direct: "取证模型没有调用工具，下面这段文字去掉链接、表情和证据编号后即为回答。",
+  reply: "取证模型调用 reply_to_user 结束这一轮，下面这段文字去掉链接、表情和证据编号后即为回答。"
 };
 
 const props = defineProps({
@@ -19,6 +20,9 @@ const props = defineProps({
 const showJson = ref(false);
 const attrs = computed(() => props.node.attributes || {});
 const usage = computed(() => attrs.value.usage || null);
+const otherCalls = computed(() =>
+  (props.node.stepOutput?.calls || []).filter((call) => call.disposition !== "reply")
+);
 
 const messages = computed(() =>
   (props.io?.data?.input_messages || []).map((message) => ({ ...message, text: textOf(message.content) }))
@@ -66,6 +70,32 @@ function preview(message) {
         </details>
       </template>
     </header>
+
+    <template v-if="node.closing">
+      <section class="block">
+        <h4>模型写的内容</h4>
+        <pre v-if="node.stepOutput.reply.trim()" class="pre">{{ node.stepOutput.reply }}</pre>
+        <p v-else class="muted">没有文字</p>
+      </section>
+      <section v-if="otherCalls.length" class="block">
+        <h4>同一步的其他调用</h4>
+        <div class="table-wrap">
+          <table class="grid-table">
+            <thead>
+              <tr><th>#</th><th>工具</th><th>参数</th><th>处置</th></tr>
+            </thead>
+            <tbody>
+              <tr v-for="call in otherCalls" :key="call.index">
+                <td class="mono">{{ call.index }}</td>
+                <td class="mono">{{ call.name }}</td>
+                <td class="mono small">{{ compactArgs(call.args) }}</td>
+                <td>{{ DISPOSITION[call.disposition] || call.disposition }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </template>
 
     <dl class="kv">
       <dt>服务商</dt>

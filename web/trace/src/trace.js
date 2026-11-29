@@ -44,13 +44,20 @@ export function buildTrace(detail) {
   };
 }
 
-// A gather call that proposes no tool call ends the gathering. Its step holds only that call, so the call takes
-// the step's place and does not count as a step.
+// The step that records a reply ends the gathering. Its step holds only the gather call, so the call takes the step's
+// place and does not count as a step.
 function foldClosingCall(nodes, node) {
-  const call = node.kind === "step" && node.output?.calls?.length === 0 ? node.children.find((child) => child.kind === "llm") : null;
+  const step = node.kind === "step" ? node.output : null;
+  const call = typeof step?.reply === "string" ? node.children.find((child) => child.kind === "llm") : null;
   if (!call) return node;
   nodes.delete(node.key);
-  return Object.assign(call, { parent_span_id: null, closing: node.attributes?.step === 1 ? "direct" : "end" });
+  const calls = step.calls || [];
+  const closing = calls.some((item) => item.disposition === "reply")
+    ? "reply"
+    : node.attributes?.step === 1 && !calls.length
+      ? "direct"
+      : "end";
+  return Object.assign(call, { parent_span_id: null, closing, stepOutput: step });
 }
 
 // The run row lists the warnings of every span as well; those recorded on the request itself are shown on the last
@@ -82,7 +89,9 @@ export function parentOf(trace, node) {
 export function nodePath(trace, node) {
   const parts = [];
   for (let item = node; item.kind !== "request"; item = parentOf(trace, item)) {
-    parts.unshift(item.kind === "tool" ? `${nodeTitle(item)} ${nodeSubtitle(trace, item)}` : nodeTitle(item));
+    parts.unshift(
+      item.kind === "tool" || item.kind === "search" ? `${nodeTitle(item)} ${nodeSubtitle(trace, item)}` : nodeTitle(item)
+    );
   }
   return parts.join(" › ");
 }
@@ -100,8 +109,10 @@ export function nodeTitle(node) {
     case "step":
       return `第 ${node.attributes?.step ?? "?"} 步`;
     case "llm":
-      if (node.closing) return node.closing === "direct" ? "直接回复" : "结束取证";
+      if (node.closing) return node.closing === "end" ? "结束取证" : "直接回复";
       return node.name === "final" ? "综合模型" : "取证模型";
+    case "search":
+      return "关注项";
     case "embedding":
       return "向量化";
     case "retrieval":
@@ -121,7 +132,9 @@ export function nodeSubtitle(trace, node) {
     case "step":
       return output.calls?.length ? `${output.calls.length} 个调用` : "没有调用工具";
     case "llm":
-      return node.attributes?.model || "";
+      return node.closing ? replyLine(node.stepOutput.reply) : node.attributes?.model || "";
+    case "search":
+      return `${node.input?.follow}，${searchResult(node)}`;
     case "tool":
       if (node.name === "read_articles") return [...(node.input?.ids || []), ...(node.input?.urls || [])].join("、");
       if (node.name === "check_follows") return (output.follows || []).map((check) => check.follow).join("、");
@@ -137,6 +150,25 @@ export function nodeSubtitle(trace, node) {
   }
 }
 
+function replyLine(text) {
+  const line = text.replace(/\s+/g, " ").trim();
+  if (!line) return "没有文字";
+  return line.length > 40 ? `${line.slice(0, 40)}…` : line;
+}
+
+function searchResult(node) {
+  if (node.status === "error") return "检索失败";
+  const count = node.output?.stories?.length || 0;
+  return count ? `${count} 个故事` : "没有新报道";
+}
+
+const STAGES = new Set(["embedding", "retrieval", "rerank"]);
+
+// A search_news call or a follow searched by check_follows holds the stages of its own retrieval.
+export function hasStages(node) {
+  return node.children.some((child) => STAGES.has(child.kind));
+}
+
 export function articleTitle(trace, articleId) {
   const article = trace.articles[String(articleId)];
   return article ? article.title_zh || article.title : `文章 ${articleId}`;
@@ -147,12 +179,13 @@ export function location(where) {
   return where === "history" ? "历史" : `第 ${where.step} 步 #${where.call}`;
 }
 
-// Recall order, rerank order and the story leads of one search_news call, side by side; browse_news has no recall.
-export function candidateRows(trace, tool) {
-  const retrieval = tool.children.find((child) => child.kind === "retrieval");
-  const rerank = tool.children.find((child) => child.kind === "rerank");
+// Recall order, rerank order and the story leads of one search, side by side. A search is a search_news call or a
+// follow searched by check_follows, the parent of its stages; browse_news has no recall.
+export function candidateRows(trace, search) {
+  const retrieval = search.children.find((child) => child.kind === "retrieval");
+  const rerank = search.children.find((child) => child.kind === "rerank");
   const reranked = new Map((rerank?.output?.ranked || []).map((item, index) => [item.article_id, { rank: index + 1, score: item.score }]));
-  const leads = new Set((tool.output?.stories || []).map((story) => story.lead));
+  const leads = new Set((search.output?.stories || []).map((story) => story.lead));
   return (retrieval?.output?.candidates || []).map((candidate, index) => ({
     ...candidate,
     rank: index + 1,
@@ -162,7 +195,7 @@ export function candidateRows(trace, tool) {
   }));
 }
 
-export function rerankScores(tool) {
-  const rerank = tool.children.find((child) => child.kind === "rerank");
+export function rerankScores(search) {
+  const rerank = search.children.find((child) => child.kind === "rerank");
   return new Map((rerank?.output?.ranked || []).map((item) => [item.article_id, item.score]));
 }

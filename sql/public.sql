@@ -108,9 +108,15 @@ CREATE TABLE IF NOT EXISTS public.agent_trace_spans (
     exception TEXT,
     PRIMARY KEY (request_id, span_id),
     CONSTRAINT chk_agent_trace_spans_kind
-        CHECK (kind IN ('context', 'step', 'llm', 'tool', 'embedding', 'retrieval', 'rerank')),
+        CHECK (kind IN ('context', 'step', 'llm', 'tool', 'search', 'embedding', 'retrieval', 'rerank')),
     CONSTRAINT chk_agent_trace_spans_status CHECK (status IN ('ok', 'error', 'aborted'))
 );
+
+-- CREATE TABLE IF NOT EXISTS leaves an existing table as it is, so the kind check is (re)created here.
+ALTER TABLE public.agent_trace_spans DROP CONSTRAINT IF EXISTS chk_agent_trace_spans_kind;
+ALTER TABLE public.agent_trace_spans ADD CONSTRAINT chk_agent_trace_spans_kind CHECK (kind IN (
+    'context', 'step', 'llm', 'tool', 'search', 'embedding', 'retrieval', 'rerank'
+));
 
 CREATE TABLE IF NOT EXISTS public.agent_model_io (
     request_id VARCHAR(64) NOT NULL,

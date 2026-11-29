@@ -243,7 +243,8 @@ def test_run_call_records_stories_and_weak_match(monkeypatch):
                  state=TurnState(user_urls=set()))
 
     (span,) = trace.spans
-    assert span.output == {"stories": [{"story_id": 5, "lead": 30, "related": [31], "reports": 1, "publishers": 1, "match_score": 0.2}]}
+    assert span.output == {"stories": [{"story_id": 5, "lead": 30, "related": [31], "reports": 1, "publishers": 1,
+                                        "match_score": 0.2, "browsed": False, "eligible": None}]}
     assert span.warnings == ["low_relevance"]
 
 
@@ -257,8 +258,9 @@ def test_commit_call_carries_index_and_call_id(monkeypatch):
 
 
 def test_run_call_of_a_browse_records_its_stories(monkeypatch):
-    hit = StoryHit(lead=ARTICLE, stats=STATS, related=(), match_score=None)
-    monkeypatch.setattr(registry, "run_browse_news", lambda args: SearchResult(hits=[hit], weak_match=False))
+    hit = StoryHit(lead=ARTICLE, stats=replace(STATS, report_count=3), related=(), match_score=None)
+    monkeypatch.setattr(registry, "run_browse_news",
+                        lambda args: SearchResult(hits=[hit], weak_match=False, browsed={5: [30, 32]}))
     monkeypatch.setattr(trace_store, "insert_running", lambda trace: None)
     with request_trace(question="q", channel="cli") as trace:
         payload = run_call(_prepare("browse_news", {"topic": "ai"}), registry=EvidenceRegistry(),
@@ -266,8 +268,9 @@ def test_run_call_of_a_browse_records_its_stories(monkeypatch):
 
     (span,) = trace.spans
     assert (span.name, span.input["topic"], span.input["sort"]) == ("browse_news", "ai", "importance")
-    assert span.output == {"stories": [{"story_id": 5, "lead": 30, "related": [], "reports": 1, "publishers": 1,
-                                        "match_score": None}]}
+    assert span.output == {"stories": [{"story_id": 5, "lead": 30, "related": [], "reports": 3, "publishers": 1,
+                                        "match_score": None, "browsed": True, "eligible": 2}]}
+    assert list(span.output["stories"][0])[-3:] == ["match_score", "browsed", "eligible"]
     assert story_hits(payload) == [hit]
 
 

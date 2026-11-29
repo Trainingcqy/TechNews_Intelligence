@@ -19,7 +19,7 @@ from typing import Any, Iterator
 
 logger = logging.getLogger(__name__)
 
-SPAN_KINDS = frozenset({"context", "step", "llm", "tool", "embedding", "retrieval", "rerank"})
+SPAN_KINDS = frozenset({"context", "step", "llm", "tool", "search", "embedding", "retrieval", "rerank"})
 USAGE_KEYS = ("input_tokens", "cache_read_tokens", "output_tokens", "reasoning_tokens", "total_tokens")
 _MAX_MESSAGE_CHARS = 400
 _MAX_TRACEBACK_CHARS = 8000

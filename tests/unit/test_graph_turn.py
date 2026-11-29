@@ -141,6 +141,9 @@ def test_direct_reply(turn):
     assert r.events == [UNDERSTANDING]
     assert r.gather.calls == [[_gather_system(r.trace), HumanMessage(QUESTION)]]
     assert r.final.calls == []
+    route = r.trace.output["route"]
+    assert route == {"decision": "direct", "via": "text", "tools_called": False, "citable": 0}
+    assert list(route) == ["decision", "via", "tools_called", "citable"]
 
 
 @pytest.mark.parametrize("channel, place", [("web", "web"), ("telegram", "telegram"), ("cli", "web"), ("eval", "web")])
@@ -700,10 +703,12 @@ def test_reply_to_user_in_the_first_step_ends_the_turn(turn):
 
     assert r.answer == Answer(status="direct", text="你说的是哪家公司？", request_id="r1")
     assert (len(r.gather.calls), r.final.calls, r.events) == (1, [], [UNDERSTANDING])
-    assert r.trace.output["route"] == {"decision": "direct", "tools_called": False, "citable": 0}
+    assert r.trace.output["route"] == {"decision": "direct", "via": "reply_to_user", "tools_called": False,
+                                       "citable": 0}
     (step,) = _spans(r.trace, "step")
     assert step.output == {"calls": [{"index": 0, "call_id": "c9", "name": "reply_to_user",
-                                      "args": {"text": "你说的是哪家公司？"}, "disposition": "reply"}]}
+                                      "args": {"text": "你说的是哪家公司？"}, "disposition": "reply"}],
+                           "reply": "你说的是哪家公司？"}
     assert (step.status, bool(step.finished_at_ms), step.warnings) == ("ok", True, [])
 
 
@@ -715,7 +720,8 @@ def test_reply_to_user_after_evidence_skips_synthesis_and_is_cleaned(turn):
                               process=SEARCH_ONLY, request_id="r1")
     assert r.final.calls == []
     assert r.events == [UNDERSTANDING, SEARCHING, FOUND]
-    assert r.trace.output["route"] == {"decision": "direct", "tools_called": True, "citable": 1}
+    assert r.trace.output["route"] == {"decision": "direct", "via": "reply_to_user", "tools_called": True,
+                                       "citable": 1}
 
 
 @pytest.mark.parametrize("found, followed", [([], ()), (FOLLOWS, ("Genie 4", "具身智能"))],
@@ -727,7 +733,8 @@ def test_reply_to_user_after_check_follows_comes_before_the_fixed_replies(turn, 
 
     assert (r.answer.status, r.answer.text, r.answer.tool_calls) == ("direct", "关注项要在页面上添加。", ("check_follows",))
     assert r.answer.followed_queries == followed
-    assert r.trace.output["route"] == {"decision": "direct", "tools_called": True, "citable": 0}
+    assert r.trace.output["route"] == {"decision": "direct", "via": "reply_to_user", "tools_called": True,
+                                       "citable": 0}
 
 
 def test_text_written_after_check_follows_is_still_dropped(turn, monkeypatch):
@@ -757,8 +764,10 @@ def test_other_calls_beside_reply_to_user_are_neither_checked_nor_run(turn, monk
     assert [(call["call_id"], call["disposition"], call.get("reason")) for call in step.output["calls"]] == [
         ("c1", "skipped", None), ("c2", "skipped", None), ("c3", "skipped", None), ("c4", "skipped", None),
         ("c5", "reply", None), ("c6", "skipped", None)]
+    assert step.output["reply"] == "你想了解 Genie 4 的哪方面？"
     assert (step.status, bool(step.finished_at_ms), step.warnings) == ("ok", True, [])
-    assert r.trace.output["route"] == {"decision": "direct", "tools_called": False, "citable": 0}
+    assert r.trace.output["route"] == {"decision": "direct", "via": "reply_to_user", "tools_called": False,
+                                       "citable": 0}
 
 
 def test_invalid_reply_to_user_is_rejected_and_the_model_corrects(turn):
@@ -776,4 +785,5 @@ def test_invalid_reply_to_user_is_rejected_and_the_model_corrects(turn):
     assert [[(call["disposition"], call.get("reason")) for call in step.output["calls"]] for step in steps] == [
         [("rejected", "invalid_args"), ("executed", None)], [("rejected", "invalid_args")], [("reply", None)]]
     assert r.events == [UNDERSTANDING, SEARCHING, FOUND, Progress("正在分析结果")]
-    assert r.trace.output["route"] == {"decision": "direct", "tools_called": True, "citable": 1}
+    assert r.trace.output["route"] == {"decision": "direct", "via": "reply_to_user", "tools_called": True,
+                                       "citable": 1}

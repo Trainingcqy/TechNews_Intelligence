@@ -11,8 +11,10 @@ const props = defineProps({
 });
 
 const output = computed(() => props.node.output || {});
-const isSearch = computed(
-  () => props.node.kind === "tool" && (props.node.name === "search_news" || props.node.name === "browse_news")
+const hasStories = computed(
+  () =>
+    props.node.kind === "search" ||
+    (props.node.kind === "tool" && (props.node.name === "search_news" || props.node.name === "browse_news"))
 );
 const isRead = computed(() => props.node.kind === "tool" && props.node.name === "read_articles");
 const isRetrievalStage = computed(() => props.node.kind === "retrieval" || props.node.kind === "rerank");
@@ -24,7 +26,7 @@ const args = computed(() =>
 );
 
 const stories = computed(() => {
-  if (!isSearch.value) return [];
+  if (!hasStories.value) return [];
   const scores = rerankScores(props.node);
   return (output.value.stories || []).map((story) => ({
     ...story,
@@ -49,9 +51,13 @@ const historyEvidence = computed(() => {
   });
 });
 
-const searchTool = computed(() => (isRetrievalStage.value ? parentOf(props.trace, props.node) : null));
-const candidates = computed(() => (searchTool.value ? candidateRows(props.trace, searchTool.value) : []));
-const retrieval = computed(() => searchTool.value?.children.find((child) => child.kind === "retrieval") || null);
+const follows = computed(() =>
+  props.node.kind === "tool" && props.node.name === "check_follows" ? output.value.follows || [] : []
+);
+
+const search = computed(() => (isRetrievalStage.value ? parentOf(props.trace, props.node) : null));
+const candidates = computed(() => (search.value ? candidateRows(props.trace, search.value) : []));
+const retrieval = computed(() => search.value?.children.find((child) => child.kind === "retrieval") || null);
 
 function articleMeta(articleId) {
   const article = props.trace.articles[String(articleId)];
@@ -65,6 +71,15 @@ function itemLabel(item) {
 
 function itemTitle(item) {
   return item.article_id != null ? articleTitle(props.trace, item.article_id) : "";
+}
+
+function followScope(check) {
+  return check.since ? `${formatTime(check.since)} 之后入库` : `最近 ${check.days} 天`;
+}
+
+function followResult(check) {
+  if (check.error) return `检索失败：${check.error}`;
+  return check.stories?.length ? `${check.stories.length} 个故事` : "没有新报道";
 }
 
 function filterText(input) {
@@ -120,8 +135,7 @@ function filterText(input) {
               <tr v-for="call in output.calls" :key="call.index">
                 <td class="mono">{{ call.index }}</td>
                 <td class="mono">{{ call.name }}</td>
-                <td v-if="call.disposition === 'reply'" class="reply-text">{{ call.args.text }}</td>
-                <td v-else class="mono small">{{ compactArgs(call.args) }}</td>
+                <td class="mono small">{{ compactArgs(call.args) }}</td>
                 <td>
                   <template v-if="call.disposition === 'executed'">执行</template>
                   <template v-else-if="call.disposition === 'rejected'">
@@ -137,19 +151,50 @@ function filterText(input) {
       </section>
     </template>
 
-    <template v-else-if="node.kind === 'tool'">
-      <dl class="kv">
+    <template v-else-if="node.kind === 'tool' || node.kind === 'search'">
+      <dl v-if="node.kind === 'search'" class="kv">
+        <dt>关注项</dt>
+        <dd>{{ node.input.follow }}</dd>
+        <dt>检索词</dt>
+        <dd>{{ node.input.query }}</dd>
+        <dt>时间窗</dt>
+        <dd>最近 {{ node.input.days }} 天</dd>
+        <template v-if="node.input.since">
+          <dt>入库时间</dt>
+          <dd>{{ formatTime(node.input.since) }} 之后</dd>
+        </template>
+      </dl>
+      <dl v-else class="kv">
         <template v-for="[key, value] in args" :key="key">
           <dt class="mono">{{ key }}</dt>
           <dd>{{ Array.isArray(value) ? value.join("、") : value }}</dd>
         </template>
       </dl>
-      <section v-if="isSearch" class="block">
+      <section v-if="follows.length" class="block">
+        <h4>关注项</h4>
+        <div class="table-wrap">
+          <table class="grid-table">
+            <thead>
+              <tr><th>关注项</th><th>检索词</th><th>范围</th><th>结果</th></tr>
+            </thead>
+            <tbody>
+              <tr v-for="(check, index) in follows" :key="index">
+                <td>{{ check.follow }}</td>
+                <td>{{ check.query }}</td>
+                <td>{{ followScope(check) }}</td>
+                <td :class="{ 'error-text': check.error }">{{ followResult(check) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p v-if="output.excluded > 0" class="muted small">排除回答中引用过的 {{ output.excluded }} 篇</p>
+      </section>
+      <section v-if="hasStories" class="block">
         <h4>命中的故事 <span class="muted">{{ stories.length }} 个</span></h4>
         <div v-if="stories.length" class="table-wrap">
           <table class="grid-table">
             <thead>
-              <tr><th>编号</th><th>标题</th><th>报道</th><th>匹配度</th><th>重排分</th></tr>
+              <tr><th>编号</th><th>标题</th><th>报道</th><th>入选</th><th>匹配度</th><th>重排分</th></tr>
             </thead>
             <tbody>
               <tr v-for="story in stories" :key="story.story_id">
@@ -159,6 +204,11 @@ function filterText(input) {
                   <div class="muted small">{{ story.meta }}</div>
                 </td>
                 <td>{{ story.publishers }} 家共 {{ story.reports }} 篇</td>
+                <td v-if="story.browsed">
+                  <div>浏览</div>
+                  <div v-if="story.eligible != null" class="muted small">{{ story.eligible }} 篇满足条件</div>
+                </td>
+                <td v-else>{{ story.browsed === false ? "召回" : "-" }}</td>
                 <td class="mono">{{ formatScore(story.match_score) }}</td>
                 <td class="mono">{{ formatScore(story.rerank) }}</td>
               </tr>

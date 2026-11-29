@@ -15,10 +15,10 @@ from agent.config import user_zone
 from agent.evidence import counted
 from agent.memory import Follow
 from agent.retrieval.search import SearchResult, search_stories
-from agent.trace import warn
+from agent.trace import trace_span, warn
 from common.urls import url_key
 
-from .search import render_hit
+from .search import render_hit, search_trace_output
 
 if TYPE_CHECKING:
     from .registry import CheckFollowsArgs, PreparedCall, ToolOutcome
@@ -69,13 +69,17 @@ def _told(reader: Callable[[], list[dict]] | None) -> dict[str, date]:
 def _check(follow: Follow, told: dict[str, date]) -> FollowCheck:
     query = follow.search_query or follow.query
     days = 30 if follow.last_checked_at else 14
-    try:
-        result = search_stories(query=query, days=days, start_date=None, end_date=None, topic=None, kinds=None,
-                                publisher_kind=None, sort="importance", limit=STORY_LIMIT,
-                                seen_after=follow.last_checked_at, exclude_url_keys=told.keys(), semantic=False)
-    except Exception as exc:  # noqa: BLE001
-        logger.exception("checking follow %r failed", follow.query)
-        return FollowCheck(follow, query, days, None, type(exc).__name__)
+    since = follow.last_checked_at.isoformat() if follow.last_checked_at else None
+    with trace_span("search", input={"follow": follow.query, "query": query, "days": days, "since": since}) as span:
+        try:
+            result = search_stories(query=query, days=days, start_date=None, end_date=None, topic=None, kinds=None,
+                                    publisher_kind=None, sort="importance", limit=STORY_LIMIT,
+                                    seen_after=follow.last_checked_at, exclude_url_keys=told.keys(), semantic=False)
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("checking follow %r failed", follow.query)
+            span.fail(exc)
+            return FollowCheck(follow, query, days, None, type(exc).__name__)
+        span.output = search_trace_output(result)
     return FollowCheck(follow, query, days, result, None)
 
 

@@ -32,7 +32,10 @@ function articleMeta(articleId) {
 
 const routeBasis = computed(() => {
   if (!route.value) return "";
-  if (route.value.decision === "direct") return route.value.tools_called ? "此前调用过工具" : "没有调用工具";
+  if (route.value.decision === "direct") {
+    if (route.value.via !== "reply_to_user") return "取证模型没有调用工具";
+    return route.value.tools_called ? "取证模型在调用工具之后调用了 reply_to_user" : "取证模型调用了 reply_to_user";
+  }
   if (route.value.reply === "no_follows") return "用户没有关注项";
   if (route.value.reply === "no_new_reports") return "关注项都没有新报道";
   if (route.value.decision === "not_found") return "调用过工具，没有可引用的证据";

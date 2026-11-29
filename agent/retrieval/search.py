@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Collection
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
 
@@ -116,6 +116,7 @@ def lookup_candidates_by_query(
 class SearchResult:
     hits: list[StoryHit]
     weak_match: bool
+    browsed: dict[int, list[int]] = field(default_factory=dict)
 
 
 def _related(lead: Article, members: list[Article]) -> tuple[Article, ...]:
@@ -191,4 +192,4 @@ def search_stories(
         hits.sort(key=lambda hit: hit.lead.published_at, reverse=True)
     # Browsed stories match the query literally, however weak the first candidate is.
     weak_match = bool(candidates) and not browsed and candidates[0]["match_score"] < WEAK_MATCH_THRESHOLD
-    return SearchResult(hits=hits, weak_match=weak_match)
+    return SearchResult(hits=hits, weak_match=weak_match, browsed=browsed)

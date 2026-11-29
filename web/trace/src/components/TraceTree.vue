@@ -3,7 +3,7 @@ import { ChevronRight, CircleAlert } from "@lucide/vue";
 import { computed, ref, watch } from "vue";
 import { formatMs } from "../format";
 import { warningLabel } from "../labels";
-import { durationMs, nodeSubtitle, nodeTitle, parentOf } from "../trace";
+import { durationMs, hasStages, nodeSubtitle, nodeTitle, parentOf } from "../trace";
 
 const props = defineProps({
   trace: { type: Object, required: true },
@@ -11,7 +11,7 @@ const props = defineProps({
 });
 const emit = defineEmits(["select"]);
 
-// Tool spans whose retrieval stages are shown; they start folded.
+// Searches whose retrieval stages are shown; they start folded.
 const expanded = ref(new Set());
 watch(
   () => props.trace,
@@ -19,13 +19,15 @@ watch(
     expanded.value = new Set();
   }
 );
-// A stage selected from elsewhere, such as a warning link, unfolds its tool.
+// A stage selected from elsewhere, such as a warning link, unfolds its search.
 watch(
   () => props.selectedKey,
   (key) => {
     const node = props.trace.nodes.get(key);
-    const tool = node ? parentOf(props.trace, node) : null;
-    if (tool?.kind === "tool" && !expanded.value.has(tool.key)) expanded.value = new Set([...expanded.value, tool.key]);
+    const search = node ? parentOf(props.trace, node) : null;
+    if (search && hasStages(search) && !expanded.value.has(search.key)) {
+      expanded.value = new Set([...expanded.value, search.key]);
+    }
   }
 );
 
@@ -33,7 +35,7 @@ const rows = computed(() => {
   const out = [];
   const walk = (node, depth) => {
     out.push({ node, depth });
-    if (node.kind !== "tool" || expanded.value.has(node.key)) {
+    if (!hasStages(node) || expanded.value.has(node.key)) {
       node.children.forEach((child) => walk(child, depth + 1));
     }
   };
@@ -48,9 +50,9 @@ function toggle(node) {
   expanded.value = next;
 }
 
-// A folded tool row carries the errors and warnings of its hidden stages.
+// A folded search row carries the errors and warnings of its hidden stages.
 function flags(node) {
-  const hidden = node.kind === "tool" && !expanded.value.has(node.key) ? node.children : [];
+  const hidden = hasStages(node) && !expanded.value.has(node.key) ? node.children : [];
   const all = [node, ...hidden];
   return {
     failed: all.some((item) => item.status === "error" || item.status === "aborted"),
@@ -117,7 +119,7 @@ function bar(node) {
         >
           <span class="tree-label" :style="{ paddingLeft: `${8 + depth * 16}px` }">
             <button
-              v-if="node.kind === 'tool' && node.children.length"
+              v-if="hasStages(node)"
               type="button"
               v-tip="expanded.has(node.key) ? '收起检索' : '展开检索'"
               class="caret"

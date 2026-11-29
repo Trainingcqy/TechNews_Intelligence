@@ -53,6 +53,8 @@ def search_trace_output(result: SearchResult) -> dict:
             "reports": hit.stats.report_count,
             "publishers": hit.stats.publisher_count,
             "match_score": hit.match_score,
+            "browsed": hit.stats.story_id in result.browsed,
+            "eligible": len(result.browsed[hit.stats.story_id]) if hit.stats.story_id in result.browsed else None,
         }
         for hit in result.hits
     ]}

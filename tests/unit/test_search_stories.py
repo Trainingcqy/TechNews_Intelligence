@@ -83,6 +83,7 @@ def test_query_groups_by_story_in_first_seen_order_and_stops_at_limit(monkeypatc
     assert calls["members"] == [5, 3, 7]
     assert calls["lookup"]["limit"] == 45
     assert "browse" not in calls
+    assert result.browsed == {}
 
 
 def test_query_with_time_sort_orders_stories_by_lead_time(monkeypatch):
@@ -109,6 +110,7 @@ def test_importance_query_puts_multi_source_stories_about_it_first_then_fills_by
     assert [hit.lead.article_id for hit in result.hits] == [51, 3, 1, 2]
     assert [hit.match_score for hit in result.hits] == [None, 0.1, 0.1, 0.1]
     assert result.weak_match is False
+    assert result.browsed == {5: [50, 51], 3: [30]}
     browse = calls["browse"]
     assert (browse["about"], browse["min_publishers"], browse["kinds"], browse["sort"], browse["limit"]) == (
         "Nvidia", 2, EVENT_KINDS, "importance", 4)

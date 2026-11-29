@@ -23,6 +23,7 @@ from agent.tools.follows import (
     run_check_follows,
 )
 from agent.tools.registry import CheckFollowsArgs, PreparedCall, TurnState, commit_call, prepare_call, run_call
+from agent.tools.search import search_trace_output
 from agent.trace import request_trace, trace_span
 from agent.types import Article, StoryHit, StoryStats
 
@@ -104,21 +105,36 @@ def test_each_follow_is_searched_with_its_search_query_since_its_last_check_with
     assert tool.warnings == []
 
 
-def test_the_searches_run_under_the_tool_span(monkeypatch):
+def test_each_search_runs_in_its_own_search_span_under_the_tool_span(monkeypatch):
     monkeypatch.setattr(trace_store, "insert_running", lambda trace: None)
-    parents = []
+    found = SearchResult(hits=[HIT], weak_match=False, browsed={5: [30]})
 
     def search_stories(**kwargs):
-        with trace_span("retrieval") as span:
-            parents.append(span.parent_id)
-        return NOTHING
+        with trace_span("retrieval", input={"query": kwargs["query"]}):
+            pass
+        if kwargs["query"] == "b":
+            raise TimeoutError("slow")
+        return found
 
     monkeypatch.setattr(follows, "search_stories", search_stories)
-    _lookup(monkeypatch, [_follow("a"), _follow("b")])
+    _lookup(monkeypatch, [_follow("谷歌", CHECKED, "Google"), _follow("b")])
 
-    _, tool = _run(TurnState(user_urls=set(), user_key="email:u"))
+    with request_trace(question="q", channel="web") as trace:
+        with trace_span("tool", "check_follows") as tool:
+            result = run_check_follows(CALL, registry=None, state=TurnState(user_urls=set(), user_key="email:u"))
 
-    assert parents == [tool.span_id, tool.span_id]
+    searches = [span for span in trace.spans if span.kind == "search"]
+    retrievals = {span.input["query"]: span for span in trace.spans if span.kind == "retrieval"}
+    google, failed = sorted(searches, key=lambda span: span.input["query"])
+    assert [(span.name, span.parent_id) for span in searches] == [(None, tool.span_id)] * 2
+    assert google.input == {"follow": "谷歌", "query": "Google", "days": 30, "since": "2026-11-24T17:00:00+00:00"}
+    assert (google.status, google.output) == ("ok", search_trace_output(found))
+    assert failed.input == {"follow": "b", "query": "b", "days": 14, "since": None}
+    assert (failed.status, failed.error_code, failed.error_message, failed.output) == (
+        "error", "search_timeouterror", "slow", {})
+    assert (retrievals["Google"].parent_id, retrievals["b"].parent_id) == (google.span_id, failed.span_id)
+    assert [check.error for check in result.checks] == [None, "TimeoutError"]
+    assert tool.status == "ok"
 
 
 def test_without_a_reader_nothing_is_left_out(monkeypatch, searched):

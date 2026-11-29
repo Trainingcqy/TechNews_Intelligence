@@ -21,9 +21,11 @@ from agent.llm import call_text, call_with_tools, coerce_to_text
 from agent.retrieval.corpus import corpus_info
 from agent.tools.follows import FollowCheck
 from agent.tools.registry import (
+    REPLY_TO_USER,
     PreparedCall,
     ToolOutcome,
     ToolPayload,
+    check_reply,
     commit_call,
     prepare_call,
     reject,
@@ -90,13 +92,23 @@ def gather(state, config) -> dict:
         runtime.step_span = None
         return {"direct_text": text, "pending": [], "rejected": []}
 
+    checked = {index: check_reply(index, call) for index, call in enumerate(reply.tool_calls)
+               if call["name"] == REPLY_TO_USER}
+    chosen = next((index for index, result in checked.items() if isinstance(result, str)), None)
+    if chosen is not None:
+        step.output = {"calls": [_call_record(index, call, None, "reply" if index == chosen else "skipped")
+                                 for index, call in enumerate(reply.tool_calls)]}
+        step.finish()
+        runtime.step_span = None
+        return {"reply_text": checked[chosen], "pending": [], "rejected": []}
+
     pending: list[PreparedCall] = []
     rejected: list[ToolOutcome] = []
     for index, call in enumerate(reply.tool_calls):
         if index >= limits.max_calls_per_step:
             rejected.append(reject(index, call["id"], call["name"], CALL_LIMIT_TEXT, "call_limit"))
             continue
-        prepared = prepare_call(index, call, state=runtime.tool_state, config=limits)
+        prepared = checked.get(index) or prepare_call(index, call, state=runtime.tool_state, config=limits)
         if isinstance(prepared, PreparedCall):
             pending.append(prepared)
         else:
@@ -167,6 +179,10 @@ def route(state, config) -> dict:
     question = state["question"]
     tools_called = bool(state.get("tools_called"))
     citable = len(runtime.registry.citable_ids())
+    if "reply_text" in state or not tools_called:
+        runtime.route = {"decision": "direct", "tools_called": tools_called, "citable": citable}
+        text = state.get("reply_text", state.get("direct_text", ""))
+        return {"answer": Answer(status="direct", text=clean_direct_reply(text, question))}
     checks = _follow_checks(state, runtime.registry)
     reply = None
     if checks == []:
@@ -174,12 +190,10 @@ def route(state, config) -> dict:
     elif checks and all(check.error is None for check in checks):
         # A story found by a follow would be citable evidence of this turn, so each follow found none.
         reply = "no_new_reports"
-    decision = "direct" if not tools_called else "synthesize" if citable and not reply else "not_found"
+    decision = "synthesize" if citable and not reply else "not_found"
     runtime.route = {"decision": decision, "tools_called": tools_called, "citable": citable}
     if reply:
         runtime.route["reply"] = reply
-    if decision == "direct":
-        return {"answer": Answer(status="direct", text=clean_direct_reply(state.get("direct_text", ""), question))}
     if decision == "synthesize":
         return {}
     language = "zh" if contains_cjk(question) else "en"
@@ -237,10 +251,10 @@ def _budget_note(runtime: TurnRuntime, step: int, left: int) -> str:
     return f"{note} {prompt_text.text('gather.last_step')}" if left == 1 else note
 
 
-def _call_record(index: int, call: dict, rejected: ToolOutcome | None) -> dict:
+def _call_record(index: int, call: dict, rejected: ToolOutcome | None, disposition: str = "executed") -> dict:
     record = {"index": index, "call_id": call["id"], "name": call["name"], "args": call["args"]}
     if rejected is None:
-        return {**record, "disposition": "executed"}
+        return {**record, "disposition": disposition}
     return {**record, "disposition": "rejected", "reason": rejected.reason, "text": rejected.gather_text}
 
 

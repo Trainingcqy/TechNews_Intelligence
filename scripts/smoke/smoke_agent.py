@@ -25,7 +25,7 @@ from agent.citations import split_status  # noqa: E402
 from agent.config import DEFAULT_ZONE, AgentConfig  # noqa: E402
 from agent.evidence import EvidenceRegistry  # noqa: E402
 from agent.llm import ModelCallError, ModelHandle, build_models, call_text, call_with_tools, coerce_to_text  # noqa: E402
-from agent.tools.registry import PreparedCall, TurnState, prepare_call, tool_schemas  # noqa: E402
+from agent.tools.registry import REPLY_TO_USER, PreparedCall, TurnState, prepare_call, tool_schemas  # noqa: E402
 from agent.types import Article  # noqa: E402
 from common.script_env import load_env  # noqa: E402
 
@@ -73,6 +73,12 @@ def check_gather(handle: ModelHandle, config: AgentConfig) -> bool:
     if not calls:
         text = coerce_to_text(reply.content).strip()
         print("失败：取证模型没有返回工具调用，而问题需要先检索")
+        print(f"        回复前 {_PREVIEW_CHARS} 字：{text[:_PREVIEW_CHARS]!r}")
+        return False
+    replies = [call for call in calls if call["name"] == REPLY_TO_USER]
+    if replies:
+        text = str(replies[0]["args"].get("text", "")).strip()
+        print("失败：取证模型调用 reply_to_user 直接回复，而问题需要先检索")
         print(f"        回复前 {_PREVIEW_CHARS} 字：{text[:_PREVIEW_CHARS]!r}")
         return False
 

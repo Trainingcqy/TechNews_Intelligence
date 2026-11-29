@@ -1,7 +1,7 @@
 <script setup>
 import { computed } from "vue";
 import { compactArgs, formatDate, formatMs, formatScore, formatTime } from "../format";
-import { REASON } from "../labels";
+import { DISPOSITION, REASON } from "../labels";
 import { articleTitle, candidateRows, durationMs, nodeTitle, parentOf, rerankScores } from "../trace";
 import WarningList from "./WarningList.vue";
 
@@ -120,13 +120,15 @@ function filterText(input) {
               <tr v-for="call in output.calls" :key="call.index">
                 <td class="mono">{{ call.index }}</td>
                 <td class="mono">{{ call.name }}</td>
-                <td class="mono small">{{ compactArgs(call.args) }}</td>
+                <td v-if="call.disposition === 'reply'" class="reply-text">{{ call.args.text }}</td>
+                <td v-else class="mono small">{{ compactArgs(call.args) }}</td>
                 <td>
                   <template v-if="call.disposition === 'executed'">执行</template>
-                  <template v-else>
+                  <template v-else-if="call.disposition === 'rejected'">
                     <div class="error-text">拒绝：{{ REASON[call.reason] || call.reason }}</div>
                     <div class="muted small">{{ call.text }}</div>
                   </template>
+                  <template v-else>{{ DISPOSITION[call.disposition] || call.disposition }}</template>
                 </td>
               </tr>
             </tbody>

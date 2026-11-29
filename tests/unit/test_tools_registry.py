@@ -138,7 +138,8 @@ def test_read_args_defaults_and_bounds():
 
 
 UNKNOWN_TOOL_TEXT = ("Unknown tool: query_news. "
-                     "Available tools: search_news, browse_news, read_articles, read_history, check_follows.")
+                     "Available tools: search_news, browse_news, read_articles, read_history, check_follows, "
+                     "reply_to_user.")
 
 
 def test_prepare_unknown_tool():

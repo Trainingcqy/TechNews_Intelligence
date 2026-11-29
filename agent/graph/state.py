@@ -33,6 +33,7 @@ class TurnGraphState(TypedDict, total=False):
     payloads: Annotated[dict[tuple[int, int], ToolPayload], merge_payloads]  # 键为步数与调用序号
     tools_called: bool
     direct_text: str
+    reply_text: str  # text of the reply_to_user call that ended the turn
     raw_answer: str
     answer: Answer
 

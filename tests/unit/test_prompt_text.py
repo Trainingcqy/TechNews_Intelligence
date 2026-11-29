@@ -53,6 +53,8 @@ PLACEHOLDERS = {
     "tools.read_history.fields.keywords": set(),
     "tools.read_history.fields.limit": set(),
     "tools.check_follows.description": set(),
+    "tools.reply_to_user.description": set(),
+    "tools.reply_to_user.fields.text": set(),
     "follow.system": set(),
     "analyze.system": set(),
     "analyze.user": {"body_note", "topic_table", "kind_table", "title", "publisher", "body"},
@@ -80,6 +82,8 @@ def test_every_prompt_takes_exactly_its_placeholders():
 
 
 def test_tool_schemas_carry_every_description_of_tools_toml():
+    names = [schema["function"]["name"] for schema in tool_schemas()]
+    assert sorted(names) == sorted({key.split(".")[1] for key in PLACEHOLDERS if key.startswith("tools.")})
     for schema in tool_schemas():
         name = schema["function"]["name"]
         assert schema["function"]["description"] == prompt_text.text(f"tools.{name}.description")

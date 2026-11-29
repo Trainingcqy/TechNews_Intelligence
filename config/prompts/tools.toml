@@ -49,3 +49,9 @@ limit = 'Number of answers to return.'
 [check_follows]
 description = '''
 Check the user's follows. It takes no parameters: it reads the user's follows itself and returns the new reports of each follow since its last check, grouped by follow, stating so for a follow without new reports. Reports that earlier answers already gave the user are not returned again. Use it ONLY when the user asks for new developments across all of their follows.'''
+
+[reply_to_user]
+description = 'Reply to the user directly and end this turn; the reply does not go through the writer model. Use it ONLY to: answer a greeting or a question about what the service can do; ask the user a question; explain that a request cannot be done, is not about the news, or is not in the news database; list the subjects the user follows. NEVER use it to state news facts.'
+
+[reply_to_user.fields]
+text = 'The reply sent to the user.'

@@ -115,6 +115,18 @@ class CheckFollowsArgs(BaseModel):
     model_config = _STRICT
 
 
+class ReplyToUserArgs(BaseModel):
+    model_config = _STRICT
+    text: str = Field(description=_field("reply_to_user", "text"))
+
+    @field_validator("text")
+    @classmethod
+    def _text_not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("text must not be blank")
+        return value
+
+
 @dataclass
 class TurnState:
     user_urls: set[str]  # 当前问题和历史用户消息中出现过的地址，已经过 url_key
@@ -222,18 +234,23 @@ TOOLS: tuple[ToolSpec, ...] = (
 )
 _SPECS = {spec.name: spec for spec in TOOLS}
 
+# Offered to the gather model beside TOOLS, but it runs nothing: the gather node ends the turn with its text.
+REPLY_TO_USER = "reply_to_user"
+
 
 def tool_schemas() -> list[dict[str, Any]]:
+    tools = [(spec.name, spec.description, spec.args_model) for spec in TOOLS]
+    tools.append((REPLY_TO_USER, prompt_text.text("tools.reply_to_user.description"), ReplyToUserArgs))
     return [
         {
             "type": "function",
             "function": {
-                "name": spec.name,
-                "description": spec.description,
-                "parameters": spec.args_model.model_json_schema(),
+                "name": name,
+                "description": description,
+                "parameters": args_model.model_json_schema(),
             },
         }
-        for spec in TOOLS
+        for name, description, args_model in tools
     ]
 
 
@@ -249,12 +266,20 @@ def _validation_text(exc: ValidationError) -> str:
     return "Invalid arguments: " + "; ".join(reasons)
 
 
+def check_reply(index: int, call: dict) -> str | ToolOutcome:
+    """The text of a reply_to_user call, or its rejection when its arguments are invalid."""
+    try:
+        return ReplyToUserArgs.model_validate(call["args"]).text
+    except ValidationError as exc:
+        return reject(index, call["id"], call["name"], _validation_text(exc), "invalid_args")
+
+
 def prepare_call(index: int, call: dict, *, state: TurnState, config: AgentConfig) -> PreparedCall | ToolOutcome:
     name, raw_args, call_id = call["name"], call["args"], call["id"]
     spec = _SPECS.get(name)
     if spec is None:
-        return reject(index, call_id, name, f"Unknown tool: {name}. Available tools: {', '.join(_SPECS)}.",
-                      "unknown_tool")
+        return reject(index, call_id, name,
+                      f"Unknown tool: {name}. Available tools: {', '.join([*_SPECS, REPLY_TO_USER])}.", "unknown_tool")
 
     try:
         args = spec.args_model.model_validate(raw_args)

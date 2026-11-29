@@ -49,6 +49,8 @@ export const REASON = {
   read_quota: "读取额度用尽"
 };
 
+export const DISPOSITION = { reply: "直接回复用户", skipped: "未执行：这一步已直接回复用户" };
+
 export const LEVEL = { listed: "列出", summary: "摘要", fulltext: "全文" };
 
 export const SORT = { relevance: "按相关性", importance: "按重要性", time: "按时间" };

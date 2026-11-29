@@ -659,3 +659,91 @@ def test_a_turn_without_check_follows_reads_no_follows(turn, monkeypatch):
 
     assert r.answer == _answered(tool_calls=("search_news",), process=SEARCH_ONLY)
     assert "follows" not in _spans(r.trace, "context")[0].output
+
+
+def _reply(text, call_id="c9") -> AIMessage:
+    return _calls((call_id, "reply_to_user", {"text": text}))
+
+
+def test_reply_to_user_in_the_first_step_ends_the_turn(turn):
+    r = turn([_reply("你说的是哪家公司？")])
+
+    assert r.answer == Answer(status="direct", text="你说的是哪家公司？", request_id="r1")
+    assert (len(r.gather.calls), r.final.calls, r.events) == (1, [], [UNDERSTANDING])
+    assert r.trace.output["route"] == {"decision": "direct", "tools_called": False, "citable": 0}
+    (step,) = _spans(r.trace, "step")
+    assert step.output == {"calls": [{"index": 0, "call_id": "c9", "name": "reply_to_user",
+                                      "args": {"text": "你说的是哪家公司？"}, "disposition": "reply"}]}
+    assert (step.status, bool(step.finished_at_ms), step.warnings) == ("ok", True, [])
+
+
+def test_reply_to_user_after_evidence_skips_synthesis_and_is_cleaned(turn):
+    r = turn([_search("Genie 4"), _reply("新闻库里的报道没有提到 Genie 4 的价格[E1]。 https://techcrunch.com/genie-4 😀")],
+             [ANSWERED])
+
+    assert r.answer == Answer(status="direct", text="新闻库里的报道没有提到 Genie 4 的价格。", tool_calls=("search_news",),
+                              process=SEARCH_ONLY, request_id="r1")
+    assert r.final.calls == []
+    assert r.events == [UNDERSTANDING, SEARCHING, FOUND]
+    assert r.trace.output["route"] == {"decision": "direct", "tools_called": True, "citable": 1}
+
+
+@pytest.mark.parametrize("found, followed", [([], ()), (FOLLOWS, ("Genie 4", "具身智能"))],
+                         ids=["no_follows", "no_new_reports"])
+def test_reply_to_user_after_check_follows_comes_before_the_fixed_replies(turn, monkeypatch, found, followed):
+    _follows(monkeypatch, found=found)
+
+    r = turn([CHECK, _reply("关注项要在页面上添加。")], user_key="tg:1", question="我关注的有什么新进展")
+
+    assert (r.answer.status, r.answer.text, r.answer.tool_calls) == ("direct", "关注项要在页面上添加。", ("check_follows",))
+    assert r.answer.followed_queries == followed
+    assert r.trace.output["route"] == {"decision": "direct", "tools_called": True, "citable": 0}
+
+
+def test_text_written_after_check_follows_is_still_dropped(turn, monkeypatch):
+    _follows(monkeypatch)
+
+    r = turn([CHECK, AIMessage(content="你关注了 Genie 4 和具身智能。")], user_key="tg:1")
+
+    assert (r.answer.status, r.answer.text) == ("not_found", "你关注的 2 项自上次查看以来都没有新报道。")
+    assert r.trace.output["route"]["reply"] == "no_new_reports"
+
+
+def test_other_calls_beside_reply_to_user_are_neither_checked_nor_run(turn, monkeypatch):
+    searched, states = [], []
+    monkeypatch.setattr(registry, "run_search_news", lambda args: searched.append(args))
+    monkeypatch.setattr("agent.turn.TurnState",
+                        lambda **kwargs: states.append(registry.TurnState(**kwargs)) or states[-1])
+
+    r = turn([_calls(("c1", "search_news", {"query": "Genie 4"}), ("c2", "read_articles", {"ids": ["E1"]}),
+                     ("c3", "search_news", {"query": "Genie 4", "days": 0}), ("c4", "reply_to_user", {"text": " "}),
+                     ("c5", "reply_to_user", {"text": "你想了解 Genie 4 的哪方面？"}),
+                     ("c6", "reply_to_user", {"text": "第二条回复"}))])
+
+    assert r.answer == Answer(status="direct", text="你想了解 Genie 4 的哪方面？", request_id="r1")
+    assert (searched, _spans(r.trace, "tool"), r.events) == ([], [], [UNDERSTANDING])
+    assert (states[0].read_count, states[0].seen_calls) == (0, set())
+    (step,) = _spans(r.trace, "step")
+    assert [(call["call_id"], call["disposition"], call.get("reason")) for call in step.output["calls"]] == [
+        ("c1", "skipped", None), ("c2", "skipped", None), ("c3", "skipped", None), ("c4", "skipped", None),
+        ("c5", "reply", None), ("c6", "skipped", None)]
+    assert (step.status, bool(step.finished_at_ms), step.warnings) == ("ok", True, [])
+    assert r.trace.output["route"] == {"decision": "direct", "tools_called": False, "citable": 0}
+
+
+def test_invalid_reply_to_user_is_rejected_and_the_model_corrects(turn):
+    r = turn([_calls(("c1", "reply_to_user", {"text": "  "}), ("c2", "search_news", {"query": "Genie 4"})),
+              _calls(("c3", "reply_to_user", {"text": "你好", "tone": "warm"})), _reply("你想了解 Genie 4 的哪方面？")],
+             [ANSWERED])
+
+    assert r.answer == Answer(status="direct", text="你想了解 Genie 4 的哪方面？", tool_calls=("search_news",),
+                              process=SEARCH_ONLY, request_id="r1")
+    first, second = (next(m for m in r.gather.calls[i] if isinstance(m, ToolMessage) and m.tool_call_id == call_id)
+                     for i, call_id in ((1, "c1"), (2, "c3")))
+    assert first.content == "Invalid arguments: text: Value error, text must not be blank"
+    assert second.content.startswith("Invalid arguments: tone: Extra inputs are not permitted\n\n")
+    steps = _spans(r.trace, "step")
+    assert [[(call["disposition"], call.get("reason")) for call in step.output["calls"]] for step in steps] == [
+        [("rejected", "invalid_args"), ("executed", None)], [("rejected", "invalid_args")], [("reply", None)]]
+    assert r.events == [UNDERSTANDING, SEARCHING, FOUND, Progress("正在分析结果")]
+    assert r.trace.output["route"] == {"decision": "direct", "tools_called": True, "citable": 1}

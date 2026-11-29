@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import tomllib
+from dataclasses import replace
 from datetime import date, datetime, timezone
 
 import pytest
@@ -16,8 +17,11 @@ from common.urls import url_key
 
 # Every prompt and the placeholders the code fills in it.
 PLACEHOLDERS = {
-    "gather.system": {"clock", "corpus"},
+    "gather.system": {"clock", "corpus", "follow_place"},
     "gather.clock": {"now", "zone"},
+    "gather.omitted_turns": {"omitted", "shown"},
+    "gather.follow_place.web": set(),
+    "gather.follow_place.telegram": set(),
     "gather.budget": {"step", "max_steps", "steps_left", "max_calls", "reads_left"},
     "gather.last_step": set(),
     "final.system": set(),
@@ -115,11 +119,14 @@ def test_the_synthesis_prompt_and_the_evidence_block_use_the_same_wording():
     registry.told[url_key(article.url)] = date(2026, 11, 10)
     registry.follows[evidence.eid] = "OpenAI, since 2026-11-01"
     registry.follows_without_news.append("Anthropic (last 14 days)")
+    read = registry.add_article(replace(article, article_id=2, url="https://example.com/b", body_level="full"), "summary")
+    registry.set_fulltext(read.eid, "text", 9, truncated=True)
     block, _ = render_for_synthesis(registry, 60000)
     # What the prompt quotes, and what the block shows for it.
     for quoted, shown in [
         ('"Coverage:"', "Coverage: "),
         ('"No full text stored"', "No full text stored"),
+        ('"first N of M characters"', "Full text, first 4 of 9 characters:"),
         ('"Cited in the answer on YYYY-MM-DD"', "Cited in the answer on 2026-11-10"),
         ('"Follow:"', "Follow: OpenAI, since 2026-11-01"),
         ('"Follows without new reports:"', "Follows without new reports: Anthropic (last 14 days)"),

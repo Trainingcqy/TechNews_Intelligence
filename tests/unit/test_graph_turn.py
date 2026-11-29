@@ -103,11 +103,11 @@ def turn(monkeypatch):
     monkeypatch.setattr(read, "fetch_bodies", lambda cur, ids: {30: BODY} if 30 in ids else {})
 
     def run(gather_replies, final_replies=(), *, config=None, history=None, user_key=None, zone=None,
-            history_reader=None, question=QUESTION):
+            history_reader=None, question=QUESTION, channel="web"):
         gather, final = FakeChat(gather_replies), FakeChat(final_replies)
         events: list = []
         answer = run_turn(
-            question, history, channel="web", request_id="r1", user_key=user_key, zone=zone, on_event=events.append,
+            question, history, channel=channel, request_id="r1", user_key=user_key, zone=zone, on_event=events.append,
             config=config or AgentConfig(),
             models=(ModelHandle("gather", "fake", "g", gather), ModelHandle("final", "fake", "f", final)),
             history_reader=history_reader,
@@ -127,15 +127,45 @@ def _turn_now(trace) -> datetime:
     return datetime.fromisoformat(context["now"]).astimezone(ZoneInfo(context["timezone"]))
 
 
+def _gather_system(trace, clock_note="", place="web") -> SystemMessage:
+    return SystemMessage(prompt_text.render(
+        "gather.system", clock=prompts.gather_clock(_turn_now(trace)) + clock_note, corpus=CORPUS,
+        follow_place=prompt_text.text(f"gather.follow_place.{place}")))
+
+
 def test_direct_reply(turn):
     r = turn([AIMessage(content="你好！有什么想了解的科技新闻？😀")])
 
     expected = Answer(status="direct", text="你好！有什么想了解的科技新闻？", request_id="r1")
     assert r.answer == expected
     assert r.events == [UNDERSTANDING]
-    system = prompt_text.render("gather.system", clock=prompts.gather_clock(_turn_now(r.trace)), corpus=CORPUS)
-    assert r.gather.calls == [[SystemMessage(system), HumanMessage(QUESTION)]]
+    assert r.gather.calls == [[_gather_system(r.trace), HumanMessage(QUESTION)]]
     assert r.final.calls == []
+
+
+@pytest.mark.parametrize("channel, place", [("web", "web"), ("telegram", "telegram"), ("cli", "web"), ("eval", "web")])
+def test_gather_system_names_where_the_channel_manages_follows(turn, channel, place):
+    r = turn([DONE], channel=channel)
+
+    assert r.gather.calls[0][0] == _gather_system(r.trace, place=place)
+    assert prompt_text.text("gather.follow_place.web") != prompt_text.text("gather.follow_place.telegram")
+
+
+@pytest.mark.parametrize("past, kept, counts", [
+    (2, 2, None),
+    (2, 1, ("1 earlier turn", "1 turn")),
+    (4, 1, ("3 earlier turns", "1 turn")),
+    (5, 3, ("2 earlier turns", "3 turns")),
+], ids=["none_omitted", "one_omitted", "many_omitted", "many_shown"])
+def test_gather_system_says_how_many_earlier_turns_were_omitted(turn, past, kept, counts):
+    history = [{"role": role, "parts": [{"text": f"{role} {i}"}]} for i in range(past) for role in ("user", "model")]
+
+    r = turn([DONE], config=AgentConfig(history_turns=kept), history=history)
+
+    note = ""
+    if counts:
+        note = "\n" + prompt_text.render("gather.omitted_turns", omitted=counts[0], shown=counts[1])
+    assert r.gather.calls[0][0] == _gather_system(r.trace, clock_note=note)
 
 
 def test_clock_lines_name_the_zone_and_its_offset():
@@ -270,7 +300,7 @@ def test_normal_answer(turn):
     system, *context, last = synthesis
     assert system == SystemMessage(prompts.FINAL_SYSTEM_PROMPT)
     assert context == [HumanMessage("上一个问题"), AIMessage("上一个回答")]
-    assert "\n\nEvidence brief:\n[E1] Title: Genie 4 adds audio\n" in last.content
+    assert "\n\nReports:\n[E1] Title: Genie 4 adds audio\n" in last.content
     assert BODY in last.content
     assert last.content.endswith("Write the final answer now.")
 
@@ -648,7 +678,7 @@ def test_follow_check_without_new_reports_beside_evidence_of_this_turn_is_synthe
 
     assert r.answer.status == "answered"
     assert r.trace.output["route"] == {"decision": "synthesize", "tools_called": True, "citable": 1}
-    assert ("\n\nEvidence brief:\nFollows without new reports: Genie 4 (since 2026-11-10), 具身智能 (last 14 days)\n\n"
+    assert ("\n\nReports:\nFollows without new reports: Genie 4 (since 2026-11-10), 具身智能 (last 14 days)\n\n"
             "[E1] Title: ") in r.final.calls[0][-1].content
 
 

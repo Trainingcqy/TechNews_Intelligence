@@ -11,7 +11,7 @@ from common.urls import _URL_RE
 NOT_FOUND_TEXT = {
     "zh": "新闻库中没有找到相关报道。新闻库只收录固定的科技媒体和公司官方渠道的文章，"
     "这件事可能不在收录范围内。也可以换一种说法或放宽时间范围再问。",
-    "en": "No relevant reports were found in the news library. The library only covers a fixed set of tech media "
+    "en": "No relevant reports were found in the news database. It only covers a fixed set of tech media "
     "and official company channels, so this may be outside its coverage. "
     "You can also rephrase the question or widen the time range and ask again.",
 }
@@ -25,20 +25,19 @@ NO_NEW_REPORTS_TEXT = {
     "en": "There have been no new reports on your {follows} since you last checked.",
 }
 BLOCKED_TEXT = {
-    "zh": "抱歉，我没能基于现有证据给出有把握的回答。可能数据库中暂无与此直接相关的信息，"
-    "建议换一个更具体的实体、时间范围或来源再试。",
-    "en": "Sorry, I couldn't produce a well-grounded answer from the available evidence. "
-    "There may be no directly relevant information in the database; "
-    "try a more specific entity, time range, or source.",
+    "zh": "抱歉，这个问题我没能依据新闻库里的报道给出有把握的回答。新闻库里可能没有直接相关的报道，"
+    "可以换一个更具体的对象或时间范围再问。",
+    "en": "Sorry, I couldn't give a well-supported answer to this from the reports in the news database. "
+    "It may have no directly relevant reports; try a more specific subject or time range.",
 }
 ERROR_TEXT = {
     "zh": "抱歉，本次分析未能完成，请稍后重试。",
     "en": "Sorry, this analysis could not be completed. Please try again later.",
 }
 GREETING_TEXT = {
-    "zh": "我可以帮助你基于新闻证据做科技情报分析。你可以直接提出公司、产品、主题、时间范围或要比较的对象。",
-    "en": "I can help you analyze tech news based on reported evidence. "
-    "Ask about a company, product, topic, time range, or things to compare.",
+    "zh": "我可以依据新闻库里的报道回答科技新闻的问题。你可以问某家公司、某个产品、某件事，或某段时间里发生了什么。",
+    "en": "I answer questions about technology news from the reports in the news database. "
+    "Ask about a company, a product, an event, or what happened in a period.",
 }
 
 _CJK_BASIC_RE = re.compile(r"[一-龥]")

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from agent.evidence import EvidenceRegistry, render_for_synthesis
+from agent.evidence import EvidenceRegistry, counted, render_for_synthesis
 from common import prompt_text
 
 # Read at call time, so that an evaluation run can replace it.
@@ -30,8 +30,14 @@ def final_clock(now: datetime) -> str:
     return _clock("final.clock", now)
 
 
-def render_gather_system(now: datetime, corpus: str) -> str:
-    return prompt_text.render("gather.system", clock=gather_clock(now), corpus=corpus)
+def render_gather_system(now: datetime, corpus: str, omitted: int, shown: int, channel: str) -> str:
+    clock = gather_clock(now)
+    if omitted > 0:
+        note = prompt_text.render("gather.omitted_turns", omitted=counted(omitted, "earlier turn", "earlier turns"),
+                                  shown=counted(shown, "turn", "turns"))
+        clock = f"{clock}\n{note}"
+    place = prompt_text.text(f"gather.follow_place.{'telegram' if channel == 'telegram' else 'web'}")
+    return prompt_text.render("gather.system", clock=clock, corpus=corpus, follow_place=place)
 
 
 def render_final_user(question: str, registry: EvidenceRegistry, max_chars: int,

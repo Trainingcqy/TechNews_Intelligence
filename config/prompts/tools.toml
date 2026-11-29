@@ -11,7 +11,7 @@ end_date = 'End date of the period, inclusive. MUST be set together with start_d
 topic = 'Topic. Set it ONLY when the question names a topic; when empty, all topics are covered.'
 kind = 'Article type. When empty, all types are covered.'
 publisher_kind = 'official for official releases only, media for media reports only. When empty, both are included.'
-sort = 'relevance ranks by relevance to query. importance puts first the stories whose titles mention query and that several publishers reported, and relevance fills the remaining places. time ranks by publication time, newest first.'
+sort = 'relevance ranks by relevance to query. importance puts first the stories whose titles mention query and that several publishers reported, and relevance fills the remaining places. time takes the stories most relevant to query and lists them by publication time, newest first.'
 limit = 'Number of stories to return.'
 
 [browse_news]
@@ -30,7 +30,7 @@ sort = 'importance ranks by the number of publishers that reported the story. ti
 limit = 'Number of stories to return.'
 
 [read_articles]
-description = 'Read the full text of reports. Returns the title, publisher, date and text length of each report, followed by the text read; the text is also added to the evidence for the model that writes the answer.'
+description = 'Read the full text of reports. Returns the title, publisher, date and text length of each report, followed by the text read; the text is also added to the evidence for the second stage.'
 
 [read_articles.fields]
 ids = 'Evidence ids from search results, such as E3.'
@@ -48,10 +48,10 @@ limit = 'Number of answers to return.'
 
 [check_follows]
 description = '''
-Check the user's follows. It takes no parameters: it reads the user's follows itself and returns the new reports of each follow since its last check, grouped by follow, stating so for a follow without new reports. Reports that earlier answers already gave the user are not returned again. Use it ONLY when the user asks for new developments across all of their follows.'''
+Check the user's follows. It takes no parameters: it reads the user's follows itself and returns the new reports of each follow since its last check, grouped by follow, stating so for a follow without new reports. Reports that earlier answers already gave the user are not returned again. Use it ONLY when the user asks for new developments across all of their follows, or asks which subjects they follow.'''
 
 [reply_to_user]
-description = 'Reply to the user directly and end this turn; the reply does not go through the writer model. Use it ONLY to: answer a greeting or a question about what the service can do; ask the user a question; explain that a request cannot be done, is not about the news, or is not in the news database; list the subjects the user follows. NEVER use it to state news facts.'
+description = 'Reply to the user directly and end this turn. Use it when what you have to tell the user does not come from reports. NEVER use it to state news facts.'
 
 [reply_to_user.fields]
 text = 'The reply sent to the user.'

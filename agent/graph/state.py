@@ -52,6 +52,7 @@ class TurnRuntime:
     tool_names: list[str]  # 已执行的工具名，按调用顺序
     followed_queries: list[str]
     now: datetime  # 本轮开始的时刻，在用户时区；两个模型拿到的当前时间都取它
+    channel: str  # web, telegram, cli or eval; the gather prompt names where this entrance manages follows
     process: list[tuple[str, ProcessItem]] = field(default_factory=list)  # each with the tool that produced it
     read_ids: set[int] = field(default_factory=set)  # articles already in process
     found: str = ""  # what the last step found, shown while the gather model weighs it

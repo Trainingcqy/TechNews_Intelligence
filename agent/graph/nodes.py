@@ -52,7 +52,9 @@ def prepare(state, config) -> dict:
     with trace_span("context") as span:
         context = build_context(state["history"], runtime.registry, runtime.config)
         runtime.tool_state.user_urls = context.user_urls | {url_key(url) for url in extract_urls(question)}
-        system = prompts.render_gather_system(runtime.now, corpus_info())
+        omitted = context.history_turns - context.turns_used
+        system = prompts.render_gather_system(runtime.now, corpus_info(), omitted, context.turns_used,
+                                              runtime.channel)
         history_eids = [evidence.eid for evidence in runtime.registry.items()]
         for eid in history_eids:
             runtime.provenance[eid] = {"registered": "history", "upgraded": []}

@@ -35,7 +35,8 @@ def run_turn(
     models: tuple[ModelHandle, ModelHandle] | None = None,
     history_reader: Callable[[], list[dict]] | None = None,
 ) -> Answer:
-    """channel is web, telegram, cli or eval and only labels the trace. zone is the user's clock zone, DEFAULT_ZONE when
+    """channel is web, telegram, cli or eval: it labels the trace and decides where the gather prompt says follows are
+    managed. zone is the user's clock zone, DEFAULT_ZONE when
     not given. stop, set from another thread, ends the turn with status stopped before its next model call; a call
     already running finishes and its result is dropped. history_reader returns the user's past messages for
     read_history; without it there are none on record."""
@@ -45,7 +46,8 @@ def run_turn(
     runtime = TurnRuntime(
         registry=EvidenceRegistry(),
         tool_state=TurnState(user_urls=set(), user_key=user_key, history_reader=history_reader),
-        config=config, models=models, emit=emit, tool_names=[], followed_queries=[], now=datetime.now(zone), stop=stop,
+        config=config, models=models, emit=emit, tool_names=[], followed_queries=[], now=datetime.now(zone),
+        channel=channel, stop=stop,
     )
     with using_zone(zone), request_trace(question=question, channel=channel, thread_id=thread_id,
                                          request_id=request_id) as trace:

@@ -32,6 +32,7 @@ class TurnGraphState(TypedDict, total=False):
     rejected: list[ToolOutcome]  # 本步在校验阶段被拒绝的调用
     payloads: Annotated[dict[tuple[int, int], ToolPayload], merge_payloads]  # 键为步数与调用序号
     tools_called: bool
+    text_returned: bool  # text written after a tool call has been returned to the gather model this turn
     direct_text: str
     reply_text: str  # text of the reply_to_user call that ended the turn
     raw_answer: str

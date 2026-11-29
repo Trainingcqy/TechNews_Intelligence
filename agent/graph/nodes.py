@@ -83,11 +83,24 @@ def gather(state, config) -> dict:
         return {"pending": [], "rejected": []}
     if state["step"]:
         runtime.emit(progress.analyzing(runtime.found))
+    messages, number, returned = state["messages"], state["step"], bool(state.get("text_returned"))
     # The step stays open until collect has registered this step's evidence.
-    step = runtime.step_span = start_span("step", attributes={"step": state["step"] + 1})
+    step = runtime.step_span = start_span("step", attributes={"step": number + 1})
     with within(step):
-        reply = call_with_tools(runtime.models[0], state["messages"], tool_schemas())
+        reply = call_with_tools(runtime.models[0], messages, tool_schemas())
     text = coerce_to_text(reply.content)
+    if (state.get("tools_called") and not reply.tool_calls and text.strip() != "DONE"
+            and not returned and number + 1 < limits.max_steps):
+        step.output = {"calls": [], "returned": text}
+        step.warn("text_returned")
+        step.finish()
+        messages = [*messages, reply, HumanMessage(prompt_text.text("gather.text_returned"))]
+        number, returned = number + 1, True
+        runtime.check_stop()
+        step = runtime.step_span = start_span("step", attributes={"step": number + 1})
+        with within(step):
+            reply = call_with_tools(runtime.models[0], messages, tool_schemas())
+        text = coerce_to_text(reply.content)
     replies = any(call["name"] == REPLY_TO_USER for call in reply.tool_calls)
     # Handing over yields at worst a grounded answer or a fixed reply; a reply would send any text to the user.
     if not reply.tool_calls or (text.strip() == "DONE" and replies):
@@ -126,8 +139,8 @@ def gather(state, config) -> dict:
                              for index, call in enumerate(reply.tool_calls)]}
     if rejected:
         step.warn("calls_rejected")
-    return {"messages": [*state["messages"], reply], "pending": pending, "rejected": rejected,
-            "tools_called": True}
+    return {"messages": [*messages, reply], "step": number, "text_returned": returned, "pending": pending,
+            "rejected": rejected, "tools_called": True}
 
 
 def after_gather(state) -> list[Send] | str:

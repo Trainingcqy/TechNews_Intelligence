@@ -24,6 +24,7 @@ PLACEHOLDERS = {
     "gather.follow_place.telegram": set(),
     "gather.budget": {"step", "max_steps", "steps_left", "max_calls", "reads_left"},
     "gather.last_step": set(),
+    "gather.text_returned": set(),
     "final.system": set(),
     "final.user": {"clock", "question", "brief"},
     "final.clock": {"now", "zone"},

@@ -751,10 +751,97 @@ def test_reply_to_user_after_check_follows_comes_before_the_fixed_replies(turn, 
 def test_text_written_after_check_follows_is_still_dropped(turn, monkeypatch):
     _follows(monkeypatch)
 
-    r = turn([CHECK, AIMessage(content="你关注了 Genie 4 和具身智能。")], user_key="tg:1")
+    text = AIMessage(content="你关注了 Genie 4 和具身智能。")
+
+    r = turn([CHECK, text, text], user_key="tg:1")
 
     assert (r.answer.status, r.answer.text) == ("not_found", "你关注的 2 项都没有新报道。")
     assert r.trace.output["route"]["reply"] == "no_new_reports"
+    # The first text is returned to the model once; the same text written again is dropped.
+    assert len(r.gather.calls) == 3
+    assert [step.output.get("reply") for step in _spans(r.trace, "step")] == [None, None, text.content]
+
+
+RETURNED = HumanMessage(prompt_text.text("gather.text_returned"))
+
+
+def test_text_after_a_tool_call_is_returned_and_the_model_replies(turn):
+    text = AIMessage(content="Genie 4 新增了音频。")
+
+    r = turn([_search("Genie 4"), text, _reply("新闻库里的报道没有提到 Genie 4 的价格。")], [ANSWERED])
+
+    assert r.answer == Answer(status="direct", text="新闻库里的报道没有提到 Genie 4 的价格。", tool_calls=("search_news",),
+                              process=SEARCH_ONLY, request_id="r1")
+    assert r.final.calls == []
+    assert r.events == [UNDERSTANDING, SEARCHING, FOUND]
+    assert r.gather.calls[2] == [*r.gather.calls[1], text, RETURNED]
+    steps = _spans(r.trace, "step")
+    assert [step.attributes["step"] for step in steps] == [1, 2, 3]
+    assert (steps[1].output, steps[1].warnings) == ({"calls": [], "returned": "Genie 4 新增了音频。"}, ["text_returned"])
+    assert (steps[2].output["reply"], steps[2].warnings) == ("新闻库里的报道没有提到 Genie 4 的价格。", [])
+    assert all(step.status == "ok" and step.finished_at_ms for step in steps)
+    assert [span.parent_id for span in _spans(r.trace, "llm")] == [step.span_id for step in steps]
+    assert r.trace.output["route"] == {"decision": "direct", "via": "reply_to_user", "tools_called": True,
+                                       "citable": 1}
+
+
+def test_done_after_returned_text_hands_over_to_synthesis(turn):
+    r = turn([_search("Genie 4"), AIMessage(content="已完成阅读。"), DONE], [ANSWERED], config=AgentConfig(max_steps=3))
+
+    assert r.answer == _answered(tool_calls=("search_news",), process=SEARCH_ONLY)
+    assert len(r.gather.calls) == 3 and len(r.final.calls) == 1
+    assert _spans(r.trace, "step")[2].output == {"calls": [], "reply": "DONE"}
+    assert r.trace.output["route"] == {"decision": "synthesize", "tools_called": True, "citable": 1}
+    assert r.trace.all_warnings() == ["text_returned"]
+
+
+def test_tool_call_after_returned_text_runs_and_steps_go_on(turn):
+    text = AIMessage(content="我先读一下全文。")
+
+    r = turn([_search("Genie 4"), text, _calls(("c2", "read_articles", {"ids": ["E1"]})), AIMessage(content="读完了。")],
+             [ANSWERED])
+
+    assert r.answer == _answered(tool_calls=("search_news", "read_articles"), process=SEARCH_AND_READ)
+    assert r.gather.calls[3][:len(r.gather.calls[2])] == r.gather.calls[2]
+    assert r.gather.calls[3][-1].content.endswith("\n\n" + prompt_text.render(
+        "gather.budget", step="3", max_steps="5", steps_left="2 steps", max_calls="5", reads_left="9 reads"))
+    assert BODY in r.gather.calls[3][-1].content
+    # Text written again after the next tool call is not returned a second time.
+    assert len(r.gather.calls) == 4
+    steps = _spans(r.trace, "step")
+    assert [step.attributes["step"] for step in steps] == [1, 2, 3, 4]
+    assert [step.warnings for step in steps] == [[], ["text_returned"], [], []]
+    assert steps[3].output == {"calls": [], "reply": "读完了。"}
+    assert r.trace.output["evidence"][0]["upgraded"] == [{"step": 3, "call": 0, "level": "fulltext"}]
+    assert r.trace.output["route"] == {"decision": "synthesize", "tools_called": True, "citable": 1}
+
+
+def test_text_in_the_last_step_is_not_returned(turn):
+    r = turn([_search("Genie 4"), AIMessage(content="Genie 4 新增了音频。")], [ANSWERED], config=AgentConfig(max_steps=2))
+
+    assert r.answer == _answered(tool_calls=("search_news",), process=SEARCH_ONLY)
+    assert len(r.gather.calls) == 2
+    assert _spans(r.trace, "step")[1].output == {"calls": [], "reply": "Genie 4 新增了音频。"}
+    assert r.trace.all_warnings() == []
+
+
+def test_done_after_a_tool_call_is_not_returned(turn):
+    r = turn([_search("Genie 4"), AIMessage(content=" DONE\n")], [ANSWERED])
+
+    assert r.answer == _answered(tool_calls=("search_news",), process=SEARCH_ONLY)
+    assert len(r.gather.calls) == 2
+    assert r.trace.all_warnings() == []
+
+
+def test_stop_during_the_returned_step_skips_the_next_model_call(turn):
+    stop = threading.Event()
+    gather = StoppingChat([_search("Genie 4"), AIMessage(content="Genie 4 新增了音频。"), _reply("placeholder")], stop,
+                          at=2)
+
+    answer, trace = _run_stoppable(turn, gather, FakeChat([ANSWERED]), stop)
+
+    assert (answer.status, len(gather.calls)) == ("stopped", 2)
+    assert trace.status == "stopped"
 
 
 def test_other_calls_beside_reply_to_user_are_neither_checked_nor_run(turn, monkeypatch):

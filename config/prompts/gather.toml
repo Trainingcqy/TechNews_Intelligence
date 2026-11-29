@@ -88,6 +88,8 @@ budget = 'Step {step} of {max_steps} done; {steps_left} left, up to {max_calls} 
 
 last_step = 'The next step is the last: its results go straight to the second stage.'
 
+text_returned = 'Automatic note, not from the user: your last message was not sent to the user. After a tool call, text reaches the user ONLY through reply_to_user. When what you have to tell the user does not come from reports, call reply_to_user with it. Otherwise write ONLY the word DONE, and the second stage writes the answer from the reports.'
+
 # Where the user manages follows, by entrance; the command line and the evaluation read as the web page does.
 [follow_place]
 web = "in the follow list in the page's sidebar"

@@ -117,18 +117,22 @@ def test_the_synthesis_prompt_and_the_evidence_block_use_the_same_wording():
     registry = EvidenceRegistry()
     evidence = registry.add_article(article, "summary", StoryStats(1, 1, 1, ("official",), published, published))
     registry.told[url_key(article.url)] = date(2026, 11, 10)
-    registry.follows[evidence.eid] = "OpenAI, since 2026-11-01"
+    registry.follows[evidence.eid] = ["OpenAI, since 2026-11-01", "Google, last 14 days"]
     registry.follows_without_news.append("Anthropic (last 14 days)")
     read = registry.add_article(replace(article, article_id=2, url="https://example.com/b", body_level="full"), "summary")
     registry.set_fulltext(read.eid, "text", 9, truncated=True)
     block, _ = render_for_synthesis(registry, 60000)
+    left_out = EvidenceRegistry()
+    left_out.set_fulltext(left_out.add_article(article, "summary").eid, "text", 4, truncated=False)
+    block += render_for_synthesis(left_out, 0)[0]
     # What the prompt quotes, and what the block shows for it.
     for quoted, shown in [
         ('"Coverage:"', "Coverage: "),
         ('"No full text stored"', "No full text stored"),
         ('"first N of M characters"', "Full text, first 4 of 9 characters:"),
         ('"Cited in the answer on YYYY-MM-DD"', "Cited in the answer on 2026-11-10"),
-        ('"Follow:"', "Follow: OpenAI, since 2026-11-01"),
+        ('"Full text not included"', "Full text not included: "),
+        ('"Follow:"', "Follow: OpenAI, since 2026-11-01; Google, last 14 days"),
         ('"Follows without new reports:"', "Follows without new reports: Anthropic (last 14 days)"),
         ('publisher role is "official"', ", official |"),
     ]:

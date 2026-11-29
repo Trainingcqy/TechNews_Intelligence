@@ -54,7 +54,7 @@ function foldClosingCall(nodes, node) {
   const calls = step.calls || [];
   const closing = calls.some((item) => item.disposition === "reply")
     ? "reply"
-    : node.attributes?.step === 1 && !calls.length
+    : node.attributes?.step === 1 && step.reply.trim() !== "DONE"
       ? "direct"
       : "end";
   return Object.assign(call, { parent_span_id: null, closing, stepOutput: step });

@@ -30,12 +30,12 @@ sort = 'importance ranks by the number of publishers that reported the story. ti
 limit = 'Number of stories to return.'
 
 [read_articles]
-description = 'Read the full text of reports. Returns the title, publisher, date and text length of each report, followed by the text read; the text is also added to the evidence for the second stage.'
+description = 'Read the full text of reports. Returns the title, publisher, date and text length of each report, followed by the text read; the text is also added to the evidence for the second stage. For a report without stored full text, it returns the summary, and the title and summary are what the second stage gets.'
 
 [read_articles.fields]
-ids = 'Evidence ids from search results, such as E3.'
+ids = 'Evidence ids, such as E3: from tool results, or from the [E…] marks in an earlier answer of this conversation.'
 urls = "Links that appear in the user's messages. No other links are accepted."
-max_chars = 'Maximum number of characters to read from each report.'
+max_chars = 'Maximum number of characters to read from each report. Leave it empty to read the whole report; set it ONLY to read less.'
 
 [read_history]
 description = '''

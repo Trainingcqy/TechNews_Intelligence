@@ -60,7 +60,7 @@ class TurnRuntime:
     step_span: Span | None = None
     provenance: dict[str, dict] = field(default_factory=dict)  # 证据编号到登记与升级的位置
     route: dict | None = None
-    left_out: list[str] = field(default_factory=list)  # ids whose body, or for a history item the whole entry, is not in the brief
+    left_out: list[str] = field(default_factory=list)  # ids of the items left out of the brief, and of the reads whose body is
     citations: CitationCheck | None = None
     stop: threading.Event | None = None  # set from another thread when the page stops the turn
 

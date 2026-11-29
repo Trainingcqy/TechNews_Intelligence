@@ -115,8 +115,25 @@ def test_article_without_body_registers_summary_and_skips_fetch(monkeypatch):
 
     assert (result.items[0].text, result.items[0].error) == (None, "no full text stored")
     assert registry.get("E1").level == "summary"
-    assert outcome.gather_text == "read_articles results:\n[E1] read failed: no full text stored."
-    assert outcome.ok is False
+    assert outcome.gather_text.splitlines() == [
+        "read_articles results:",
+        '[E1] "Genie 4 adds audio" TechCrunch · 2026-11-12 | no full text stored; its title and summary are in the '
+        'evidence',
+        "Summary: 谷歌发布 Genie 4。",
+    ]
+    assert (outcome.ok, outcome.error) == (False, outcome.gather_text)
+
+
+def test_without_max_chars_the_whole_body_is_read(monkeypatch):
+    body = "a" * 30000
+    _fake_db(monkeypatch, bodies={30: body})
+    registry = EvidenceRegistry()
+    registry.add_article(ARTICLE, "listed")
+
+    result, outcome = _read(registry, ids=["E1"])
+
+    assert (result.items[0].text, registry.get("E1").truncated) == (body, False)
+    assert outcome.gather_text.splitlines()[1].endswith("| 30000 characters in full; added to the evidence")
 
 
 def test_truncation_and_result_text(monkeypatch):
@@ -140,7 +157,7 @@ def test_truncation_and_result_text(monkeypatch):
     assert outcome.ok is True
 
 
-def test_result_text_follows_each_read_title_and_failures_add_nothing(monkeypatch):
+def test_result_text_follows_each_target_and_a_report_without_full_text_gives_its_summary(monkeypatch):
     second = replace(ARTICLE, article_id=31, url="https://www.theverge.com/genie-4", title="Genie 4 hands-on")
     third = replace(ARTICLE, article_id=32, url="https://example.com/c", title="No body", body_level="excerpt")
     _fake_db(monkeypatch, bodies={30: "first\ntext", 31: "second"})
@@ -156,8 +173,10 @@ def test_result_text_follows_each_read_title_and_failures_add_nothing(monkeypatc
         "first",
         "text",
         "[E9] read failed: unknown id.",
-        "[E3] read failed: no full text stored.",
+        '[E3] "No body" TechCrunch · 2026-11-12 | no full text stored; its title and summary are in the evidence',
+        "Summary: 谷歌发布 Genie 4。",
         '[E2] "Genie 4 hands-on" TechCrunch · 2026-11-12 | 6 characters in full; added to the evidence',
         "second",
     ]
     assert registry.get("E1").fulltext == "first\ntext"
+    assert (registry.get("E3").level, registry.get("E3").fulltext) == ("summary", None)

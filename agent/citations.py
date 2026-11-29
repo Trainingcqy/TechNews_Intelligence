@@ -21,8 +21,8 @@ NO_FOLLOWS_TEXT = {
 }
 # Filled with both n and follows; each language uses one of them.
 NO_NEW_REPORTS_TEXT = {
-    "zh": "你关注的 {n} 项自上次查看以来都没有新报道。",
-    "en": "There have been no new reports on your {follows} since you last checked.",
+    "zh": "你关注的 {n} 项都没有新报道。",
+    "en": "There are no new reports on your {follows}.",
 }
 BLOCKED_TEXT = {
     "zh": "抱歉，这个问题我没能依据新闻库里的报道给出有把握的回答。新闻库里可能没有直接相关的报道，"
@@ -55,7 +55,7 @@ _SOURCE_HEADER_RE = re.compile(
 _STATUS_RE = re.compile(r"^\s*STATUS:\s*(answered|insufficient)\s*$", re.IGNORECASE)
 _NUMERIC_CITATION_RE = re.compile(r"\[(\d{1,3})\]")
 _EID_LIST_RE = re.compile(r"\[(E\d{1,3}(?:\s*[,，、]\s*E\d{1,3})+)\]")
-_EID_RE = re.compile(r"\[E(\d{1,3})\]")
+_EID_RE = re.compile(r"\[E(\d{1,3})\]|(?<![A-Za-z0-9_\[])E(\d{1,3})(?![A-Za-z0-9_\]-])")
 _EID_MARKER_RE = re.compile(r"\[E\d{1,3}(?:\s*[,，、]\s*E\d{1,3})*\]")
 # Deletions leave a placeholder so that the cleanup in step 5 touches only the spots
 # where something was removed, never brackets or spacing the model wrote itself.
@@ -104,12 +104,9 @@ def strip_source_section(text: str) -> str:
 def split_status(raw: str) -> tuple[str | None, str]:
     lines = raw.splitlines(keepends=True)
     for i, line in enumerate(lines):
-        if not line.strip():
-            continue
         match = _STATUS_RE.match(line)
-        if match is None:
-            break
-        return match.group(1).lower(), "".join(lines[:i] + lines[i + 1 :])
+        if match is not None:
+            return match.group(1).lower(), "".join(lines[:i] + lines[i + 1 :])
     return None, raw
 
 
@@ -123,8 +120,11 @@ def resolve_citations(body: str, registry: EvidenceRegistry) -> tuple[str, tuple
     removed: dict[str, None] = {}
 
     def renumber(match: re.Match[str]) -> str:
-        eid = f"E{match.group(1)}"
+        bracketed = match.group(1) is not None
+        eid = f"E{match.group(1) if bracketed else match.group(2)}"
         if eid not in citable:
+            if not bracketed:
+                return match.group(0)
             removed[eid] = None
             return _DELETED
         numbers.setdefault(eid, len(numbers) + 1)

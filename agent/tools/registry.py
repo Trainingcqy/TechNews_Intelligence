@@ -88,7 +88,7 @@ class ReadArticlesArgs(BaseModel):
     model_config = _STRICT
     ids: list[str] = Field(default_factory=list, max_length=5, description=_field("read_articles", "ids"))
     urls: list[str] = Field(default_factory=list, max_length=5, description=_field("read_articles", "urls"))
-    max_chars: int = Field(default=4000, ge=800, le=40000, description=_field("read_articles", "max_chars"))
+    max_chars: int = Field(default=40000, ge=800, le=40000, description=_field("read_articles", "max_chars"))
 
     @model_validator(mode="after")
     def _check_targets(self) -> ReadArticlesArgs:

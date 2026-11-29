@@ -115,7 +115,7 @@ def check_final(handle: ModelHandle, config: AgentConfig) -> bool:
     status, body = split_status(raw)
     print(f"耗时 {seconds:.1f}s，输出 {len(raw)} 字符")
     if status is None:
-        print("失败：输出第一行不是 STATUS: answered 或 STATUS: insufficient，解析不出状态")
+        print("失败：输出里没有独占一行的 STATUS: answered 或 STATUS: insufficient，解析不出状态")
         print(f"        输出前 {_PREVIEW_CHARS} 字：{raw[:_PREVIEW_CHARS]!r}")
         return False
     print(f"状态：{status}")

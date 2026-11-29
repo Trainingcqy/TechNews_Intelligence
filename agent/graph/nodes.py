@@ -87,9 +87,12 @@ def gather(state, config) -> dict:
     step = runtime.step_span = start_span("step", attributes={"step": state["step"] + 1})
     with within(step):
         reply = call_with_tools(runtime.models[0], state["messages"], tool_schemas())
-    if not reply.tool_calls:
-        text = coerce_to_text(reply.content)
-        step.output = {"calls": [], "reply": text}
+    text = coerce_to_text(reply.content)
+    replies = any(call["name"] == REPLY_TO_USER for call in reply.tool_calls)
+    # Handing over yields at worst a grounded answer or a fixed reply; a reply would send any text to the user.
+    if not reply.tool_calls or (text.strip() == "DONE" and replies):
+        step.output = {"calls": [_call_record(index, call, None, "dropped")
+                                 for index, call in enumerate(reply.tool_calls)], "reply": text}
         step.finish()
         runtime.step_span = None
         return {"direct_text": text, "pending": [], "rejected": []}
@@ -182,10 +185,14 @@ def route(state, config) -> dict:
     question = state["question"]
     tools_called = bool(state.get("tools_called"))
     citable = len(runtime.registry.citable_ids())
+    done = not tools_called and state.get("direct_text", "").strip() == "DONE"
+    if done and citable:
+        runtime.route = {"decision": "synthesize", "tools_called": False, "citable": citable}
+        return {}
     if "reply_text" in state or not tools_called:
         runtime.route = {"decision": "direct", "via": "reply_to_user" if "reply_text" in state else "text",
                          "tools_called": tools_called, "citable": citable}
-        text = state.get("reply_text", state.get("direct_text", ""))
+        text = "" if done else state.get("reply_text", state.get("direct_text", ""))
         return {"answer": Answer(status="direct", text=clean_direct_reply(text, question))}
     checks = _follow_checks(state, runtime.registry)
     reply = None
@@ -230,8 +237,8 @@ def synthesize(state, config) -> dict:
         state["question"], registry, runtime.config.synthesis_evidence_chars, runtime.now)
     if runtime.left_out:
         warn("evidence_truncated")
-    # A left-out history item is not in the brief; an item whose body is left out keeps its entry.
-    reports = len(registry.citable_ids()) - sum(registry.get(eid).history for eid in runtime.left_out)
+    # A read whose body is left out keeps its entry; every other left-out item is not in the brief.
+    reports = len(registry.citable_ids()) - sum(registry.get(eid).level != "fulltext" for eid in runtime.left_out)
     runtime.emit(progress.writing(reports))
     messages = [SystemMessage(prompts.FINAL_SYSTEM_PROMPT), *state["context_messages"], HumanMessage(user)]
     return {"raw_answer": call_text(runtime.models[1], messages)}

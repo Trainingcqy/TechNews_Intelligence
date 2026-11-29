@@ -59,9 +59,18 @@ def _registry() -> EvidenceRegistry:
     [
         ("STATUS: answered\n正文", ("answered", "正文")),
         ("\n  status: Insufficient  \n正文", ("insufficient", "\n正文")),
-        ("正文\nSTATUS: answered", (None, "正文\nSTATUS: answered")),
+        ("\n\nSTATUS: answered\n\n正文", ("answered", "\n\n\n正文")),
+        ("## 结论\nSTATUS: answered\n\n正文", ("answered", "## 结论\n\n正文")),
+        ("前文\nSTATUS: insufficient\n后文", ("insufficient", "前文\n后文")),
+        ("正文\n\nStatus:answered\n\n后文", ("answered", "正文\n\n\n后文")),
+        ("正文\nSTATUS: answered", ("answered", "正文\n")),
+        ("STATUS: answered\n正文\nSTATUS: insufficient", ("answered", "正文\nSTATUS: insufficient")),
+        ("正文", (None, "正文")),
+        ("结论：STATUS: answered", (None, "结论：STATUS: answered")),
+        ("结论 STATUS: answered 其余", (None, "结论 STATUS: answered 其余")),
         ("STATUS: unknown\n正文", (None, "STATUS: unknown\n正文")),
         ("STATUS: answered now\n正文", (None, "STATUS: answered now\n正文")),
+        ("正文\nSTATUS: answered now", (None, "正文\nSTATUS: answered now")),
     ],
 )
 def test_split_status(raw: str, expected: tuple[str | None, str]) -> None:
@@ -112,6 +121,90 @@ def test_resolve_keeps_brackets_and_spacing_the_model_wrote() -> None:
     assert check.removed_any is False
 
 
+def test_resolve_converts_bare_ids_in_chinese_context() -> None:
+    text, sources, check = resolve_citations("甲E3乙，丙（E1）丁。E4。", _registry())
+    assert text == "甲[1]乙，丙（[2]）丁。[3]。"
+    assert check == CitationCheck(cited=(("E3", 1), ("E1", 2), ("E4", 3)))
+    assert [source.url for source in sources] == ["https://b.com/3", "https://a.com/1", "https://c.com/4"]
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("E1", "[1]"),
+        ("见 E1.", "见 [1]."),
+        ("见 E1，", "见 [1]，"),
+        ("(E1)", "([1])"),
+        ("E1:摘要", "[1]:摘要"),
+        ("E1\nE1", "[1]\n[1]"),
+        ("E1 E1", "[1]"),
+    ],
+)
+def test_resolve_converts_bare_id_at_boundary(raw: str, expected: str) -> None:
+    text, sources, check = resolve_citations(raw, _registry())
+    assert text == expected
+    assert (check.cited, [source.url for source in sources]) == ((("E1", 1),), ["https://a.com/1"])
+
+
+@pytest.mark.parametrize(
+    "raw",
+    ["SE1", "1E1", "_E1", "E1_", "E1x", "xE1", "E1-2680", "[见 E1]", "[E1 说明", "E1234", "E1]", "[E", "E", "E 1"],
+)
+def test_resolve_keeps_bare_text_that_is_not_an_id(raw: str) -> None:
+    text, sources, check = resolve_citations(raw, _registry())
+    assert text == raw
+    assert (check.cited, sources, check.removed_any) == ((), (), False)
+
+
+def test_resolve_bare_id_allows_up_to_three_digits() -> None:
+    registry = EvidenceRegistry()
+    for n in range(1, 1235):
+        registry.add_article(replace(ARTICLE, article_id=n, url=f"https://a.com/{n}"), "summary")
+    text, _, check = resolve_citations("E1234 E123 E12", registry)
+    assert text == "E1234 [1] [2]"
+    assert check.cited == (("E123", 1), ("E12", 2))
+
+
+def test_resolve_bare_and_bracketed_ids_share_numbering_by_first_appearance() -> None:
+    text, sources, check = resolve_citations("甲 E3，乙 [E1]，丙 E1、[E3]，丁 E4 [E1, E3]。", _registry())
+    assert text == "甲 [1]，乙 [2]，丙 [2]、[1]，丁 [3] [2][1]。"
+    assert check.cited == (("E3", 1), ("E1", 2), ("E4", 3))
+    assert [source.n for source in sources] == [1, 2, 3]
+
+
+def test_resolve_bracketed_after_bare_id_keeps_number() -> None:
+    text, _, check = resolve_citations("[E1] 甲 E3 乙 [E3] 丙 E1。", _registry())
+    assert text == "[1] 甲 [2] 乙 [2] 丙 [1]。"
+    assert check.cited == (("E1", 1), ("E3", 2))
+
+
+def test_resolve_expands_bare_id_lists() -> None:
+    text, sources, check = resolve_citations("注：E4、E1、E3 仅有摘要，E4、E4 为全文。", _registry())
+    assert text == "注：[1]、[2]、[3] 仅有摘要，[1]、[1] 为全文。"
+    assert [source.n for source in sources] == [1, 2, 3]
+    assert check.cited == (("E4", 1), ("E1", 2), ("E3", 3))
+
+
+def test_resolve_keeps_bare_ids_that_cannot_be_cited() -> None:
+    text, sources, check = resolve_citations("说明：E2 与 E9 是普通编号，E1 可引用 [E99]。", _registry())
+    assert text == "说明：E2 与 E9 是普通编号，[1] 可引用。"
+    assert [source.url for source in sources] == ["https://a.com/1"]
+    assert check.removed_eids == ("E99",)
+
+
+def test_resolve_does_not_convert_bare_ids_inside_urls() -> None:
+    text, sources, check = resolve_citations("见 https://x.com/E1，另见 https://x.com/a?id=E3，以及 E4。", _registry())
+    assert text == "见，另见，以及 [1]。"
+    assert [source.url for source in sources] == ["https://c.com/4"]
+    assert (check.removed_urls, check.cited) == (2, (("E4", 1),))
+
+
+def test_resolve_bare_ids_next_to_numeric_citations() -> None:
+    text, _, check = resolve_citations("甲 [1] E1 乙 E1[2]。", _registry())
+    assert text == "甲 [1] 乙 [1]。"
+    assert (check.removed_numeric, check.cited) == (2, (("E1", 1),))
+
+
 def test_finalize_empty_output_is_error() -> None:
     answer, check = finalize_answer("  \n", _registry(), "问题")
     assert (answer.status, answer.text, answer.error_code) == ("error", ERROR_TEXT["zh"], "empty_synthesis")
@@ -132,6 +225,12 @@ def test_finalize_answered_with_valid_citation(raw: str, status_line: str | None
     assert (answer.status, answer.text) == ("answered", "结论 [1]")
     assert [source.url for source in answer.sources] == ["https://b.com/3"]
     assert (check.status_line, check.cited) == (status_line, (("E3", 1),))
+
+
+def test_finalize_removes_status_line_after_heading_and_converts_bare_ids() -> None:
+    answer, check = finalize_answer("## 结论\nSTATUS: answered\n\n甲 [E3]，注：E1、E3 仅有摘要。", _registry(), "问题")
+    assert (answer.status, answer.text) == ("answered", "## 结论\n\n甲 [1]，注：[2]、[1] 仅有摘要。")
+    assert check.status_line == "answered"
 
 
 def test_finalize_without_valid_citation_is_blocked_in_question_language() -> None:

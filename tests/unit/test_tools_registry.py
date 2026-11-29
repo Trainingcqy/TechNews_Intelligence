@@ -126,8 +126,8 @@ def test_search_and_browse_args_literals_follow_taxonomy(model):
 
 def test_read_args_defaults_and_bounds():
     args = ReadArticlesArgs(ids=["E1"])
-    assert (args.ids, args.urls, args.max_chars) == (["E1"], [], 4000)
-    assert ReadArticlesArgs(urls=["https://a.com/x"]).max_chars == 4000
+    assert (args.ids, args.urls, args.max_chars) == (["E1"], [], 40000)
+    assert ReadArticlesArgs(urls=["https://a.com/x"]).max_chars == 40000
     assert ReadArticlesArgs(ids=["E1"], max_chars=800).max_chars == 800
     assert ReadArticlesArgs(ids=["E1"], max_chars=40000).max_chars == 40000
     assert len(ReadArticlesArgs(ids=[f"E{i}" for i in range(5)]).ids) == 5

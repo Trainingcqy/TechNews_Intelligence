@@ -13,6 +13,7 @@ def test_load_config_defaults(monkeypatch) -> None:
     assert load_config() == AgentConfig()
     assert AgentConfig().max_steps == 5
     assert AgentConfig().history_turns == 4
+    assert AgentConfig().synthesis_evidence_chars == 120000
 
 
 def test_load_config_env_overrides_only_the_two_fields(monkeypatch) -> None:

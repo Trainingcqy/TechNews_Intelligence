@@ -255,7 +255,7 @@ def test_commit_groups_by_follow_with_the_day_each_starts_from():
     ]
     assert registry.told == told
     assert [(e.eid, e.level, e.stats) for e in registry.items()] == [("E1", "summary", HIT.stats)]
-    assert registry.follows == {"E1": "谷歌的新动态, since 2026-11-25"}
+    assert registry.follows == {"E1": ["谷歌的新动态, since 2026-11-25"]}
     assert registry.follows_without_news == ["OpenAI (since 2026-11-26)", "具身智能 (last 14 days)"]
 
 
@@ -285,7 +285,7 @@ def test_the_brief_names_the_follow_of_each_lead_and_leads_with_the_follows_with
 
     brief, left_out = render_for_synthesis(registry, 100_000)
 
-    # A report two follows found keeps the follow that registered it first; a failed follow is not listed.
+    # A report two follows found names both, in the order checked; a failed follow is not listed.
     assert left_out == []
     assert brief == (
         "Follows without new reports: OpenAI (since 2026-11-26), 具身智能 (last 14 days)\n"
@@ -293,7 +293,7 @@ def test_the_brief_names_the_follow_of_each_lead_and_leads_with_the_follows_with
         "[E1] Title: Nvidia unveils Rubin\n"
         "Publisher: TechCrunch, media | Date: 2026-11-24 | Topics: chips | Type: release\n"
         "Coverage: 1 report, 1 publisher, first 2026-11-24, latest 2026-11-24\n"
-        "Follow: 谷歌的新动态, since 2026-11-25\n"
+        "Follow: 谷歌的新动态, since 2026-11-25; 英伟达, last 14 days\n"
         "Cited in the answer on 2026-11-20\n"
         "Summary: Nvidia announced Rubin.\n"
         "\n"
@@ -303,6 +303,18 @@ def test_the_brief_names_the_follow_of_each_lead_and_leads_with_the_follows_with
         "Follow: 英伟达, last 14 days\n"
         "Summary: Nvidia announced Rubin."
     )
+
+
+def test_a_follow_whose_stories_were_all_found_before_is_still_named():
+    registry = EvidenceRegistry()
+    same = FollowCheck(_follow("英伟达"), "NVIDIA", 14, SearchResult(hits=[HIT], weak_match=False), None)
+    # Committed twice, each follow is still named once.
+    for _ in range(2):
+        commit_check_follows(CheckFollowsArgs(), FollowsResult([GOOGLE, same], {}), registry=registry)
+
+    assert registry.follows == {"E1": ["谷歌的新动态, since 2026-11-25", "英伟达, last 14 days"]}
+    brief, _ = render_for_synthesis(registry, 100_000)
+    assert "\nFollow: 谷歌的新动态, since 2026-11-25; 英伟达, last 14 days\n" in brief
 
 
 def test_the_line_of_follows_without_new_reports_is_kept_outside_the_limit():

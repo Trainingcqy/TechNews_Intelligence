@@ -37,7 +37,7 @@ export const WARNING_DETAIL = {
   semantic_skipped: "没有取得查询向量，这次检索跳过了语义召回。",
   rerank_fallback: "重排调用失败，候选保留融合后的顺序。",
   usage_inconsistent: "服务商返回的 token 总数既不等于输入加输出，也不等于输入、输出、推理三项之和。",
-  evidence_truncated: "证据块超出字数预算：先不放入历史来源，仍超出时去掉部分已读全文证据的正文，见证据表的证据块一列。",
+  evidence_truncated: "证据块超出字数预算：先不放入历史来源，再不放入本轮没有读过的报道，仍超出时去掉部分已读全文证据的正文，见证据表的证据块一列。",
   citations_removed: "引用校验删掉了回答中不可引用的编号、原始地址或数字引用，见引用校验。"
 };
 
@@ -49,7 +49,11 @@ export const REASON = {
   read_quota: "读取额度用尽"
 };
 
-export const DISPOSITION = { reply: "直接回复用户", skipped: "未执行：这一步已直接回复用户" };
+export const DISPOSITION = {
+  reply: "直接回复用户",
+  skipped: "未执行：这一步已直接回复用户",
+  dropped: "未执行：这一步写了 DONE，已结束取证"
+};
 
 export const LEVEL = { listed: "列出", summary: "摘要", fulltext: "全文" };
 

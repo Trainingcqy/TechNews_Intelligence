@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from .registry import PreparedCall, ReadArticlesArgs, ToolOutcome
 
 OVER_QUOTA = "over the read limit of this request"
+NO_FULL_TEXT_STORED = "no full text stored"
 
 
 @dataclass(frozen=True)
@@ -66,7 +67,7 @@ def run_read_articles(prepared: PreparedCall, *, registry, state) -> ReadResult:
         if error is None:
             full = bodies.get(article.article_id)
             if full is None:
-                error = "no full text stored"
+                error = NO_FULL_TEXT_STORED
         if error is not None:
             items.append(ReadItem(target, article, None, 0, error))
         else:
@@ -101,15 +102,21 @@ def commit_read_articles(args: ReadArticlesArgs, result: ReadResult, *, registry
         if evidence is None and item.article is not None:
             evidence = registry.add_article(item.article, "summary")
         label = evidence.eid if evidence else item.target
-        if item.error is not None:
+        if item.error not in (None, NO_FULL_TEXT_STORED):
             lines.append(f"[{label}] read failed: {item.error}.")
+            continue
+        article = item.article
+        published = article.published_at.astimezone(user_zone())
+        head = f'[{label}] "{article.title}" {article.publisher} · {published:%Y-%m-%d}'
+        if item.error == NO_FULL_TEXT_STORED:
+            # A listed report, read by its id, is in the brief only once raised to summary.
+            registry.add_article(article, "summary")
+            lines.append(f"{head} | {NO_FULL_TEXT_STORED}; its title and summary are in the evidence")
+            lines.append(f"Summary: {article.summary}")
             continue
         truncated = item.total_chars > len(item.text)
         registry.set_fulltext(evidence.eid, item.text, item.total_chars, truncated)
         read.append(evidence)
-        article = item.article
-        published = article.published_at.astimezone(user_zone())
-        head = f'[{label}] "{article.title}" {article.publisher} · {published:%Y-%m-%d}'
         size = f"{item.total_chars} characters in full"
         if truncated:
             size += f", first {len(item.text)} read"

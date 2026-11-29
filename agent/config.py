@@ -45,7 +45,7 @@ class AgentConfig:
     max_read_articles: int = 10  # per request
     history_turns: int = 4  # AGENT_HISTORY_TURNS
     history_answer_chars: int = 6000
-    synthesis_evidence_chars: int = 60000
+    synthesis_evidence_chars: int = 120000
 
 
 def load_config() -> AgentConfig:

@@ -95,6 +95,7 @@ OTHER_BLOCK = (
     "Summary: 谷歌发布 Genie 4。"
 )
 OTHER_BODY = "\nFull text, first 40 of 21840 characters:\n" + "文" * 40
+BODY_LEFT_OUT = "\nFull text not included: it was read, and left out here for length."
 
 
 def test_render_formats_articles_with_and_without_story_stats() -> None:
@@ -187,8 +188,37 @@ def test_brief_marks_entries_cited_in_a_past_answer_once_told_is_written() -> No
 
 def test_render_drops_bodies_from_the_last_registered_until_within_limit() -> None:
     registry = _two_fulltext_registry()
-    without_other_body = ARTICLE_BLOCK + ARTICLE_BODY + "\n\n" + OTHER_BLOCK
-    without_bodies = ARTICLE_BLOCK + "\n\n" + OTHER_BLOCK
+    without_other_body = ARTICLE_BLOCK + ARTICLE_BODY + "\n\n" + OTHER_BLOCK + BODY_LEFT_OUT
+    without_bodies = ARTICLE_BLOCK + BODY_LEFT_OUT + "\n\n" + OTHER_BLOCK + BODY_LEFT_OUT
     assert render_for_synthesis(registry, len(without_other_body)) == (without_other_body, ["E3"])
     assert render_for_synthesis(registry, len(without_other_body) - 1) == (without_bodies, ["E2", "E3"])
     assert render_for_synthesis(registry, 10) == (without_bodies, ["E2", "E3"])
+
+
+def test_brief_leaves_out_history_then_reports_not_read_then_bodies() -> None:
+    registry = EvidenceRegistry()
+    registry.add_article(_article(1, "https://h.com/1"), "summary", history=True)
+    for n in range(2, 6):
+        registry.add_article(_article(n, f"https://a.com/{n}"), "summary")
+    registry.set_fulltext("E2", "正" * 80, 80, False)
+    registry.set_fulltext("E5", "文" * 80, 80, False)
+    full, left_out = render_for_synthesis(registry, 100_000)
+    blocks = dict(zip(["E2", "E3", "E4", "E5", "E1"], full.split("\n\n")))
+
+    def brief(*eids: str) -> str:
+        return "\n\n".join(blocks[eid] for eid in eids)
+
+    def body_left_out(eid: str) -> str:
+        return blocks[eid][:blocks[eid].index("\nFull text, ")] + BODY_LEFT_OUT
+
+    assert left_out == []
+    for expected, ids in [
+        (brief("E2", "E3", "E4", "E5"), ["E1"]),
+        (brief("E2", "E3", "E5"), ["E1", "E4"]),
+        (brief("E2", "E5"), ["E1", "E3", "E4"]),
+        (blocks["E2"] + "\n\n" + body_left_out("E5"), ["E1", "E3", "E4", "E5"]),
+    ]:
+        assert render_for_synthesis(registry, len(expected)) == (expected, ids)
+    # Left out whole first, then the bodies.
+    assert render_for_synthesis(registry, 10) == (body_left_out("E2") + "\n\n" + body_left_out("E5"),
+                                                  ["E1", "E3", "E4", "E2", "E5"])

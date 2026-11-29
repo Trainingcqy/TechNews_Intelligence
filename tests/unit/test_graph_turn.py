@@ -11,7 +11,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, Tool
 
 from agent import Answer, Progress, run_turn
 from agent import context, prompts, trace_store
-from agent.citations import BLOCKED_TEXT, ERROR_TEXT, NOT_FOUND_TEXT
+from agent.citations import BLOCKED_TEXT, ERROR_TEXT, GREETING_TEXT, NOT_FOUND_TEXT
 from agent.config import AgentConfig
 from agent.graph import nodes
 from agent.llm import ModelHandle
@@ -305,7 +305,7 @@ def test_normal_answer(turn):
     assert context == [HumanMessage("上一个问题"), AIMessage("上一个回答")]
     assert "\n\nReports:\n[E1] Title: Genie 4 adds audio\n" in last.content
     assert BODY in last.content
-    assert last.content.endswith("Write the final answer now.")
+    assert last.content.endswith("Write the final answer now. Its first line is the status line.")
 
     trace = r.trace
     assert all(span.status == "ok" and span.finished_at_ms for span in trace.spans)
@@ -367,12 +367,23 @@ def test_history_evidence_left_out_of_the_brief_is_recorded(turn, monkeypatch):
     history = [{"role": "user", "parts": [{"text": "上一个问题"}]},
                {"role": "model", "parts": [{"text": "上一个回答 [1]"}], "citation_urls": [earlier.url]}]
 
-    r = turn([_search("Genie 4"), DONE], [ANSWERED], history=history, config=AgentConfig(synthesis_evidence_chars=10))
+    r = turn([_search("Genie 4"), _calls(("c2", "read_articles", {"ids": ["E2"]})), DONE], [ANSWERED], history=history,
+             config=AgentConfig(synthesis_evidence_chars=10))
 
     assert "Genie 4 hands-on" not in r.final.calls[0][-1].content
     assert r.trace.warnings == ["evidence_truncated"]
     assert [(row["eid"], row.get("in_block")) for row in r.trace.output["evidence"]] == [("E1", False), ("E2", None)]
     assert r.events[-1] == WRITING
+
+
+def test_report_not_read_left_out_of_the_brief_is_recorded(turn):
+    r = turn([_search("Genie 4"), DONE], [ANSWERED], config=AgentConfig(synthesis_evidence_chars=10))
+
+    assert "Genie 4 adds audio" not in r.final.calls[0][-1].content
+    assert r.trace.warnings == ["evidence_truncated"]
+    assert [(row["eid"], row.get("in_block"), row.get("body_in_block")) for row in r.trace.output["evidence"]] == [
+        ("E1", False, None)]
+    assert r.events[-1] == Progress("正在撰写回答", "依据 0 篇报道")
 
 
 def test_step_limit_goes_to_synthesis(turn):
@@ -618,9 +629,9 @@ def test_follow_check_without_follows_says_so(turn, monkeypatch, user_key, found
 
 
 @pytest.mark.parametrize("found, question, text", [
-    (FOLLOWS, "我关注的有什么新进展", "你关注的 2 项自上次查看以来都没有新报道。"),
-    (FOLLOWS, "Anything new?", "There have been no new reports on your 2 follows since you last checked."),
-    (FOLLOWS[:1], "Anything new?", "There have been no new reports on your 1 follow since you last checked."),
+    (FOLLOWS, "我关注的有什么新进展", "你关注的 2 项都没有新报道。"),
+    (FOLLOWS, "Anything new?", "There are no new reports on your 2 follows."),
+    (FOLLOWS[:1], "Anything new?", "There are no new reports on your 1 follow."),
 ], ids=["zh", "en", "en_one"])
 def test_follow_check_without_new_reports_says_so(turn, monkeypatch, found, question, text):
     _follows(monkeypatch, found=found)
@@ -667,7 +678,7 @@ def test_follow_check_without_new_reports_says_so_over_history_evidence(turn, mo
 
     r = turn([CHECK, DONE], [ANSWERED], user_key="tg:1", history=history)
 
-    assert (r.answer.status, r.answer.text) == ("not_found", "你关注的 2 项自上次查看以来都没有新报道。")
+    assert (r.answer.status, r.answer.text) == ("not_found", "你关注的 2 项都没有新报道。")
     assert r.trace.output["route"] == {"decision": "not_found", "tools_called": True, "citable": 1,
                                        "reply": "no_new_reports"}
     assert r.final.calls == []
@@ -742,7 +753,7 @@ def test_text_written_after_check_follows_is_still_dropped(turn, monkeypatch):
 
     r = turn([CHECK, AIMessage(content="你关注了 Genie 4 和具身智能。")], user_key="tg:1")
 
-    assert (r.answer.status, r.answer.text) == ("not_found", "你关注的 2 项自上次查看以来都没有新报道。")
+    assert (r.answer.status, r.answer.text) == ("not_found", "你关注的 2 项都没有新报道。")
     assert r.trace.output["route"]["reply"] == "no_new_reports"
 
 
@@ -787,3 +798,100 @@ def test_invalid_reply_to_user_is_rejected_and_the_model_corrects(turn):
     assert r.events == [UNDERSTANDING, SEARCHING, FOUND, Progress("正在分析结果")]
     assert r.trace.output["route"] == {"decision": "direct", "via": "reply_to_user", "tools_called": True,
                                        "citable": 1}
+
+
+def _done(*calls, content="DONE") -> AIMessage:
+    return AIMessage(content=content, tool_calls=_calls(*calls).tool_calls)
+
+
+def _cited_history(monkeypatch) -> list[dict]:
+    """A past answer citing ARTICLE, which the context registers as history evidence."""
+    monkeypatch.setattr(context, "get_conn", FakeConn)
+    monkeypatch.setattr(context, "put_conn", lambda conn: None)
+    monkeypatch.setattr(context, "fetch_articles_by_url_keys", lambda cur, keys: [ARTICLE])
+    return [{"role": "user", "parts": [{"text": "Genie 4 有什么新功能？"}]},
+            {"role": "model", "parts": [{"text": "Genie 4 新增了音频 [1]"}], "citation_urls": [ARTICLE.url]}]
+
+
+@pytest.mark.parametrize("args", [{"text": "placeholder"}, {"text": "  "}, {"text": "你好", "tone": "warm"}],
+                         ids=["valid", "blank", "extra_field"])
+def test_done_beside_reply_to_user_after_evidence_hands_over_to_synthesis(turn, args):
+    r = turn([_search("Genie 4"), _done(("c9", "reply_to_user", args))], [ANSWERED])
+
+    assert r.answer == _answered(tool_calls=("search_news",), process=SEARCH_ONLY)
+    assert r.events == [UNDERSTANDING, SEARCHING, FOUND, WRITING]
+    assert len(r.final.calls) == 1
+    assert _spans(r.trace, "step")[1].output == {
+        "calls": [{"index": 0, "call_id": "c9", "name": "reply_to_user", "args": args, "disposition": "dropped"}],
+        "reply": "DONE"}
+    assert r.trace.output["route"] == {"decision": "synthesize", "tools_called": True, "citable": 1}
+
+
+def test_other_calls_beside_done_and_reply_to_user_are_not_run(turn):
+    r = turn([_search("Genie 4"),
+              _done(("c2", "read_articles", {"ids": ["E1"]}), ("c3", "search_news", {"query": "Veo"}),
+                    ("c4", "reply_to_user", {"text": "placeholder"}), content="\nDONE ")], [ANSWERED])
+
+    assert r.answer == _answered(tool_calls=("search_news",), process=SEARCH_ONLY)
+    assert [span.name for span in _spans(r.trace, "tool")] == ["search_news"]
+    assert r.trace.output["evidence"][0]["level"] == "summary"
+    step = _spans(r.trace, "step")[1]
+    assert [(call["call_id"], call["disposition"]) for call in step.output["calls"]] == [
+        ("c2", "dropped"), ("c3", "dropped"), ("c4", "dropped")]
+    assert step.output["reply"] == "\nDONE "
+    assert r.trace.output["route"] == {"decision": "synthesize", "tools_called": True, "citable": 1}
+
+
+def test_done_beside_other_calls_runs_them(turn):
+    r = turn([_done(("c1", "search_news", {"query": "Genie 4"})), DONE], [ANSWERED])
+
+    assert r.answer == _answered(tool_calls=("search_news",), process=SEARCH_ONLY)
+    step = _spans(r.trace, "step")[0]
+    assert [call["disposition"] for call in step.output["calls"]] == ["executed"]
+    assert "reply" not in step.output
+
+
+def test_done_in_the_first_step_rewrites_from_the_reports_of_the_last_answer(turn, monkeypatch):
+    r = turn([DONE], [ANSWERED], history=_cited_history(monkeypatch), question="把上一个回答翻译成英文")
+
+    assert r.answer == _answered()
+    assert r.events == [UNDERSTANDING, WRITING]
+    assert "\n\nReports:\n[E1] Title: Genie 4 adds audio\n" in r.final.calls[0][-1].content
+    assert _spans(r.trace, "step")[0].output == {"calls": [], "reply": "DONE"}
+    assert r.trace.output["route"] == {"decision": "synthesize", "tools_called": False, "citable": 1}
+
+
+@pytest.mark.parametrize("question, language", [(QUESTION, "zh"), ("What's new with Genie 4?", "en")],
+                         ids=["zh", "en"])
+def test_done_in_the_first_step_without_history_evidence_is_the_fallback_reply(turn, question, language):
+    r = turn([DONE], question=question)
+
+    assert r.answer == Answer(status="direct", text=GREETING_TEXT[language], request_id="r1")
+    assert r.final.calls == []
+    assert r.trace.output["route"] == {"decision": "direct", "via": "text", "tools_called": False, "citable": 0}
+
+
+def test_done_beside_reply_to_user_in_the_first_step_rewrites_from_history_evidence(turn, monkeypatch):
+    r = turn([_done(("c9", "reply_to_user", {"text": "placeholder"}))], [ANSWERED],
+             history=_cited_history(monkeypatch))
+
+    assert r.answer == _answered()
+    assert len(r.final.calls) == 1
+    assert [call["disposition"] for call in _spans(r.trace, "step")[0].output["calls"]] == ["dropped"]
+    assert r.trace.output["route"] == {"decision": "synthesize", "tools_called": False, "citable": 1}
+
+
+def test_done_beside_reply_to_user_in_the_first_step_without_history_evidence_is_the_fallback_reply(turn):
+    r = turn([_done(("c9", "reply_to_user", {"text": "placeholder"}), content="DONE\n")])
+
+    assert r.answer == Answer(status="direct", text=GREETING_TEXT["zh"], request_id="r1")
+    assert r.final.calls == []
+    assert r.trace.output["route"] == {"decision": "direct", "via": "text", "tools_called": False, "citable": 0}
+
+
+def test_text_in_the_first_step_is_a_direct_reply_over_history_evidence(turn, monkeypatch):
+    r = turn([AIMessage(content="DONE。上一个回答已经是中文。")], history=_cited_history(monkeypatch))
+
+    assert r.answer == Answer(status="direct", text="DONE。上一个回答已经是中文。", request_id="r1")
+    assert r.final.calls == []
+    assert r.trace.output["route"] == {"decision": "direct", "via": "text", "tools_called": False, "citable": 1}

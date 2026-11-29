@@ -118,7 +118,9 @@ def commit_check_follows(args: CheckFollowsArgs, result: FollowsResult, *, regis
         lines.append(f"{head}, by importance: {counted(len(check.result.hits), 'story', 'stories')}")
         for hit in check.result.hits:
             lead = registry.add_article(hit.lead, "summary", hit.stats)
-            registry.follows.setdefault(lead.eid, f"{name}, {scope}")
+            found_by = registry.follows.setdefault(lead.eid, [])
+            if f"{name}, {scope}" not in found_by:
+                found_by.append(f"{name}, {scope}")
             related = [registry.add_article(article, "listed") for article in hit.related]
             lines.extend(render_hit(hit, lead.eid, [e.eid for e in related], registry.told.get(url_key(hit.lead.url))))
     text = "\n".join(lines)

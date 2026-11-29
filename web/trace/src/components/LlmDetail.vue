@@ -7,7 +7,7 @@ import JsonBlock from "./JsonBlock.vue";
 import WarningList from "./WarningList.vue";
 
 const CLOSING_NOTE = {
-  end: "取证模型没有再提出调用，取证到此结束；下面这段文字不进入回答。",
+  end: "取证到此结束，下面这段文字不进入回答。",
   direct: "取证模型没有调用工具，下面这段文字去掉链接、表情和证据编号后即为回答。",
   reply: "取证模型调用 reply_to_user 结束这一轮，下面这段文字去掉链接、表情和证据编号后即为回答。"
 };

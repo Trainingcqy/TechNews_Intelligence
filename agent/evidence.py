@@ -29,9 +29,9 @@ class EvidenceRegistry:
         self._eid_by_key: dict[str, str] = {}
         # url_key to the day of the latest past answer that cites it; empty unless a tool read the past answers.
         self.told: dict[str, date] = {}
-        # Written by check_follows: the follow and window of each story lead it found, by evidence id, and the follows
+        # Written by check_follows: the follows and windows that found each story lead, by evidence id, and the follows
         # it checked without finding new reports.
-        self.follows: dict[str, str] = {}
+        self.follows: dict[str, list[str]] = {}
         self.follows_without_news: list[str] = []
 
     def add_article(self, article: Article, level: str, stats: StoryStats | None = None, *,
@@ -78,36 +78,39 @@ class EvidenceRegistry:
 
 
 def render_for_synthesis(registry: EvidenceRegistry, max_chars: int) -> tuple[str, list[str]]:
-    """The evidence brief, and the ids left out of it: a whole history item, or the body of a read.
+    """The evidence brief, and the ids left out: the items left out whole, then the reads whose body is left out.
 
-    This turn's evidence comes first. Over max_chars, history items go first, last registered first, then the bodies
-    of this turn's reads, last read first. The line of the follows checked without new reports leads the brief outside
-    max_chars.
+    This turn's evidence comes first. Over max_chars, history items go first, last registered first, then this turn's
+    reports that were not read, last registered first, then the bodies of this turn's reads, last read first. A read
+    whose body is left out keeps its entry, with a line saying so. The line of the follows checked without new reports
+    leads the brief outside max_chars.
     """
     citable = [evidence for evidence in registry.items() if evidence.level != "listed"]
     current = [e for e in citable if not e.history]
     history = [e for e in citable if e.history]
+    # Popped from the end: history items, then this turn's reports that were not read.
+    removable = [e for e in current if e.level != "fulltext"] + history
     fulltext = [e.eid for e in current if e.level == "fulltext"]
+    kept = list(removable)
     with_body = list(fulltext)
-    kept = list(history)
     while True:
+        whole = {e.eid for e in removable[len(kept):]}
         shown = set(with_body)
         text = "\n\n".join(_render(e, e.eid in shown, registry.told.get(url_key(e.article.url)),
                                    registry.follows.get(e.eid))
-                           for e in current + kept)
+                           for e in current + history if e.eid not in whole)
         if len(text) <= max_chars or not (kept or with_body):
-            left_out = [e.eid for e in history[len(kept):]]
             if registry.follows_without_news:
                 text = f"Follows without new reports: {', '.join(registry.follows_without_news)}\n\n{text}"
-            return text, left_out + [eid for eid in fulltext if eid not in shown]
+            return text, [e.eid for e in citable if e.eid in whole] + [eid for eid in fulltext if eid not in shown]
         if kept:
             kept.pop()
         else:
             with_body.pop()
 
 
-def _render(evidence: Evidence, with_body: bool, told_on: date | None, follow: str | None) -> str:
-    lines = _render_article(evidence, told_on, follow)
+def _render(evidence: Evidence, with_body: bool, told_on: date | None, follows: list[str] | None) -> str:
+    lines = _render_article(evidence, told_on, follows)
     if with_body:
         text = evidence.fulltext or ""
         if evidence.truncated:
@@ -115,10 +118,12 @@ def _render(evidence: Evidence, with_body: bool, told_on: date | None, follow: s
         else:
             lines.append(f"Full text, {evidence.fulltext_total_chars} characters:")
         lines.append(text)
+    elif evidence.level == "fulltext":
+        lines.append("Full text not included: it was read, and left out here for length.")
     return "\n".join(lines)
 
 
-def _render_article(evidence: Evidence, told_on: date | None, follow: str | None) -> list[str]:
+def _render_article(evidence: Evidence, told_on: date | None, follows: list[str] | None) -> list[str]:
     article = evidence.article
     lines = [f"[{evidence.eid}] Title: {article.title}"]
     if article.title_zh:
@@ -134,8 +139,8 @@ def _render_article(evidence: Evidence, told_on: date | None, follow: str | None
     lines.append(" | ".join(meta))
     if evidence.stats is not None:
         lines.append(_render_stats(evidence.stats))
-    if follow is not None:
-        lines.append(f"Follow: {follow}")
+    if follows:
+        lines.append(f"Follow: {'; '.join(follows)}")
     if told_on is not None:
         lines.append(f"Cited in the answer on {told_on}")
     lines.append(f"Summary: {article.summary}")

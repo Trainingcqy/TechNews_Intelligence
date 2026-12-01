@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from common.model_settings import provider_default_models
 from eval.rgb.run_rgb_rejection import (
     _answer_leaks_into_docs,
@@ -53,13 +55,13 @@ def test_verdict_for_counts_insufficient_as_refusal_without_judge():
 def test_verdict_for_sends_answered_to_judge():
     class Client:
         def invoke(self, messages):
-            return '{"answered": true, "misattributed": true, "reason": "r"}'
+            return '{"answered": true, "misattributed": false, "reason": "r"}'
 
     verdict = _verdict_for(
         "answered", "q", "evidence", "答案是12人",
         client=Client(), coerce_text_fn=str, extract_json_fn=json.loads,
     )
-    assert verdict == {"answered": True, "misattributed": True, "reason": "r"}
+    assert verdict == {"answered": True, "misattributed": False, "reason": "r"}
 
 
 def test_load_cases_filters_no_negative_and_only_id(tmp_path: Path):
@@ -99,34 +101,17 @@ def test_answer_leaks_respects_docs_limit():
     assert not _answer_leaks_into_docs(["12人"], docs, docs_limit=5)
 
 
-def test_resolve_judge_config_defaults_to_synth_client():
-    # no override -> judge reuses the synth provider/model (current shared-client behavior)
-    assert _resolve_judge_config(
-        synth_provider="deepseek",
-        synth_model="deepseek-v4-pro",
-        judge_provider=None,
-        judge_model=None,
-    ) == ("deepseek", "deepseek-v4-pro")
-
-
-def test_resolve_judge_config_override_separates_judge_from_synth():
-    # deepseek synth + vertex judge -> clean, non-self-eval comparison
-    assert _resolve_judge_config(
-        synth_provider="deepseek",
-        synth_model="deepseek-v4-pro",
-        judge_provider="vertex",
-        judge_model="gemini-3.1-pro-preview",
-    ) == ("vertex", "gemini-3.1-pro-preview")
-
-
-def test_resolve_judge_config_other_provider_without_model_takes_its_default():
-    # a vertex judge without a model name must not receive the deepseek model name
-    assert _resolve_judge_config(
-        synth_provider="deepseek",
-        synth_model="deepseek-v4-pro",
-        judge_provider="vertex",
-        judge_model=None,
-    ) == ("vertex", provider_default_models()["vertex"])
+@pytest.mark.parametrize(("judge_provider", "judge_model", "expected"), [
+    # No override: the judge reuses the synth provider and model.
+    (None, None, ("deepseek", "deepseek-v4-pro")),
+    # An override separates the judge from the synth model.
+    ("vertex", "gemini-3.1-pro-preview", ("vertex", "gemini-3.1-pro-preview")),
+    # Another provider without a model name takes its own default, not the synth model name.
+    ("vertex", None, ("vertex", provider_default_models()["vertex"])),
+])
+def test_resolve_judge_config(judge_provider, judge_model, expected):
+    assert _resolve_judge_config(synth_provider="deepseek", synth_model="deepseek-v4-pro",
+                                 judge_provider=judge_provider, judge_model=judge_model) == expected
 
 
 def test_resolve_final_prompt_defaults_to_production():

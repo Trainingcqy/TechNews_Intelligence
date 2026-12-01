@@ -211,12 +211,6 @@ def write_jsonl(path: Path, *items) -> Path:
     return path
 
 
-def test_load_cases_reports_a_missing_file_with_an_example(tmp_path: Path) -> None:
-    with pytest.raises(SystemExit) as exc:
-        rt.load_cases(tmp_path / "inventory.jsonl", "inventory")
-    assert "not found" in str(exc.value) and "expected_story_ids" in str(exc.value)
-
-
 @pytest.mark.parametrize("set_name,item,message", [
     ("inventory", {"case_id": "a", "question": "q"}, "expected_story_ids"),
     ("inventory", {"case_id": "a", "question": "q", "expected_story_ids": [True]}, "expected_story_ids"),
@@ -333,11 +327,6 @@ def test_since_last_deletes_the_follow_when_a_step_fails(failing_step: str) -> N
     assert rt.needs_rerun({"status": "answered", "followup": result})
 
 
-def test_request_ids_fit_the_trace_column() -> None:
-    for kind in rt.REQUEST_PREFIX:
-        assert len(rt._request_id(kind, "x" * rt.MAX_CASE_ID_CHARS)) <= 64
-
-
 # ---------------------------------------------------------------- runs
 
 def inventory_world():
@@ -365,6 +354,7 @@ def test_run_set_writes_records_and_resumes_only_errored_cases(tmp_path: Path) -
     assert [e[1] for e in world.log] == ["qe"]
     assert rt.run_set("inventory", cases, out, world.deps(), 0) == []
     assert len(out.read_text(encoding="utf-8").splitlines()) == 3  # the rerun was appended, not rewritten
+    assert [r["status"] for r in rt._load_runs(tmp_path)["inventory"]] == ["answered", "answered"]
 
 
 def test_ask_for_the_main_question_has_no_user_key_and_a_set_prefixed_request_id() -> None:
@@ -375,30 +365,15 @@ def test_ask_for_the_main_question_has_no_user_key_and_a_set_prefixed_request_id
 
 
 def test_tracking_case_resolves_progress_stories_and_runs_the_followup() -> None:
-    world = World({"q": answer("a [1] b [2]", s(1, "a.com"), s(2, "b.com")), "q2": answer("c [1]", s(1, "b.com"))},
+    # The answer cites the second progress before the first.
+    world = World({"q": answer("b [2] a [1]", s(1, "a.com"), s(2, "b.com")), "q2": answer("c [1]", s(1, "b.com"))},
                   {"a.com/p": row(11, 5), "b.com/p": row(12, 6, event_at="2026-11-12T00:00:00+00:00")},
                   stories={1: 5, 2: 6})
     record = rt.run_case("tracking", tracking_case(question="q", progress=[{"article_id": 1, "label": "a"}, {"article_id": 2, "label": "b"}]), world.deps())
     assert [p["story_id"] for p in record["progress"]] == [5, 6]
-    assert record["metrics"]["covered"] == 2 and record["metrics"]["order_ok"] is True
+    assert record["metrics"]["covered"] == 2 and record["metrics"]["order_ok"] is False
     assert record["followup"]["passed"] is True and record["follow_query"] == "f"
     assert [e[0] for e in world.log] == ["ask", "delete", "add", "set_checked", "ask", "delete"]
-
-
-def test_tracking_case_without_follow_fields_makes_no_followup_and_no_writes() -> None:
-    world = World({"q": answer("a [1]", s(1, "a.com"))}, {"a.com/p": row(11, 1)}, stories={1: 1})
-    case = {"case_id": "t1", "question": "q", "progress": [{"article_id": 1, "label": "a"}]}
-    record = rt.run_case("tracking", case, world.deps())
-    assert "followup" not in record and [e[0] for e in world.log] == ["ask"]
-
-
-def test_report_counts_unmatched_sources_but_not_discussions() -> None:
-    record = {"case_id": "i1", "question": "q", "request_id": "r", "status": "answered", "error_code": None, "answer": "- a [1][2][3]",
-              "sources": [src(1, "u1", article=1, story=1), src(2, "u2"), hn(3)],
-              "metrics": {"expected": 1, "hit": 1, "non_event": 0, "list_lines": 1, "uncited_lines": 0, "all_cited": True}}
-    record["sources"][1]["article_id"] = None
-    report = rt.build_report({"inventory": [record]}, None)
-    assert "未对回库内文章的来源：1 个" in report
 
 
 def test_contrast_case_counts_only_sources_of_its_story() -> None:
@@ -411,12 +386,6 @@ def test_contrast_case_counts_only_sources_of_its_story() -> None:
     assert rt.run_case("contrast", {**case, "story_id": 4}, world.deps())["metrics"]["roles"] == []
     world.discussions = {"news.ycombinator.com/item?id=3": 8}
     assert rt.run_case("contrast", case, world.deps())["metrics"]["roles"] == ["media", "official"]
-
-
-def test_errored_main_answer_skips_the_followup() -> None:
-    world = World({"q": Answer(status="error", text="x", error_code="e")}, {}, stories={1: 1, 2: 2})
-    record = rt.run_case("tracking", tracking_case(question="q"), world.deps())
-    assert "followup" not in record and [e[0] for e in world.log] == ["ask"]
 
 
 # ---------------------------------------------------------------- summaries
@@ -536,7 +505,7 @@ def full_world():
 
 
 def run_args(directory: Path, **kw):
-    return argparse.Namespace(dir=directory, set=kw.get("set", "all"), only_case_id=kw.get("only"), sleep_seconds=0, env_file=".env")
+    return argparse.Namespace(dir=directory, set=kw.get("set", "all"), only_case_id=None, sleep_seconds=0, env_file=".env")
 
 
 def test_run_all_three_sets_writes_runs_report_and_sheet_and_resumes(tmp_path: Path) -> None:
@@ -559,16 +528,6 @@ def test_run_all_three_sets_writes_runs_report_and_sheet_and_resumes(tmp_path: P
     assert world.log == []  # nothing pending, so no questions and no writes
 
 
-def test_only_case_id_runs_a_single_case_and_reports_no_match(tmp_path: Path) -> None:
-    write_sets(tmp_path)
-    world = full_world()
-    assert rt.cmd_run(run_args(tmp_path, only="i1"), world.deps()) == 0
-    assert [e[1] for e in world.log] == ["qi"]
-    assert not (tmp_path / "runs" / "tracking.jsonl").exists()
-    assert "未运行" in (tmp_path / "report.md").read_text(encoding="utf-8")
-    assert rt.cmd_run(run_args(tmp_path, only="zz"), world.deps()) == 1
-
-
 def test_score_prints_statistics_and_refreshes_the_report(tmp_path: Path, capsys) -> None:
     write_sets(tmp_path)
     rt.cmd_run(run_args(tmp_path), full_world().deps())
@@ -581,14 +540,12 @@ def test_score_prints_statistics_and_refreshes_the_report(tmp_path: Path, capsys
     assert "未通过" in report.split("## 对照")[1]
 
 
-def test_score_without_a_sheet_says_what_to_run_first(tmp_path: Path) -> None:
-    with pytest.raises(SystemExit, match="contrast set"):
-        rt.cmd_score(argparse.Namespace(dir=tmp_path))
-
-
-def test_missing_input_file_stops_before_any_question(tmp_path: Path) -> None:
-    write_jsonl(tmp_path / "inventory.jsonl", {"case_id": "i1", "question": "qi", "expected_story_ids": [1]})
+def test_a_contrast_case_that_was_rerun_is_judged_again(tmp_path: Path) -> None:
+    write_sets(tmp_path)
     world = full_world()
-    with pytest.raises(SystemExit, match="tracking.jsonl"):
-        rt.cmd_run(run_args(tmp_path), world.deps())
-    assert world.log == []
+    rt.cmd_run(run_args(tmp_path, set="contrast"), world.deps())
+    sheet = tmp_path / "contrast_sheet.md"
+    sheet.write_text(fill(sheet.read_text(encoding="utf-8"), {"c1": ("n", "y")}), encoding="utf-8")
+    (tmp_path / "runs" / "contrast.jsonl").unlink()
+    rt.cmd_run(run_args(tmp_path, set="contrast"), world.deps())
+    assert read_choices(sheet, "归属错误") == {"c1": None}

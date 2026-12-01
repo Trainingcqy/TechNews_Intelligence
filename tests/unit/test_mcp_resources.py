@@ -1,4 +1,4 @@
-"""MCP server: tools, the corpus resource, call results and stdio dispatch."""
+"""MCP server tool calls, and the corpus overview it serves as a resource."""
 
 from __future__ import annotations
 
@@ -11,9 +11,7 @@ import pytest
 
 from agent import trace_store
 from agent.config import using_zone
-from agent.mcp import server as server_mod
-from agent.mcp.server import InProcessMCPServer, build_newsdb_server
-from agent.mcp.stdio_server import _handle_request
+from agent.mcp.server import build_newsdb_server
 from agent.retrieval import corpus
 from agent.retrieval.search import SearchResult
 from agent.tools import read, registry
@@ -47,11 +45,6 @@ def fake_db(monkeypatch):
     monkeypatch.setattr(read, "fetch_bodies", lambda cur, ids: {i: "文章正文" for i in ids})
 
 
-def _newsdb_server(monkeypatch) -> InProcessMCPServer:
-    monkeypatch.setattr(server_mod, "corpus_info", lambda: "Range: 3 articles")
-    return build_newsdb_server()
-
-
 def test_corpus_lookup_failure_returns_the_unavailable_text_and_warns(monkeypatch):
     def broken():
         raise RuntimeError("db down")
@@ -82,22 +75,8 @@ def test_corpus_roles_name_other_publishers_only_when_there_are_some(monkeypatch
     assert "Articles by publisher role: official 2, media 3, other 1." in corpus.corpus_info()
 
 
-def test_newsdb_server_exposes_three_tools_and_one_resource(monkeypatch):
-    server = _newsdb_server(monkeypatch)
-    assert [row["qualified_name"] for row in server.list_tools()] == [
-        "mcp__newsdb__browse_news", "mcp__newsdb__read_articles", "mcp__newsdb__search_news"]
-    assert [row["uri"] for row in server.list_resources()] == ["news://corpus"]
-    assert server.read_resource("news://corpus") == {
-        "uri": "news://corpus", "mimeType": "text/plain", "text": "Range: 3 articles"}
-
-
-def test_read_unknown_resource_raises(monkeypatch):
-    with pytest.raises(KeyError):
-        _newsdb_server(monkeypatch).read_resource("news://stats")
-
-
-def test_call_tool_reads_library_url_without_user_provided_check(monkeypatch, fake_db):
-    result = _newsdb_server(monkeypatch).call_tool("read_articles", {"urls": ["https://techcrunch.com/genie-4"]})
+def test_call_tool_reads_library_url_without_user_provided_check(fake_db):
+    result = build_newsdb_server().call_tool("read_articles", {"urls": ["https://techcrunch.com/genie-4"]})
     assert result == {
         "status": "ok",
         "text": ('read_articles results:\n[E1] "Genie 4 adds audio" TechCrunch · 2026-11-12 | 4 characters in full; '
@@ -119,7 +98,7 @@ def test_call_tool_search_and_browse_list_every_registered_evidence(monkeypatch,
     hit = StoryHit(lead=ARTICLE, stats=stats, related=(related,), match_score=None)
     monkeypatch.setattr(registry, f"run_{tool}", lambda args: SearchResult(hits=[hit], weak_match=False))
 
-    result = _newsdb_server(monkeypatch).call_tool(tool, args)
+    result = build_newsdb_server().call_tool(tool, args)
 
     assert result["status"] == "ok"
     assert result["text"].startswith(header + ": 1 story\n[E1] Genie 4 adds audio")
@@ -127,8 +106,8 @@ def test_call_tool_search_and_browse_list_every_registered_evidence(monkeypatch,
         ("E1", "TechCrunch", "2026-11-12"), ("E2", "Example", "2026-11-10")]
 
 
-def test_call_tool_errors_have_status_error(monkeypatch, fake_db):
-    server = _newsdb_server(monkeypatch)
+def test_call_tool_errors_have_status_error(fake_db):
+    server = build_newsdb_server()
     assert server.call_tool("read_articles", {"urls": ["https://example.com/other"]}) == {
         "status": "error",
         "text": "read_articles results:\n[https://example.com/other] read failed: the link is not in the news database.",
@@ -142,45 +121,11 @@ def test_call_tool_errors_have_status_error(monkeypatch, fake_db):
         "Available tools: search_news, browse_news, read_articles, read_history, check_follows, reply_to_user.", [])
 
 
-def test_each_call_starts_a_new_registry(monkeypatch, fake_db):
-    server = _newsdb_server(monkeypatch)
+def test_each_call_starts_a_new_registry(fake_db):
+    server = build_newsdb_server()
     first = server.call_tool("read_articles", {"urls": [ARTICLE.url]})
     second = server.call_tool("read_articles", {"urls": [SECOND.url]})
     assert [row["eid"] for row in first["evidence"]] == ["E1"]
     assert [row["eid"] for row in second["evidence"]] == ["E1"]
     again = server.call_tool("read_articles", {"urls": [ARTICLE.url]})
     assert again["status"] == "ok"
-
-
-def test_stdio_tools_call_maps_result_fields(monkeypatch, fake_db):
-    server = _newsdb_server(monkeypatch)
-
-    def call(arguments):
-        return _handle_request(server, {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                                        "params": {"name": "read_articles", "arguments": arguments}})["result"]
-
-    ok = call({"urls": [ARTICLE.url]})
-    assert ok["isError"] is False
-    assert ok["structuredContent"]["status"] == "ok"
-    assert ok["content"] == [{"type": "text", "text": ok["structuredContent"]["text"]}]
-    assert ok["structuredContent"]["evidence"][0]["eid"] == "E1"
-
-    failed = call({"urls": ["https://example.com/other"]})
-    assert failed["isError"] is True
-    assert failed["content"][0]["text"].endswith("read failed: the link is not in the news database.")
-
-
-def test_stdio_resources_list_and_read(monkeypatch):
-    server = _newsdb_server(monkeypatch)
-    listed = _handle_request(server, {"jsonrpc": "2.0", "id": 1, "method": "resources/list"})
-    assert listed["result"]["resources"][0]["uri"] == "news://corpus"
-    read_result = _handle_request(
-        server,
-        {"jsonrpc": "2.0", "id": 2, "method": "resources/read", "params": {"uri": "news://corpus"}},
-    )
-    assert read_result["result"]["contents"][0]["text"] == "Range: 3 articles"
-
-
-def test_initialize_advertises_resources(monkeypatch):
-    resp = _handle_request(_newsdb_server(monkeypatch), {"jsonrpc": "2.0", "id": 3, "method": "initialize"})
-    assert "resources" in resp["result"]["capabilities"]

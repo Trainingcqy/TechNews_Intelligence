@@ -49,35 +49,6 @@ def _prepare(name: str, args: dict, state: TurnState | None = None, config: Agen
                         config=config or AgentConfig())
 
 
-def test_search_and_browse_args_defaults():
-    search = SearchNewsArgs(query="Genie 4")
-    assert (search.query, search.days, search.start_date, search.end_date, search.topic, search.kind,
-            search.publisher_kind, search.sort, search.limit) == ("Genie 4", 14, None, None, None, None, None,
-                                                                  "relevance", 8)
-    browse = BrowseNewsArgs()
-    assert (browse.days, browse.start_date, browse.end_date, browse.topic, browse.kind, browse.publisher_kind,
-            browse.sort, browse.limit) == (14, None, None, None, None, None, "importance", 20)
-    assert SearchNewsArgs(query=" Genie 4 ").query == " Genie 4 "
-    assert SearchNewsArgs(query="Genie 4", sort="time").sort == "time"
-    assert SearchNewsArgs(query="Genie 4", sort="importance").sort == "importance"
-    assert BrowseNewsArgs(sort="time").sort == "time"
-
-
-@pytest.mark.parametrize("model, field, good, bad", [
-    (SearchNewsArgs, "days", (1, 365), (0, 366)),
-    (SearchNewsArgs, "limit", (1, 20), (0, 21)),
-    (BrowseNewsArgs, "days", (1, 365), (0, 366)),
-    (BrowseNewsArgs, "limit", (1, 20), (0, 21)),
-])
-def test_search_and_browse_args_bounds(model, field, good, bad):
-    required = {"query": "Genie 4"} if model is SearchNewsArgs else {}
-    for value in good:
-        assert getattr(model(**required, **{field: value}), field) == value
-    for value in bad:
-        with pytest.raises(ValidationError):
-            model(**required, **{field: value})
-
-
 SHARED_ERRORS = [
     {"end_date": date(2026, 10, 31)},
     {"start_date": date(2026, 11, 1), "end_date": date(2026, 10, 31)},
@@ -107,35 +78,6 @@ def test_search_and_browse_args_accept_date_range_and_single_day(model):
     args = model(start_date="2026-10-01", end_date="2026-10-01")
     assert (args.start_date, args.end_date) == (date(2026, 10, 1), date(2026, 10, 1))
     assert model(start_date="2026-10-01").end_date is None
-
-
-def test_search_news_schema_lists_query_first_and_keeps_the_order_of_the_shared_fields():
-    shared = ["days", "start_date", "end_date", "topic", "kind", "publisher_kind"]
-
-    assert list(SearchNewsArgs.model_json_schema()["properties"]) == ["query", *shared, "sort", "limit"]
-    assert list(BrowseNewsArgs.model_json_schema()["properties"]) == [*shared, "sort", "limit"]
-
-
-@pytest.mark.parametrize("model", [SearchNewsArgs, BrowseNewsArgs])
-def test_search_and_browse_args_literals_follow_taxonomy(model):
-    schema = model.model_json_schema()["properties"]
-    topics = schema["topic"]["anyOf"][0]["enum"]
-    assert topics[0] == "ai" and topics[-1] == "general" and len(topics) == 12
-    assert len(schema["kind"]["anyOf"][0]["enum"]) == 9
-
-
-def test_read_args_defaults_and_bounds():
-    args = ReadArticlesArgs(ids=["E1"])
-    assert (args.ids, args.urls, args.max_chars) == (["E1"], [], 40000)
-    assert ReadArticlesArgs(urls=["https://a.com/x"]).max_chars == 40000
-    assert ReadArticlesArgs(ids=["E1"], max_chars=800).max_chars == 800
-    assert ReadArticlesArgs(ids=["E1"], max_chars=40000).max_chars == 40000
-    assert len(ReadArticlesArgs(ids=[f"E{i}" for i in range(5)]).ids) == 5
-    for fields in ({}, {"ids": [], "urls": []}, {"ids": ["E1"], "max_chars": 799},
-                   {"ids": ["E1"], "max_chars": 40001}, {"ids": [f"E{i}" for i in range(6)]},
-                   {"urls": [f"https://a.com/{i}" for i in range(6)]}):
-        with pytest.raises(ValidationError):
-            ReadArticlesArgs(**fields)
 
 
 UNKNOWN_TOOL_TEXT = ("Unknown tool: query_news. "

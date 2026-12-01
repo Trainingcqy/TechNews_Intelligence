@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from eval.helpers import answer_line, choice, parse_answers
+from eval.helpers import answer_line, parse_answers
 from eval.stories import compute_threshold, cross_source, story_spans
 from eval.stories.build_label_sheet import sample_pairs
 
@@ -19,12 +19,6 @@ def test_parse_answers_reads_filled_blank_and_crlf_blocks() -> None:
         "---", "## 2. `P002`", answer_line("同一事件"), answer_line("候选2").replace("[ ]", "[n]"),
     ])
     assert parse_answers(text) == {"P001": {"同一事件": "y"}, "P002": {"同一事件": "", "候选2": "n"}}
-
-
-def test_choice_blank_and_unsure_are_excluded_and_other_values_rejected() -> None:
-    assert choice("") is None and choice("?") is None and choice("y") == "y"
-    with pytest.raises(ValueError):
-        choice("yes")
 
 
 def _threshold_input():

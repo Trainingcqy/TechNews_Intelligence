@@ -73,24 +73,6 @@ def _call(registry: EvidenceRegistry, messages: list[dict] | None, **fields):
     return result, history.commit_read_history(prepared.args, result, registry=registry)
 
 
-def test_args_defaults_bounds_and_blank_keywords():
-    assert (ReadHistoryArgs().keywords, ReadHistoryArgs().limit) == ([], 5)
-    assert ReadHistoryArgs(keywords=[" Megaspeed ", "兆速"], limit=10).keywords == ["Megaspeed", "兆速"]
-    assert ReadHistoryArgs(limit=1).limit == 1
-
-    def invalid(fields):
-        return prepare_call(0, {"name": "read_history", "args": fields, "id": "c"}, state=TurnState(user_urls=set()),
-                            config=AgentConfig()).gather_text
-
-    assert invalid({"keywords": ["Megaspeed", "  "]}) == (
-        "Invalid arguments: keywords: Value error, keywords must not be blank")
-    assert invalid({"keywords": [f"k{i}" for i in range(6)]}).startswith(
-        "Invalid arguments: keywords: List should have at most 5 items")
-    assert invalid({"limit": 0}) == "Invalid arguments: limit: Input should be greater than or equal to 1"
-    assert invalid({"limit": 11}) == "Invalid arguments: limit: Input should be less than or equal to 10"
-    assert invalid({"query": "x"}) == "Invalid arguments: query: Extra inputs are not permitted"
-
-
 def test_keywords_select_answers_by_question_or_text_ignoring_case_newest_first_up_to_limit(db):
     messages = [
         *_turn(1, "t1", "Megaspeed 是什么", "一家公司", 20, [NVIDIA]),

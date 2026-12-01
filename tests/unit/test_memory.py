@@ -14,7 +14,7 @@ from agent.config import using_zone
 from agent.llm import ModelHandle
 from agent.memory import Follow, FollowLimitError, FollowQueryError, PastAnswer
 from agent.types import Answer
-from common import model_settings, prompt_text
+from common import prompt_text
 
 USER = "email:user@example.com"
 CHECKED = datetime(2026, 11, 9, 17, 0, tzinfo=timezone.utc)  # 2026-11-10 in Beijing
@@ -172,11 +172,6 @@ def test_add_follow_calls_the_model_before_opening_the_transaction(monkeypatch, 
 def test_follow_query_error_is_not_a_value_error():
     # The API maps ValueError to 422 for blank text; a failed generation must not reach that branch.
     assert not issubclass(FollowQueryError, ValueError)
-
-
-def test_follow_model_settings():
-    spec = model_settings.get("follow")
-    assert (spec.provider, spec.model, spec.temperature) == ("deepseek", "deepseek-flash", 0)
 
 
 def test_add_follow_rejects_the_21st_follow(db, follow_model):

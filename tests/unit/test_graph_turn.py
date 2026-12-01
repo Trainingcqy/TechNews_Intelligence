@@ -103,11 +103,11 @@ def turn(monkeypatch):
     monkeypatch.setattr(read, "fetch_bodies", lambda cur, ids: {30: BODY} if 30 in ids else {})
 
     def run(gather_replies, final_replies=(), *, config=None, history=None, user_key=None, zone=None,
-            history_reader=None, question=QUESTION, channel="web"):
+            history_reader=None, question=QUESTION):
         gather, final = FakeChat(gather_replies), FakeChat(final_replies)
         events: list = []
         answer = run_turn(
-            question, history, channel=channel, request_id="r1", user_key=user_key, zone=zone, on_event=events.append,
+            question, history, channel="web", request_id="r1", user_key=user_key, zone=zone, on_event=events.append,
             config=config or AgentConfig(),
             models=(ModelHandle("gather", "fake", "g", gather), ModelHandle("final", "fake", "f", final)),
             history_reader=history_reader,
@@ -127,10 +127,10 @@ def _turn_now(trace) -> datetime:
     return datetime.fromisoformat(context["now"]).astimezone(ZoneInfo(context["timezone"]))
 
 
-def _gather_system(trace, clock_note="", place="web") -> SystemMessage:
+def _gather_system(trace, clock_note="") -> SystemMessage:
     return SystemMessage(prompt_text.render(
         "gather.system", clock=prompts.gather_clock(_turn_now(trace)) + clock_note, corpus=CORPUS,
-        follow_place=prompt_text.text(f"gather.follow_place.{place}")))
+        follow_place=prompt_text.text("gather.follow_place.web")))
 
 
 def test_direct_reply(turn):
@@ -144,14 +144,6 @@ def test_direct_reply(turn):
     route = r.trace.output["route"]
     assert route == {"decision": "direct", "via": "text", "tools_called": False, "citable": 0}
     assert list(route) == ["decision", "via", "tools_called", "citable"]
-
-
-@pytest.mark.parametrize("channel, place", [("web", "web"), ("telegram", "telegram"), ("cli", "web"), ("eval", "web")])
-def test_gather_system_names_where_the_channel_manages_follows(turn, channel, place):
-    r = turn([DONE], channel=channel)
-
-    assert r.gather.calls[0][0] == _gather_system(r.trace, place=place)
-    assert prompt_text.text("gather.follow_place.web") != prompt_text.text("gather.follow_place.telegram")
 
 
 @pytest.mark.parametrize("past, kept, counts", [

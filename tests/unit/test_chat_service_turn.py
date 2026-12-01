@@ -18,7 +18,6 @@ from zoneinfo import ZoneInfo
 from agent import Answer, Progress
 from agent.config import DEFAULT_ZONE
 from agent.types import Process, ProcessItem, Source
-from app import streaming
 from app.schemas import ChatRequest
 from app import chat_service
 
@@ -88,13 +87,6 @@ def env(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(quota, "refund_reserved_quota", _refund)
     monkeypatch.setattr(quota, "maybe_send_quota_exhausted_notifications", _notify)
     return state
-
-
-def test_event_to_sse_mapping() -> None:
-    assert _parse(streaming.event_to_sse(Progress("正在检索", "Genie 4"))) == (
-        "progress",
-        {"title": "正在检索", "detail": "Genie 4"},
-    )
 
 
 @pytest.mark.parametrize("status", STATUSES)

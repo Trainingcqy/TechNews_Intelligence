@@ -16,6 +16,7 @@ def test_hybrid_sql_is_the_query_fetch_hybrid_rows_sends_for_the_window() -> Non
     assert params["query"] == "OpenAI"
     assert (params["start_at"], params["end_at"]) == (NOW - timedelta(days=365), NOW)
     assert params["query_vec"].startswith("[0.5,")
+    assert params["result_limit"] == 72
 
 
 class _ExplainCursor:

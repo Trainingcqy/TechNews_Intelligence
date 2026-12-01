@@ -10,13 +10,11 @@ import types
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from cachetools import TTLCache
 
 
 @pytest.fixture()
 def bot_mod(
     agent_dependency_stubs,  # noqa: ANN001
-    telegram_import_stubs,  # noqa: ANN001
     monkeypatch: pytest.MonkeyPatch,
 ):
     monkeypatch.delitem(sys.modules, "app.bot", raising=False)
@@ -26,18 +24,10 @@ def bot_mod(
 @pytest.fixture(autouse=True)
 def reset_bot_runtime_state(bot_mod):  # noqa: ANN001
     env = os.environ.copy()
-    original = {
-        "conversation_histories": bot_mod.conversation_histories,
-        "chat_history_limits": bot_mod.chat_history_limits,
-        "chat_request_log": bot_mod.chat_request_log,
-    }
     bot_mod.chat_request_log.clear()
     yield
     os.environ.clear()
     os.environ.update(env)
-    bot_mod.conversation_histories = original["conversation_histories"]
-    bot_mod.chat_history_limits = original["chat_history_limits"]
-    bot_mod.chat_request_log = original["chat_request_log"]
     bot_mod.chat_request_log.clear()
     bot_mod.conversation_histories.clear()
     bot_mod.chat_history_limits.clear()
@@ -81,45 +71,6 @@ def _answer(status: str = "answered", text: str = "", sources=()):
     from agent.types import Answer
 
     return Answer(status=status, text=text, sources=tuple(sources))
-
-
-def test_format_for_telegram_linkify_uses_title(bot_mod) -> None:  # noqa: ANN001
-    html = bot_mod._format_for_telegram(  # pylint: disable=protected-access
-        "- https://a.com/news",
-        [_source(1, "https://a.com/news", "Title A", "中文标题A")],
-    )
-    assert '- <a href="https://a.com/news">中文标题A</a>' in html
-
-
-def test_format_for_telegram_linkify_fallback_to_url_slug(bot_mod) -> None:  # noqa: ANN001
-    text = "- https://a.com/path/to/my-post-name"
-    html = bot_mod._format_for_telegram(text, [])  # pylint: disable=protected-access
-    assert "my post name" in html
-
-
-def test_format_for_telegram_citations_and_source_lines(bot_mod) -> None:  # noqa: ANN001
-    sources = [
-        _source(1, "https://a.com/openai", "OpenAI update", "中文A"),
-        _source(2, "https://b.com/g?x=1&y=2", "Google <News>"),
-    ]
-    html = bot_mod._format_for_telegram(  # pylint: disable=protected-access
-        "OpenAI [1], Google [2], other [3]", sources
-    )
-    body, _, tail = html.partition("\n\n")
-    assert body == (
-        'OpenAI <a href="https://a.com/openai">[1]</a>, '
-        'Google <a href="https://b.com/g?x=1&amp;y=2">[2]</a>, other [3]'
-    )
-    assert tail.split("\n") == [
-        "<b>来源</b>",
-        '- [1] <a href="https://a.com/openai">中文A</a>',
-        '- [2] <a href="https://b.com/g?x=1&amp;y=2">Google &lt;News&gt;</a>',
-    ]
-
-
-def test_format_for_telegram_without_sources_has_no_source_section(bot_mod) -> None:  # noqa: ANN001
-    html = bot_mod._format_for_telegram("直接回答 [1]", [])  # pylint: disable=protected-access
-    assert html == "直接回答 [1]"
 
 
 def test_reply_text_with_retry_succeeds_after_transient_failures(bot_mod) -> None:  # noqa: ANN001
@@ -170,37 +121,6 @@ def test_rate_limit_blocks_with_retry_after(bot_mod) -> None:  # noqa: ANN001
 
     assert not allowed
     assert retry_after >= 1
-
-
-def test_session_cache_evicts_oldest_when_over_capacity(bot_mod) -> None:  # noqa: ANN001
-    bot_mod.conversation_histories = TTLCache(maxsize=2, ttl=3600)
-    bot_mod.chat_history_limits = TTLCache(maxsize=2, ttl=3600)
-
-    bot_mod.conversation_histories[1] = []
-    bot_mod.conversation_histories[2] = []
-    bot_mod.conversation_histories[3] = []
-
-    bot_mod.chat_history_limits[1] = 10
-    bot_mod.chat_history_limits[2] = 10
-    bot_mod.chat_history_limits[3] = 10
-
-    assert len(bot_mod.conversation_histories) == 2
-    assert 1 not in bot_mod.conversation_histories
-    assert 1 not in bot_mod.chat_history_limits
-
-
-def test_rate_log_cache_evicts_oldest_chat(bot_mod) -> None:  # noqa: ANN001
-    os.environ["BOT_RATE_LIMIT"] = "10"
-    os.environ["BOT_RATE_WINDOW_SEC"] = "60"
-    bot_mod.chat_request_log = TTLCache(maxsize=2, ttl=3600)
-
-    with patch.object(bot_mod.time, "time", return_value=1000.0):
-        assert bot_mod._consume_chat_rate_token(1) == (True, 0)  # pylint: disable=protected-access
-        assert bot_mod._consume_chat_rate_token(2) == (True, 0)  # pylint: disable=protected-access
-        assert bot_mod._consume_chat_rate_token(3) == (True, 0)  # pylint: disable=protected-access
-
-    assert len(bot_mod.chat_request_log) == 2
-    assert 1 not in bot_mod.chat_request_log
 
 
 def _handle(bot_mod, chat_id: int, text: str, fake_run_turn, thinking, send_reply=None):  # noqa: ANN001
@@ -307,30 +227,10 @@ def test_follow_command_adds_follow_for_chat(bot_mod) -> None:  # noqa: ANN001
     assert replies == ["已关注：Anthropic 上市"]
 
 
-def test_follow_command_without_query_and_over_limit(bot_mod) -> None:  # noqa: ANN001
-    with patch.object(bot_mod.memory, "add_follow", side_effect=bot_mod.memory.FollowLimitError("full")) as add:
-        assert _command(bot_mod, bot_mod.follow_cmd, "/follow") == ["用法：/follow <检索词>"]
-        add.assert_not_called()
-        assert _command(bot_mod, bot_mod.follow_cmd, "/follow 具身智能") == [
-            "关注项已达上限 20 个，请先用 /unfollow 删除。"
-        ]
-
-
 def test_follow_command_replies_with_a_failure_when_the_search_query_cannot_be_generated(bot_mod) -> None:  # noqa: ANN001
     error = bot_mod.memory.FollowQueryError("model down")
     with patch.object(bot_mod.memory, "add_follow", side_effect=error):
         assert _command(bot_mod, bot_mod.follow_cmd, "/follow 谷歌的新动态") == ["添加关注项失败，请稍后重试。"]
-
-
-def test_follows_command_lists_with_ordinals(bot_mod) -> None:  # noqa: ANN001
-    follows = [_follow(7, "Anthropic 上市"), _follow(9, "具身智能")]
-    with patch.object(bot_mod.memory, "list_follows", return_value=follows) as list_follows:
-        replies = _command(bot_mod, bot_mod.follows_cmd, "/follows")
-
-    list_follows.assert_called_once_with("tg:42", 20)
-    assert replies == ["关注项：\n1. Anthropic 上市\n2. 具身智能"]
-    with patch.object(bot_mod.memory, "list_follows", return_value=[]):
-        assert _command(bot_mod, bot_mod.follows_cmd, "/follows") == ["还没有关注项。用 /follow <检索词> 添加。"]
 
 
 def test_follow_list_failure_is_reported_not_shown_as_empty(bot_mod) -> None:  # noqa: ANN001

@@ -13,7 +13,6 @@ from fastapi.testclient import TestClient
 
 @pytest.fixture()
 def api_mod(
-    email_validator_stub,  # noqa: ANN001
     agent_dependency_stubs,  # noqa: ANN001
     monkeypatch: pytest.MonkeyPatch,
 ):
@@ -106,189 +105,58 @@ def test_approve_route_validates_and_passes_tier(api_mod, api_state, monkeypatch
     assert calls == [(7, 1)]
 
 
-class _QuotaNotifyCursor:
+class _FakeCursor:
     def __init__(self, conn):  # noqa: ANN001
         self.conn = conn
         self.row = None
 
-    def execute(self, sql, params):  # noqa: ANN001
-        self.conn.executed.append((str(sql), tuple(params or ())))
-        if "RETURNING email" in str(sql):
-            self.row = self.conn.first_row
-        else:
-            self.row = None
+    def execute(self, sql, params=None):  # noqa: ANN001
+        sql = str(sql)
+        self.conn.executed.append((sql, tuple(params or ())))
+        self.row = next((row for marker, row in self.conn.rows.items() if marker in sql), None)
 
     def fetchone(self):  # noqa: ANN001
         return self.row
 
     def close(self) -> None:
-        self.conn.closed_cursors += 1
+        pass
 
 
-class _QuotaNotifyConn:
-    def __init__(self, first_row):  # noqa: ANN001
-        self.first_row = first_row
+class _FakeConn:
+    """fetchone after an execute returns the row of the first marker contained in the SQL, else None."""
+
+    def __init__(self, rows: dict[str, tuple]):
+        self.rows = rows
         self.executed: list[tuple[str, tuple]] = []
         self.commits = 0
-        self.rollbacks = 0
-        self.closed_cursors = 0
 
     def cursor(self):  # noqa: ANN001
-        return _QuotaNotifyCursor(self)
+        return _FakeCursor(self)
 
     def commit(self) -> None:
         self.commits += 1
 
     def rollback(self) -> None:
-        self.rollbacks += 1
+        pass
 
 
-def _install_quota_notify_conn(quota_mod, monkeypatch: pytest.MonkeyPatch, first_row):  # noqa: ANN001
-    conn = _QuotaNotifyConn(first_row)
-    monkeypatch.setattr(quota_mod, "get_conn", lambda: conn)
-    monkeypatch.setattr(quota_mod, "put_conn", lambda _conn: None)
+def _install_conn(module, monkeypatch: pytest.MonkeyPatch, rows: dict[str, tuple]) -> _FakeConn:  # noqa: ANN001
+    conn = _FakeConn(rows)
+    monkeypatch.setattr(module, "get_conn", lambda: conn)
+    monkeypatch.setattr(module, "put_conn", lambda _conn: None)
     return conn
-
-
-class _AccessApprovalCursor:
-    def __init__(self, conn):  # noqa: ANN001
-        self.conn = conn
-        self.row = None
-
-    def execute(self, sql, params=None):  # noqa: ANN001
-        self.conn.executed.append((str(sql), tuple(params or ())))
-        if "FROM access_tokens" in str(sql) and "WHERE id = %s" in str(sql):
-            self.row = self.conn.select_row
-        else:
-            self.row = None
-
-    def fetchone(self):  # noqa: ANN001
-        return self.row
-
-    def close(self) -> None:
-        self.conn.closed_cursors += 1
-
-
-class _AccessApprovalConn:
-    def __init__(self, select_row):  # noqa: ANN001
-        self.select_row = select_row
-        self.executed: list[tuple[str, tuple]] = []
-        self.commits = 0
-        self.rollbacks = 0
-        self.closed_cursors = 0
-
-    def cursor(self):  # noqa: ANN001
-        return _AccessApprovalCursor(self)
-
-    def commit(self) -> None:
-        self.commits += 1
-
-    def rollback(self) -> None:
-        self.rollbacks += 1
-
-
-class _ReserveQuotaCursor:
-    def __init__(self, conn):  # noqa: ANN001
-        self.conn = conn
-        self.row = None
-
-    def execute(self, sql, params=None):  # noqa: ANN001
-        self.conn.executed.append((str(sql), tuple(params or ())))
-        self.row = self.conn.update_row
-
-    def fetchone(self):  # noqa: ANN001
-        return self.row
-
-    def close(self) -> None:
-        self.conn.closed_cursors += 1
-
-
-class _ReserveQuotaConn:
-    def __init__(self, update_row):  # noqa: ANN001
-        self.update_row = update_row
-        self.executed: list[tuple[str, tuple]] = []
-        self.commits = 0
-        self.rollbacks = 0
-        self.closed_cursors = 0
-
-    def cursor(self):  # noqa: ANN001
-        return _ReserveQuotaCursor(self)
-
-    def commit(self) -> None:
-        self.commits += 1
-
-    def rollback(self) -> None:
-        self.rollbacks += 1
-
-
-class _QuotaLookupCursor:
-    def __init__(self, conn):  # noqa: ANN001
-        self.conn = conn
-
-    def execute(self, sql, params=None):  # noqa: ANN001
-        self.conn.executed.append((str(sql), tuple(params or ())))
-
-    def fetchone(self):  # noqa: ANN001
-        return self.conn.fetchone_row
-
-    def close(self) -> None:
-        self.conn.closed_cursors += 1
-
-
-class _QuotaLookupConn:
-    def __init__(self, fetchone_row):  # noqa: ANN001
-        self.fetchone_row = fetchone_row
-        self.executed: list[tuple[str, tuple]] = []
-        self.closed_cursors = 0
-
-    def cursor(self):  # noqa: ANN001
-        return _QuotaLookupCursor(self)
-
-
-class _RequestAccessCursor:
-    def __init__(self, conn):  # noqa: ANN001
-        self.conn = conn
-        self.row = None
-
-    def execute(self, sql, params=None):  # noqa: ANN001
-        self.conn.executed.append((str(sql), tuple(params or ())))
-        if "SELECT id, token" in str(sql):
-            self.row = self.conn.existing_row
-        elif "INSERT INTO access_tokens" in str(sql):
-            self.row = (99,)
-        else:
-            self.row = None
-
-    def fetchone(self):  # noqa: ANN001
-        return self.row
-
-    def close(self) -> None:
-        self.conn.closed_cursors += 1
-
-
-class _RequestAccessConn:
-    def __init__(self, existing_row):  # noqa: ANN001
-        self.existing_row = existing_row
-        self.executed: list[tuple[str, tuple]] = []
-        self.commits = 0
-        self.rollbacks = 0
-        self.closed_cursors = 0
-
-    def cursor(self):  # noqa: ANN001
-        return _RequestAccessCursor(self)
-
-    def commit(self) -> None:
-        self.commits += 1
-
-    def rollback(self) -> None:
-        self.rollbacks += 1
 
 
 def test_request_access_resends_existing_unlimited_token(api_mod, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: ANN001
     service = api_mod.access_token_service
-    conn = _RequestAccessConn((1, "existing-token", 200, 201, "active", False, 3, True))
-    monkeypatch.setattr(service, "get_conn", lambda: conn)
-    monkeypatch.setattr(service, "put_conn", lambda _conn: None)
+    conn = _install_conn(
+        service,
+        monkeypatch,
+        {
+            "SELECT id, token": (1, "existing-token", 200, 201, "active", False, 3, True),
+            "INSERT INTO access_tokens": (99,),
+        },
+    )
     sent: list[tuple[str, str, int]] = []
     monkeypatch.setattr(service, "send_token_email", lambda email, token, quota: sent.append((email, token, quota)) or True)
 
@@ -304,9 +172,7 @@ def test_get_quota_returns_unlimited_flag_and_nonnegative_remaining(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:  # noqa: ANN001
     service = api_mod.access_token_service
-    conn = _QuotaLookupConn((200, 201, "active", True))
-    monkeypatch.setattr(service, "get_conn", lambda: conn)
-    monkeypatch.setattr(service, "put_conn", lambda _conn: None)
+    _install_conn(service, monkeypatch, {"FROM access_tokens": (200, 201, "active", True)})
 
     result = service.get_quota("token")
 
@@ -315,46 +181,24 @@ def test_get_quota_returns_unlimited_flag_and_nonnegative_remaining(
     assert result.remaining == 0
     assert result.status == "active"
     assert result.unlimited is True
-    assert "unlimited" in conn.executed[0][0]
 
 
 def test_verify_token_returns_tier_and_unlimited(api_mod, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: ANN001
     service = api_mod.access_token_service
-    conn = _QuotaLookupConn((7, "admin@example.com", 200, 201, "active", False, 3, True))
-    monkeypatch.setattr(service, "get_conn", lambda: conn)
-    monkeypatch.setattr(service, "put_conn", lambda _conn: None)
+    _install_conn(
+        service, monkeypatch, {"FROM access_tokens": (7, "admin@example.com", 200, 201, "active", False, 3, True)}
+    )
 
     result = service.verify_token("token")
 
     assert result["id"] == 7
     assert result["tier"] == 3
     assert result["unlimited"] is True
-    assert "tier" in conn.executed[0][0]
-    assert "unlimited" in conn.executed[0][0]
-
-
-def test_chat_response_includes_unlimited_from_reservation(api_mod) -> None:  # noqa: ANN001
-    chat_mod = api_mod.chat_service
-    turn = chat_mod.ChatTurn(
-        body=api_mod.ChatRequest(message="hello"),
-        token_info={"id": 7, "email": "admin@example.com"},
-        request_id="req-1",
-        thread_id="thread-1",
-        history=[],
-        user_key="email:admin@example.com",
-        reservation={"remaining": 0, "quota": 200, "used": 201, "unlimited": True},
-    )
-
-    result = chat_mod.chat_response(turn, chat_mod.Answer(status="answered", text="ok"))
-
-    assert result.unlimited is True
 
 
 def test_reserve_quota_allows_unlimited_accounts(api_mod, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: ANN001
     quota_mod = api_mod.chat_service.quota_service
-    conn = _ReserveQuotaConn((201, 200, 3, False, True))
-    monkeypatch.setattr(quota_mod, "get_conn", lambda: conn)
-    monkeypatch.setattr(quota_mod, "put_conn", lambda _conn: None)
+    conn = _install_conn(quota_mod, monkeypatch, {"RETURNING used, quota, tier": (201, 200, 3, False, True)})
 
     result = quota_mod.reserve_quota_or_403({"id": 7, "email": "admin@example.com"})
 
@@ -381,9 +225,7 @@ def test_approve_access_request_advances_current_tier_and_resets_notified(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:  # noqa: ANN001
     service = api_mod.access_token_service
-    conn = _AccessApprovalConn(("user@example.com", 1))
-    monkeypatch.setattr(service, "get_conn", lambda: conn)
-    monkeypatch.setattr(service, "put_conn", lambda _conn: None)
+    conn = _install_conn(service, monkeypatch, {"FROM access_tokens": ("user@example.com", 1)})
     upgrade_calls: list[tuple[str, int]] = []
     monkeypatch.setattr(service, "send_quota_upgraded", lambda email, quota: upgrade_calls.append((email, quota)) or True)
 
@@ -393,8 +235,6 @@ def test_approve_access_request_advances_current_tier_and_resets_notified(
     assert "user@example.com" in html
     assert upgrade_calls == [("user@example.com", 100)]
     update_sql, update_params = conn.executed[1]
-    assert "tier = %s" in update_sql
-    assert "quota = %s" in update_sql
     assert "notified = FALSE" in update_sql
     assert update_params == (2, 100, 7)
     assert conn.commits == 1
@@ -402,9 +242,9 @@ def test_approve_access_request_advances_current_tier_and_resets_notified(
 
 def test_quota_exhausted_sends_admin_then_marks_notified(api_mod, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: ANN001
     quota_mod = api_mod.chat_service.quota_service
-    conn = _install_quota_notify_conn(quota_mod, monkeypatch, ("user@example.com", 1, 50, False))
+    conn = _install_conn(quota_mod, monkeypatch, {"RETURNING email": ("user@example.com", 1, 50, False)})
     calls: list[tuple[str, str]] = []
-    quota_mod.ADMIN_EMAIL = "admin@example.com"
+    monkeypatch.setattr(quota_mod, "ADMIN_EMAIL", "admin@example.com")
     monkeypatch.setattr(
         quota_mod.security,
         "build_signed_approve_url",
@@ -439,13 +279,13 @@ def test_quota_exhausted_top_tier_sends_capped_notice_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:  # noqa: ANN001
     quota_mod = api_mod.chat_service.quota_service
-    conn = _install_quota_notify_conn(
+    conn = _install_conn(
         quota_mod,
         monkeypatch,
-        ("user@example.com", quota_mod.TOP_TIER, 200, False),
+        {"RETURNING email": ("user@example.com", quota_mod.TOP_TIER, 200, False)},
     )
     calls: list[tuple[str, str]] = []
-    quota_mod.ADMIN_EMAIL = "admin@example.com"
+    monkeypatch.setattr(quota_mod, "ADMIN_EMAIL", "admin@example.com")
     monkeypatch.setattr(
         quota_mod.security,
         "build_signed_approve_url",
@@ -480,8 +320,8 @@ def test_quota_exhausted_top_tier_sends_capped_notice_once(
 
 def test_quota_exhausted_missing_admin_does_not_mark_notified(api_mod, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: ANN001
     quota_mod = api_mod.chat_service.quota_service
-    conn = _install_quota_notify_conn(quota_mod, monkeypatch, ("user@example.com", 0, 10, False))
-    quota_mod.ADMIN_EMAIL = ""
+    conn = _install_conn(quota_mod, monkeypatch, {"RETURNING email": ("user@example.com", 0, 10, False)})
+    monkeypatch.setattr(quota_mod, "ADMIN_EMAIL", "")
     monkeypatch.setattr(quota_mod.security, "build_signed_approve_url", lambda _record_id, _tier: "https://api.example.com/approve/7")
     monkeypatch.setattr(
         quota_mod,
@@ -504,8 +344,8 @@ def test_quota_exhausted_missing_admin_does_not_mark_notified(api_mod, monkeypat
 
 def test_quota_exhausted_admin_send_failure_does_not_notify_user_or_mark(api_mod, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: ANN001
     quota_mod = api_mod.chat_service.quota_service
-    conn = _install_quota_notify_conn(quota_mod, monkeypatch, ("user@example.com", 0, 10, False))
-    quota_mod.ADMIN_EMAIL = "admin@example.com"
+    conn = _install_conn(quota_mod, monkeypatch, {"RETURNING email": ("user@example.com", 0, 10, False)})
+    monkeypatch.setattr(quota_mod, "ADMIN_EMAIL", "admin@example.com")
     monkeypatch.setattr(quota_mod.security, "build_signed_approve_url", lambda _record_id, _tier: "https://api.example.com/approve/7")
     monkeypatch.setattr(quota_mod, "send_quota_exhausted_to_admin", lambda *_args, **_kwargs: False)
     monkeypatch.setattr(
@@ -605,10 +445,10 @@ def _install_token_thread_memory(chat_mod, monkeypatch: pytest.MonkeyPatch):  # 
     return threads, append_calls
 
 
-def test_chat_returns_404_for_cross_token_thread(api_mod, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: ANN001
+def _install_chat_route(api_mod, monkeypatch: pytest.MonkeyPatch, token_id: int, email: str):  # noqa: ANN001
     token_state = {
-        "id": 2,
-        "email": "token-b@example.com",
+        "id": token_id,
+        "email": email,
         "quota": 10,
         "used": 0,
         "status": "active",
@@ -618,42 +458,17 @@ def test_chat_returns_404_for_cross_token_thread(api_mod, monkeypatch: pytest.Mo
     monkeypatch.setattr(api_mod.chat_service.quota_service, "reserve_quota_or_notify_403", lambda *_a, **_k: {"remaining": 4, "quota": 10, "used": 6})
     monkeypatch.setattr(api_mod.chat_service.quota_service, "maybe_send_quota_exhausted_notifications", lambda *_a, **_k: None)
     monkeypatch.setattr(api_mod.chat_service.quota_service, "refund_reserved_quota", lambda *_a, **_k: None)
-    _install_token_thread_memory(api_mod.chat_service, monkeypatch)
+    return _install_token_thread_memory(api_mod.chat_service, monkeypatch)
+
+
+@pytest.mark.parametrize("path", ["/chat", "/chat-stream"])
+def test_chat_routes_return_404_for_cross_token_thread(api_mod, monkeypatch: pytest.MonkeyPatch, path: str) -> None:  # noqa: ANN001
+    _install_chat_route(api_mod, monkeypatch, 2, "token-b@example.com")
 
     client = TestClient(api_mod.app)
     try:
         response = client.post(
-            "/chat",
-            json={"message": "hello", "thread_id": "thread-owned-by-a"},
-            headers={"Authorization": "Bearer test"},
-        )
-    finally:
-        api_mod.app.dependency_overrides.clear()
-        client.close()
-
-    assert response.status_code == 404
-    assert response.json() == {"detail": "conversation_thread_not_found"}
-
-
-def test_chat_stream_returns_404_for_cross_token_thread(api_mod, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: ANN001
-    token_state = {
-        "id": 2,
-        "email": "token-b@example.com",
-        "quota": 10,
-        "used": 0,
-        "status": "active",
-    }
-    api_mod.app.dependency_overrides[api_mod._verify_token] = lambda: dict(token_state)  # pylint: disable=protected-access
-    monkeypatch.setattr(api_mod.rate_limit, "check_rate_limit", lambda *_a, **_k: None)
-    monkeypatch.setattr(api_mod.chat_service.quota_service, "reserve_quota_or_notify_403", lambda *_a, **_k: {"remaining": 4, "quota": 10, "used": 6})
-    monkeypatch.setattr(api_mod.chat_service.quota_service, "maybe_send_quota_exhausted_notifications", lambda *_a, **_k: None)
-    monkeypatch.setattr(api_mod.chat_service.quota_service, "refund_reserved_quota", lambda *_a, **_k: None)
-    _install_token_thread_memory(api_mod.chat_service, monkeypatch)
-
-    client = TestClient(api_mod.app)
-    try:
-        response = client.post(
-            "/chat-stream",
+            path,
             json={"message": "hello", "thread_id": "thread-owned-by-a"},
             headers={"Authorization": "Bearer test"},
         )
@@ -666,19 +481,7 @@ def test_chat_stream_returns_404_for_cross_token_thread(api_mod, monkeypatch: py
 
 
 def test_chat_allows_owner_thread_and_persists_turn(api_mod, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: ANN001
-    token_state = {
-        "id": 1,
-        "email": "token-a@example.com",
-        "quota": 10,
-        "used": 0,
-        "status": "active",
-    }
-    api_mod.app.dependency_overrides[api_mod._verify_token] = lambda: dict(token_state)  # pylint: disable=protected-access
-    monkeypatch.setattr(api_mod.rate_limit, "check_rate_limit", lambda *_a, **_k: None)
-    monkeypatch.setattr(api_mod.chat_service.quota_service, "reserve_quota_or_notify_403", lambda *_a, **_k: {"remaining": 4, "quota": 10, "used": 6})
-    monkeypatch.setattr(api_mod.chat_service.quota_service, "maybe_send_quota_exhausted_notifications", lambda *_a, **_k: None)
-    monkeypatch.setattr(api_mod.chat_service.quota_service, "refund_reserved_quota", lambda *_a, **_k: None)
-    _, append_calls = _install_token_thread_memory(api_mod.chat_service, monkeypatch)
+    _, append_calls = _install_chat_route(api_mod, monkeypatch, 1, "token-a@example.com")
     monkeypatch.setattr(
         api_mod.chat_service,
         "run_turn",

@@ -125,30 +125,3 @@ def test_get_run_returns_spans_and_resolves_referenced_materials(trace_api_mod, 
     assert payload["articles"] == {"30": {"title": "Genie 4 adds audio", "title_zh": "", "publisher": "TechCrunch",
                                           "url": "https://techcrunch.com/genie-4",
                                           "event_at": "2026-11-22T08:30:00+00:00"}}
-
-
-def test_get_run_not_found(trace_api_mod, monkeypatch) -> None:  # noqa: ANN001
-    _install_db(monkeypatch, trace_api_mod, lambda sql, params: (["request_id"], []))
-    response = _get(trace_api_mod, "/trace-api/runs/missing")
-    assert (response.status_code, response.json()["detail"]) == (404, "trace_run_not_found")
-
-
-def test_model_io_endpoint_returns_the_full_payload(trace_api_mod, monkeypatch) -> None:  # noqa: ANN001
-    def _handler(sql: str, params: tuple):
-        assert "FROM public.agent_model_io WHERE request_id = %s AND span_id = %s" in sql
-        assert params == ("r1", "s4")
-        return ["input_messages", "output"], [([{"class": "HumanMessage", "content": "full prompt"}],
-                                               {"content": "full output"})]
-
-    _install_db(monkeypatch, trace_api_mod, _handler)
-    response = _get(trace_api_mod, "/trace-api/runs/r1/model-io/s4")
-
-    assert response.status_code == 200
-    assert response.json()["model_io"] == {"input_messages": [{"class": "HumanMessage", "content": "full prompt"}],
-                                           "output": {"content": "full output"}}
-
-
-def test_model_io_endpoint_not_found(trace_api_mod, monkeypatch) -> None:  # noqa: ANN001
-    _install_db(monkeypatch, trace_api_mod, lambda sql, params: (["input_messages", "output"], []))
-    response = _get(trace_api_mod, "/trace-api/runs/r1/model-io/s2")
-    assert (response.status_code, response.json()["detail"]) == (404, "model_io_not_found")

@@ -16,7 +16,6 @@ Thumbs.db
 # Virtual environment, test and CI temporary files
 .venv/
 .tmp/
-tests/.tmp_pytest_compat/
 .pytest_cache/
 *.log
 

@@ -61,43 +61,15 @@ def test_scan_repository_detects_utf8_bom(tmp_path: Path) -> None:
     assert "utf8_bom" in kinds
 
 
-def test_main_soft_mode_zero_strict_mode_nonzero(tmp_path: Path) -> None:
-    root = _case_dir(tmp_path)
-    sample = root / "eval" / "datasets" / "sample.csv"
+def test_main_scans_only_the_paths_of_a_paths_file(tmp_path: Path) -> None:
     marker = encoding_guard.MOJIBAKE_MARKERS[0]
-    _write_text(sample, f"question\n{marker}?4\n")
+    for name in ("listed.csv", "other.csv"):
+        _write_text(tmp_path / "eval" / name, f"question\n{marker}?4\n")
+    _write_text(tmp_path / "paths.txt", "eval/listed.csv\n")
+    report = tmp_path / "report.json"
 
-    soft_report = root / "soft.json"
-    strict_report = root / "strict.json"
+    encoding_guard.main(["--root", str(tmp_path), "--include-dirs", "eval", "--extensions", ".csv",
+                         "--paths-file", str(tmp_path / "paths.txt"), "--report", str(report)])
 
-    soft_exit = encoding_guard.main(
-        [
-            "--root",
-            str(root),
-            "--include-dirs",
-            "eval",
-            "--extensions",
-            ".csv",
-            "--report",
-            str(soft_report),
-        ]
-    )
-    strict_exit = encoding_guard.main(
-        [
-            "--root",
-            str(root),
-            "--include-dirs",
-            "eval",
-            "--extensions",
-            ".csv",
-            "--report",
-            str(strict_report),
-            "--strict",
-        ]
-    )
-
-    assert soft_exit == 0
-    assert strict_exit == 2
-
-    payload = json.loads(soft_report.read_text(encoding="utf-8"))
-    assert payload["findings_count"] >= 1
+    findings = json.loads(report.read_text(encoding="utf-8"))["findings"]
+    assert {item["path"] for item in findings} == {"eval/listed.csv"}

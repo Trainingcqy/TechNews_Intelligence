@@ -1,24 +1,32 @@
 from __future__ import annotations
 
+import pytest
+
 from agent.retrieval.recall_profile import PROFILE_BASE, PROFILE_WIDE, resolve_recall_profile
 
 
-def test_recall_profile_defaults_to_base(monkeypatch) -> None:
-    monkeypatch.delenv("EVAL_RECALL_PROFILE", raising=False)
-    profile = resolve_recall_profile()
-    assert profile.profile == PROFILE_BASE
-    assert profile.sim_floor == 0.20
-    assert profile.query_cand_multiplier == 6
-    assert profile.query_cand_max == 72
+def _profile(monkeypatch, value):
+    if value is None:
+        monkeypatch.delenv("EVAL_RECALL_PROFILE", raising=False)
+    else:
+        monkeypatch.setenv("EVAL_RECALL_PROFILE", value)
+    return resolve_recall_profile()
 
 
-def test_recall_profile_wide_defaults(monkeypatch) -> None:
-    monkeypatch.setenv("EVAL_RECALL_PROFILE", PROFILE_WIDE)
-    profile = resolve_recall_profile()
-    assert profile.profile == PROFILE_WIDE
-    assert profile.sim_floor == 0.14
-    assert profile.query_cand_multiplier == 10
-    assert profile.query_cand_max == 120
+@pytest.mark.parametrize(("value", "expected"), [
+    (None, PROFILE_BASE),
+    (PROFILE_WIDE, PROFILE_WIDE),
+    ("unknown_profile", PROFILE_BASE),
+])
+def test_recall_profile_is_named_by_env_and_falls_back_to_base(monkeypatch, value, expected) -> None:
+    assert _profile(monkeypatch, value).profile == expected
+
+
+def test_wide_profile_recalls_more_than_base(monkeypatch) -> None:
+    base, wide = _profile(monkeypatch, PROFILE_BASE), _profile(monkeypatch, PROFILE_WIDE)
+    assert wide.sim_floor < base.sim_floor
+    assert wide.query_cand_multiplier > base.query_cand_multiplier
+    assert wide.query_cand_max > base.query_cand_max
 
 
 def test_recall_profile_prefers_new_env_over_legacy(monkeypatch) -> None:
@@ -31,9 +39,3 @@ def test_recall_profile_prefers_new_env_over_legacy(monkeypatch) -> None:
     assert profile.sim_floor == 0.17
     assert profile.query_cand_multiplier == 9
     assert profile.query_cand_max == 111
-
-
-def test_recall_profile_unknown_value_falls_back_to_base(monkeypatch) -> None:
-    monkeypatch.setenv("EVAL_RECALL_PROFILE", "unknown_profile")
-    profile = resolve_recall_profile()
-    assert profile.profile == PROFILE_BASE

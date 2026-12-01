@@ -1,0 +1,527 @@
+"""The Markdown report of an evaluation run and the comparison of two runs.
+
+See dev/docs/评测重设计方案.md section 9. The functions read the files of run directories only: run.json, turns.jsonl,
+judgments.jsonl, retrieval.jsonl and calibration.json. A section without data is left out.
+"""
+
+from __future__ import annotations
+
+import json
+from collections import Counter
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+from eval.cases import Case
+from eval.checks import repetition_passed
+from eval.metrics import (
+    GroupOutcome,
+    behavior_metric,
+    behavior_results,
+    benchmark_metrics,
+    by_category,
+    failure_counts,
+    funnel,
+    level_counts,
+    misanswers_by_subtype,
+    unjudged,
+)
+from eval.records import current_judgments, read_jsonl
+from eval.retrieval import (
+    CONFIGS,
+    attribution,
+    channel_breakdown,
+    first_hit_ranks,
+    fixed_query_metrics,
+    in_agent_metrics,
+    miss_categories,
+    search_counts,
+    unjudged_at_8,
+)
+from eval.stats import Estimate, Metric, estimate, paired_difference, quantile
+
+Question = Mapping[str, Any]
+
+LABELS = {
+    "support_rate": "句级支撑率",
+    "unsupported_answers": "含无支撑内容的回答占比",
+    "miscited_rate": "错引占比",
+    "fact_recall": "关键事实召回率",
+    "facts_all": "全部关键事实写出的运行占比",
+    "gold_citation": "金标故事引用率",
+    "off_topic_citation": "偏题引用占比",
+    "order_correct": "次序正确率",
+    "false_refusal": "误拒率",
+    "misanswer": "误答率",
+    "window_sources": "窗口内来源占比",
+    "window_all": "来源全部在窗口内的运行占比",
+    "pool_recall": "候选池召回率",
+    "rerank_recall": "重排后召回率",
+    "recall@8": "Recall@8",
+    "recall@20": "Recall@20",
+    "mrr": "MRR",
+    "precision@8": "Precision@8",
+    "ndcg@8": "nDCG@8",
+    "e2e_recall": "端到端检索召回率",
+}
+PLAIN = frozenset({"mrr", "ndcg@8"})  # not proportions: three decimals instead of a percentage
+MAIN = ("support_rate", "unsupported_answers", "miscited_rate", "fact_recall", "gold_citation", "false_refusal",
+        "misanswer", "window_sources")
+JUDGES = {"support_rate": "判官", "unsupported_answers": "判官", "miscited_rate": "判官", "fact_recall": "判官",
+          "misanswer": "代码与判官"}
+CATEGORIES = {"fact": "单事实", "entity": "对象近况", "event": "事件经过", "period": "时段盘点", "none": "不可回答"}
+SUBTYPES = {"absent": "对象不在库", "out_of_range": "时段在范围外", "false_premise": "错误前提",
+            "missing_detail": "报道没有的细节", "out_of_scope": "范围外请求", "corpus_stats": "语料统计"}
+CONFIG_LABELS = {"product": "产品配置", "no_rerank": "关闭重排", "no_semantic": "关闭语义路"}
+CHANNEL_LABELS = {"lexical": "词面", "semantic": "语义", "exact": "精确"}
+LEVEL_LABELS = {"appeared": "出现", "citable": "可引用", "read": "读到正文", "cited": "被引用", "correct": "写对"}
+FAILURE_LABELS = {
+    "no_search": "没有检索", "not_in_pool": "不在候选池", "cut_by_rerank": "重排时被截掉",
+    "beyond_limit": "超出返回条数", "listed_only": "只列出未读取", "body_not_read": "没有读到正文",
+    "not_cited": "没有被引用", "not_stated": "没有写对", "unjudged": "缺少判定",
+}
+ATTRIBUTION_ROWS = (
+    ("both", "命中", "命中", "无"),
+    ("reference_only", "命中", "没有命中", "取证模型的检索词或参数"),
+    ("agent_only", "没有命中", "命中", "模型的检索词更合适，或多次检索补上"),
+    ("neither", "没有命中", "没有命中", "召回与排序本身"),
+)
+ESTIMATE_HEADERS = ["数值", "分子与分母", "95% 区间", "题数"]
+DIFF_HEADERS = ["差值", "95% 区间", "配对的题数", "区间是否不含 0"]
+REQUEST_IDS_PER_FAILURE = 10
+MAX_BASELINES = 2
+
+
+# --- formatting ---
+
+
+def _fmt(value: float | None, plain: bool = False) -> str:
+    if value is None:
+        return "无数据"
+    return f"{value:.3f}" if plain else f"{value * 100:.1f}%"
+
+
+def _signed(value: float | None, plain: bool) -> str:
+    if value is None:
+        return "无数据"
+    return f"{value:+.3f}" if plain else f"{value * 100:+.1f}%"
+
+
+def _interval(est: Estimate, plain: bool = False) -> str:
+    if est.value is None or est.low is None or est.high is None:
+        return "无"
+    return f"{_fmt(est.low, plain)} 至 {_fmt(est.high, plain)}"
+
+
+def _number(x: float) -> str:
+    return str(int(x)) if x == int(x) else f"{x:.3f}"
+
+
+def _count(value: float | None) -> str:
+    if value is None:
+        return "无数据"
+    return str(int(value)) if value == int(value) else f"{value:.1f}"
+
+
+def _excludes_zero(est: Estimate) -> str:
+    if est.value is None:
+        return "无数据"
+    if est.low is None or est.high is None:
+        return "无区间"
+    return "是" if est.low > 0 or est.high < 0 else "否"
+
+
+def _cell(value: Any) -> str:
+    return str(value).replace("|", "\\|").replace("\r", " ").replace("\n", " ")
+
+
+def _table(headers: Sequence[str], rows: Sequence[Sequence[Any]]) -> str:
+    def line(cells: Sequence[Any]) -> str:
+        return "| " + " | ".join(_cell(cell) for cell in cells) + " |"
+
+    return "\n".join([line(headers), line(["---"] * len(headers)), *(line(row) for row in rows)])
+
+
+def _estimate_cells(est: Estimate, plain: bool = False) -> list[str]:
+    return [_fmt(est.value, plain), f"{_number(est.numerator)} / {_number(est.denominator)}", _interval(est, plain),
+            str(est.questions)]
+
+
+def _diff_cells(est: Estimate, plain: bool = False) -> list[str]:
+    interval = "无" if est.low is None or est.high is None else f"{_fmt(est.low, plain)} 至 {_fmt(est.high, plain)}"
+    return [_signed(est.value, plain), interval, str(est.questions), _excludes_zero(est)]
+
+
+def _label(name: str) -> str:
+    return LABELS.get(name, name)
+
+
+def _ordered(names: Sequence[str]) -> list[str]:
+    known = [name for name in LABELS if name in names]
+    return known + sorted(name for name in names if name not in LABELS)
+
+
+def _runs(metric: Metric) -> int:
+    return sum(1 for pairs in metric.values() for _, denominator in pairs if denominator > 0)
+
+
+def _flatten(value: Any, prefix: str = "") -> list[tuple[str, str]]:
+    if isinstance(value, Mapping):
+        return [item for key, inner in value.items() for item in _flatten(inner, f"{prefix}{key}.")]
+    key = prefix[:-1]
+    if value is None:
+        return [(key, "无")]
+    if isinstance(value, bool):
+        return [(key, "是" if value else "否")]
+    if isinstance(value, float):
+        return [(key, str(round(value, 4)))]
+    if isinstance(value, list):
+        return [(key, json.dumps(value, ensure_ascii=False))]
+    return [(key, str(value))]
+
+
+# --- loading ---
+
+
+def _read_json(path: Path) -> Any:
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+
+
+def _turns_and_judgments(run_dir: Path) -> tuple[list[dict], list[dict], list[dict]]:
+    """The turns, the current judgments, and every judgment ever written (for the cost)."""
+    turns = list(read_jsonl(run_dir / "turns.jsonl"))
+    everything = list(read_jsonl(run_dir / "judgments.jsonl"))
+    return turns, current_judgments(iter(everything), turns), everything
+
+
+def _retrieval_records(directory: Path) -> list[dict]:
+    return list(read_jsonl(directory / "retrieval.jsonl"))
+
+
+# --- the benchmark ---
+
+
+def _main_section(turns, judgments, questions, found: Mapping[str, Metric]) -> list[str]:
+    estimates = {name: estimate(found.get(name, {})) for name in MAIN}
+    rows = [[_label(name), *_estimate_cells(estimates[name]), JUDGES.get(name, "代码")] for name in MAIN]
+    blocks = ["## 主数字", _table(["指标", *ESTIMATE_HEADERS, "判定方"], rows)]
+    sentences = []
+    for name in MAIN:
+        est = estimates[name]
+        if est.value is None:
+            sentences.append(f"- {_label(name)}无数据。")
+        else:
+            sentences.append(f"- 在 {est.questions} 道题上共 {_runs(found[name])} 次运行，{_label(name)}是 "
+                             f"{_fmt(est.value)}，95% 区间 {_interval(est)}，由{JUDGES.get(name, '代码')}判定。")
+    blocks.append("\n".join(sentences))
+    missing = unjudged(turns, judgments, questions)
+    blocks.append(f"因缺少判定而没有计入的运行：陈述支撑 {missing['support']} 次，关键事实与禁止内容 "
+                  f"{missing['facts']} 次。")
+    return blocks
+
+
+def _funnel_section(outcomes: Sequence[GroupOutcome], questions) -> list[str]:
+    rows = []
+    for level, (reached, applicable) in level_counts(outcomes, questions).items():
+        ratio = _fmt(reached / applicable) if applicable else "无数据"
+        rows.append([LEVEL_LABELS[level], reached, applicable, ratio])
+    blocks = ["## 漏斗与失败类别", _table(["级", "到达的组数", "适用的组数", "比例"], rows)]
+    counts = failure_counts(outcomes)
+    if counts:
+        rows = []
+        for failure, count in sorted(counts.items(), key=lambda item: (-item[1], item[0])):
+            ids = list(dict.fromkeys(o.request_id for o in outcomes if o.failure == failure))
+            rows.append([FAILURE_LABELS.get(failure, failure), count, ", ".join(ids[:REQUEST_IDS_PER_FAILURE])])
+        blocks.append(_table(["失败类别", "组数", "request_id"], rows))
+    return blocks
+
+
+def _category_section(found: Mapping[str, Metric], turns, judgments, questions) -> list[str]:
+    split = by_category(found, questions)
+    subtypes = misanswers_by_subtype(turns, judgments, questions)
+    names = [name for name in CATEGORIES if name in split or (name == "none" and subtypes)]
+    names += sorted(name for name in split if name not in CATEGORIES)
+    blocks = ["## 分类别"]
+    for category in names:
+        metrics = split.get(category, {})
+        rows = [[_label(name), *_estimate_cells(estimate(metrics[name]), name in PLAIN)]
+                for name in _ordered(list(metrics))]
+        blocks.append(f"### {CATEGORIES.get(category, category)}")
+        if rows:
+            blocks.append(_table(["指标", *ESTIMATE_HEADERS], rows))
+        if category == "none" and subtypes:
+            blocks.append(_table(["种类", "误答次数"], [[SUBTYPES.get(name, name), wrong]
+                                                         for name, (wrong, _) in subtypes.items()]))
+    return blocks
+
+
+# --- retrieval ---
+
+
+def _channel_name(combination: str) -> str:
+    if combination == "none":
+        return "三路得分均为 0"
+    return " + ".join(CHANNEL_LABELS[name] for name in combination.split("+"))
+
+
+def _fixed_blocks(records: Sequence[dict], questions) -> list[str]:
+    good = [r for r in records if r["error"] is None]
+    present = {r["config"] for r in records}
+    configs = [c for c in CONFIGS if c in present] + sorted(present - set(CONFIGS))
+    per = {c: fixed_query_metrics([r for r in good if r["config"] == c], questions) for c in configs}
+    blocks = ["### 固定检索词"]
+    for config in configs:
+        rows = [[_label(name), *_estimate_cells(estimate(metric), name in PLAIN)]
+                for name, metric in per[config].items()]
+        failed = ({r["qid"] for r in records if r["config"] == config}
+                  - {r["qid"] for r in good if r["config"] == config})
+        blocks += [f"#### {CONFIG_LABELS.get(config, config)}", _table(["指标", *ESTIMATE_HEADERS], rows),
+                   f"失败的检索 {len(failed)} 条，未计入指标。"]
+    for config in ("no_rerank", "no_semantic"):
+        if config in per and "product" in per:
+            rows = [[_label(name), *_diff_cells(paired_difference(per["product"][name], per[config][name]),
+                                                name in PLAIN)] for name in per["product"]]
+            blocks += [f"#### {CONFIG_LABELS[config]}与产品配置的配对差值", _table(["指标", *DIFF_HEADERS], rows),
+                       f"差值为{CONFIG_LABELS[config]}减产品配置。"]
+    product = [r for r in good if r["config"] == "product"]
+    if product:
+        counts = channel_breakdown(product, questions)
+        blocks.append("### 各路取回情况")
+        if counts:
+            total = sum(counts.values())
+            single = sum(n for name, n in counts.items() if name != "none" and "+" not in name)
+            ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+            rows = [[_channel_name(name), n] for name, n in ranked]
+            blocks += [_table(["组合", "个数"], rows),
+                       f"只由一路取回的占比是 {_fmt(single / total)}，即 {single} / {total} 组。"]
+        blocks.append(f"对象近况的参考检索，前 8 个故事里没有标注的有 {unjudged_at_8(product, questions)} 个，按 0 分计。")
+    return blocks
+
+
+def _agent_blocks(turns, questions) -> list[str]:
+    counts = search_counts(turns, questions)
+    if not counts:
+        return []
+    recall = in_agent_metrics(turns, questions)["e2e_recall"]
+    medians = [["首次命中名次的中位数", _count(quantile(first_hit_ranks(turns, questions), 0.5))],
+               ["检索次数的中位数", _count(quantile(counts, 0.5))]]
+    misses = [[FAILURE_LABELS[name], n] for name, n in miss_categories(turns, questions).items()]
+    return ["### 回答过程中的检索",
+            _table(["指标", *ESTIMATE_HEADERS], [[_label("e2e_recall"), *_estimate_cells(estimate(recall))]]),
+            _table(["指标", "数值"], medians),
+            "金标故事组没有被任何一次检索返回时的类别：",
+            _table(["类别", "个数"], misses)]
+
+
+def _attribution_blocks(records, turns, questions) -> list[str]:
+    counts = attribution(records, turns, questions)
+    if not sum(counts.values()):
+        return []
+    rows = [[reference, agent, counts[key], direction] for key, reference, agent, direction in ATTRIBUTION_ROWS]
+    return ["### 检索词与排序的区分", _table(["参考检索", "回答过程", "个数", "指向"], rows)]
+
+
+def _retrieval_blocks(records: Sequence[dict], turns, questions) -> list[str]:
+    blocks = []
+    if questions:
+        if records:
+            blocks += _fixed_blocks(records, questions)
+        if turns:
+            blocks += _agent_blocks(turns, questions)
+            if records:
+                blocks += _attribution_blocks(records, turns, questions)
+    return ["## 检索", *blocks] if blocks else []
+
+
+# --- behavior ---
+
+
+def _tally(results) -> dict[str, tuple[int, int, int]]:
+    """Per case: repetitions passed, failed, and waiting for the judge. A void repetition is none of them."""
+    tally = {}
+    for case_id, reps in results.items():
+        outcomes = [repetition_passed(found) for found in reps.values() if found is not None]
+        tally[case_id] = (outcomes.count(True), outcomes.count(False), outcomes.count(None))
+    return tally
+
+
+def _fraction(passed: int, failed: int) -> str:
+    return f"{passed} / {passed + failed}"
+
+
+def _behavior_blocks(turns, judgments, cases: Mapping[str, Case], baselines: Sequence[Path]) -> list[str]:
+    results = behavior_results(turns, judgments, cases)
+    if not results:
+        return []
+    metric = behavior_metric(results)
+    tally = _tally(results)
+    groups = sorted({cases[case_id].group for case_id in results})
+    rows = [["全部", *_estimate_cells(estimate(metric))]]
+    for group in groups:
+        subset = {case_id: pairs for case_id, pairs in metric.items() if cases[case_id].group == group}
+        rows.append([group, *_estimate_cells(estimate(subset))])
+    blocks = ["## 行为回归集", "### 通过率", _table(["组", *ESTIMATE_HEADERS], rows)]
+
+    ordered = sorted(results)
+    blocks += ["### 场景", _table(["编号", "组", "通过次数", "有效次数", "等判官的重复"],
+                                  [[case_id, cases[case_id].group, tally[case_id][0],
+                                    tally[case_id][0] + tally[case_id][1], tally[case_id][2]]
+                                   for case_id in ordered])]
+
+    request_ids = {(t["case"], t["rep"], t["turn"]): t["request_id"] for t in turns}
+    failures = [[case_id, rep, result.turn, result.check, result.reason or "",
+                 request_ids.get((case_id, rep, result.turn), "")]
+                for case_id in ordered for rep, found in sorted(results[case_id].items()) if found is not None
+                for result in found if result.passed is False]
+    if failures:
+        blocks += ["### 未通过的断言", _table(["场景", "重复序号", "轮次", "断言名", "原因", "request_id"], failures),
+                   "重复序号与轮次从 0 起计。"]
+
+    unstable = [[case_id, _fraction(*tally[case_id][:2])] for case_id in ordered
+                if tally[case_id][0] + tally[case_id][1] and 0 < tally[case_id][0] < sum(tally[case_id][:2])]
+    if unstable:
+        blocks += ["### 不稳定的场景", _table(["编号", "通过 / 有效"], unstable)]
+
+    earlier = []
+    for directory in baselines[:MAX_BASELINES]:
+        base_turns, base_judgments, _ = _turns_and_judgments(directory)
+        earlier.append((directory.name, _tally(behavior_results(base_turns, base_judgments, cases))))
+    for name, base in earlier:
+        changed = [[case_id, _fraction(*base[case_id][:2]), _fraction(*tally[case_id][:2])]
+                   for case_id in ordered if case_id in base and base[case_id][0] != tally[case_id][0]]
+        blocks.append(f"### 与基线 {name} 相比通过次数变化的场景")
+        blocks.append(_table(["编号", "基线 通过 / 有效", "本次 通过 / 有效"], changed) if changed else "没有变化的场景。")
+    if len(earlier) == 2:
+        regressed = [[case_id, _fraction(*tally[case_id][:2])] for case_id in ordered
+                     if tally[case_id][1] and all(case_id in base and base[case_id][1] == 0 and base[case_id][0]
+                                                  for _, base in earlier)]
+        blocks.append("### 两个基线都全部通过、本次出现失败的场景")
+        blocks.append(_table(["编号", "本次 通过 / 有效"], regressed) if regressed else "没有这样的场景。")
+    return blocks
+
+
+# --- calibration and cost ---
+
+
+def _calibration_blocks(run_dir: Path) -> list[str]:
+    calibration = _read_json(run_dir / "calibration.json")
+    if not calibration:
+        return []
+    return ["## 判官校准", _table(["项", "值"], [list(item) for item in _flatten(calibration)])]
+
+
+def _status_blocks(turns, everything: Sequence[dict]) -> list[str]:
+    if not turns:
+        return []
+    statuses = Counter(turn["status"] for turn in turns)
+    latency = [turn["latency_ms"] for turn in turns if turn["latency_ms"] is not None]
+    tokens = [turn["token_usage"]["total_tokens"] for turn in turns
+              if turn["token_usage"] and turn["token_usage"].get("total_tokens") is not None]
+    costs = [j["cost_usd"] for j in everything if j["cost_usd"] is not None]
+    rows = [
+        ["error 的次数", statuses["error"]],
+        ["degraded 的次数", sum(bool(turn["degraded"]) for turn in turns)],
+        ["latency_ms 的中位数", _count(quantile(latency, 0.5))],
+        ["latency_ms 的 P90", _count(quantile(latency, 0.9))],
+        ["total_tokens 的中位数", _count(quantile(tokens, 0.5))],
+        ["total_tokens 的 P90", _count(quantile(tokens, 0.9))],
+        ["判定的 cost_usd 之和", f"{sum(costs):.4f}" if costs else "无数据"],
+    ]
+    by_status = sorted(statuses.items(), key=lambda item: (-item[1], item[0]))
+    return ["## 状态与开销", _table(["状态", "次数"], [list(item) for item in by_status]), _table(["项", "数值"], rows)]
+
+
+# --- the report ---
+
+
+def build_report(run_dir, *, questions: Mapping[str, Question] | None = None, cases: Mapping[str, Case] | None = None,
+                 retrieval_dir=None, baselines: Sequence = ()) -> str:
+    run_dir = Path(run_dir)
+    turns, judgments, everything = _turns_and_judgments(run_dir)
+    records = _retrieval_records(Path(retrieval_dir) if retrieval_dir else run_dir)
+
+    blocks = [f"# 评测报告 {run_dir.name}"]
+    meta = _read_json(run_dir / "run.json")
+    if meta:
+        blocks += ["## 运行条件", _table(["项", "值"], [list(item) for item in _flatten(meta)])]
+    if questions and turns:
+        found = benchmark_metrics(turns, judgments, questions)
+        if found:
+            blocks += _main_section(turns, judgments, questions, found)
+    blocks += _retrieval_blocks(records, turns, questions)
+    if questions and turns:
+        outcomes = funnel(turns, judgments, questions)
+        if outcomes:
+            blocks += _funnel_section(outcomes, questions)
+        if found:
+            blocks += _category_section(found, turns, judgments, questions)
+    if cases and turns:
+        blocks += _behavior_blocks(turns, judgments, cases, [Path(b) for b in baselines])
+    blocks += _calibration_blocks(run_dir)
+    blocks += _status_blocks(turns, everything)
+    return "\n\n".join(blocks) + "\n"
+
+
+def write_report(run_dir, **kwargs) -> Path:
+    path = Path(run_dir) / "report.md"
+    path.write_text(build_report(run_dir, **kwargs), encoding="utf-8", newline="\n")
+    return path
+
+
+# --- comparison ---
+
+
+def _comparison_rows(first: Mapping[str, Metric], second: Mapping[str, Metric]) -> list[list[str]]:
+    rows = []
+    for name in _ordered(list(set(first) | set(second))):
+        a, b = first.get(name, {}), second.get(name, {})
+        plain = name in PLAIN
+        rows.append([_label(name), _fmt(estimate(a).value, plain), _fmt(estimate(b).value, plain),
+                     *_diff_cells(paired_difference(a, b), plain)])
+    return rows
+
+
+COMPARE_HEADERS = ["指标", "第一次的值", "第二次的值", *DIFF_HEADERS]
+
+
+def compare_runs(first, second, *, questions: Mapping[str, Question] | None = None,
+                 cases: Mapping[str, Case] | None = None) -> str:
+    first, second = Path(first), Path(second)
+    loaded = [_turns_and_judgments(first), _turns_and_judgments(second)]
+    blocks = ["# 运行比较", f"第一次：{first.name}；第二次：{second.name}。差值为第二次减第一次。"]
+
+    if questions and loaded[0][0] and loaded[1][0]:
+        a, b = (benchmark_metrics(t, j, questions) for t, j, _ in loaded)
+        if a or b:
+            blocks += ["## 基准集", _table(COMPARE_HEADERS, _comparison_rows(a, b))]
+
+    if cases and loaded[0][0] and loaded[1][0]:
+        results = [behavior_results(t, j, cases) for t, j, _ in loaded]
+        if results[0] or results[1]:
+            metrics = [behavior_metric(r) for r in results]
+            rate = paired_difference(*metrics)
+            row = ["通过率", *(_fmt(estimate(metric).value) for metric in metrics), *_diff_cells(rate)]
+            blocks += ["## 行为回归集", _table(COMPARE_HEADERS, [row])]
+            tallies = [_tally(r) for r in results]
+            changed = [[case_id, _fraction(*tallies[0][case_id][:2]), _fraction(*tallies[1][case_id][:2])]
+                       for case_id in sorted(set(tallies[0]) & set(tallies[1]))
+                       if tallies[0][case_id][0] != tallies[1][case_id][0]]
+            blocks.append("### 通过次数变化的场景")
+            blocks.append(_table(["编号", "第一次 通过 / 有效", "第二次 通过 / 有效"], changed) if changed else "没有变化的场景。")
+
+    if questions:
+        records = [[r for r in _retrieval_records(d) if r["error"] is None] for d in (first, second)]
+        if records[0] and records[1]:
+            per = [{c: fixed_query_metrics([r for r in rs if r["config"] == c], questions) for c in CONFIGS}
+                   for rs in records]
+            retrieval = []
+            for config in CONFIGS:
+                if any(r["config"] == config for r in records[0]) and any(r["config"] == config for r in records[1]):
+                    rows = _comparison_rows(per[0][config], per[1][config])
+                    retrieval += [f"### {CONFIG_LABELS[config]}", _table(COMPARE_HEADERS, rows)]
+            if retrieval:
+                blocks += ["## 检索", *retrieval]
+
+    if len(blocks) == 2:
+        blocks.append("没有可比较的记录。")
+    return "\n\n".join(blocks) + "\n"

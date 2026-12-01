@@ -1,0 +1,200 @@
+"""python -m eval <command>. See dev/docs/评测重设计方案.md section 13.
+
+run, retrieval and validate connect to a snapshot database named by --db and refuse any other database; judge, report
+and compare read the records of a run directory only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from datetime import datetime
+from pathlib import Path
+
+EVAL_DIR = Path(__file__).resolve().parent
+RUNS_DIR = EVAL_DIR / "runs"
+QUESTIONS_FILE = EVAL_DIR / "benchmark" / "questions.jsonl"
+REPS = {"behavior": 5, "benchmark": 3}
+
+
+def _run_dir(prefix: str, name: str | None, tag: str | None) -> Path:
+    """The directory of an existing run named by --name, else of a new run named after the time it starts."""
+    if name:
+        return RUNS_DIR / name
+    return RUNS_DIR / "-".join(part for part in (prefix, datetime.now().strftime("%Y%m%d-%H%M"), tag) if part)
+
+
+def _existing(name: str) -> Path:
+    run_dir = RUNS_DIR / name
+    if not run_dir.is_dir():
+        raise SystemExit(f"no run named {name} under {RUNS_DIR}")
+    return run_dir
+
+
+def _prefixes(only: str | None) -> list[str] | None:
+    return [part.strip() for part in only.split(",") if part.strip()] if only else None
+
+
+def _suite(run_dir: Path) -> str:
+    return json.loads((run_dir / "run.json").read_text(encoding="utf-8"))["suite"]
+
+
+def _loaded(suite: str) -> dict:
+    """The questions or the scenarios a suite is judged and reported against, as keyword arguments."""
+    from eval import harness
+
+    if suite == "behavior":
+        return {"cases": {case.id: case for case in harness.load_behavior()}}
+    return {"questions": harness.load_benchmark(QUESTIONS_FILE)[1]}
+
+
+def _runnable(cases: list, snapshot) -> list:
+    """The cases whose preconditions hold on the snapshot; the others are printed and left out."""
+    from common.db import db_cursor
+    from eval import checks
+
+    kept = []
+    with db_cursor() as (_, cur):
+        for case in cases:
+            unmet = checks.unmet(case, cur, snapshot)
+            if unmet:
+                print(f"{case.id} not run: {'; '.join(unmet)}")
+            else:
+                kept.append(case)
+    return kept
+
+
+def _run(args: argparse.Namespace) -> int:
+    from eval import defects, harness, snapshot
+
+    snap = snapshot.connect(args.db)
+    if args.suite == "behavior":
+        cases = _runnable(harness.load_behavior(), snap)
+    else:
+        cases = harness.load_benchmark(QUESTIONS_FILE)[0]
+    reps = args.reps or REPS[args.suite]
+    run_dir = _run_dir(args.suite, args.name, args.tag)
+    harness.write_run_meta(run_dir, suite=args.suite, snapshot=snap, reps=reps, workers=args.workers,
+                           defect=args.defect)
+    with defects.injected(args.defect):
+        counts = harness.run_cases(cases, snapshot=snap, run_dir=run_dir, reps=reps, workers=args.workers,
+                                   only=_prefixes(args.only))
+    print(f"{run_dir.name}: {dict(sorted(counts.items()))}")
+    return 1 if counts.get("error") else 0
+
+
+def _retrieval(args: argparse.Namespace) -> int:
+    from eval import defects, harness, retrieval, snapshot
+
+    snap = snapshot.connect(args.db)
+    questions = harness.load_benchmark(QUESTIONS_FILE)[1]
+    run_dir = _run_dir("retrieval", args.name, args.tag)
+    harness.write_run_meta(run_dir, suite="retrieval", snapshot=snap, reps=1, workers=1, defect=args.defect)
+    with defects.injected(args.defect):
+        counts = retrieval.run_reference_searches(questions, snapshot=snap, out_path=run_dir / "retrieval.jsonl",
+                                                  config=args.config, only=_prefixes(args.only))
+    print(f"{run_dir.name} {args.config}: {counts}")
+    return 1 if counts["failed"] else 0
+
+
+def _validate(args: argparse.Namespace) -> int:
+    from eval import harness, snapshot
+
+    snap = snapshot.connect(args.db)
+    print(f"snapshot {snap.name}: taken at {snap.taken_at.isoformat()}, {snap.articles} retrievable articles")
+    try:
+        scenarios = harness.load_behavior()
+    except ModuleNotFoundError:
+        scenarios = []
+    runnable = _runnable(scenarios, snap)
+    print(f"behavior: {len(runnable)} of {len(scenarios)} scenarios can run")
+    return 0
+
+
+def _judge(args: argparse.Namespace) -> int:
+    from eval import judge
+
+    run_dir = _existing(args.run)
+    counts = judge.judge_run(run_dir, model=args.model, effort=args.effort, workers=args.workers,
+                             only=_prefixes(args.only), **_loaded(_suite(run_dir)))
+    print(f"{run_dir.name}: {counts}")
+    return 1 if counts["failed"] else 0
+
+
+def _report(args: argparse.Namespace) -> int:
+    from eval import report
+
+    run_dir = _existing(args.run)
+    suite = _suite(run_dir)
+    loaded = _loaded("benchmark" if suite == "retrieval" else suite)
+    path = report.write_report(run_dir, retrieval_dir=_existing(args.retrieval) if args.retrieval else None,
+                               baselines=[_existing(name) for name in args.baseline], **loaded)
+    print(path)
+    return 0
+
+
+def _compare(args: argparse.Namespace) -> int:
+    from eval import report
+
+    first, second = _existing(args.first), _existing(args.second)
+    suites = {_suite(first), _suite(second)}
+    if len(suites) != 1:
+        raise SystemExit(f"the runs belong to different suites: {sorted(suites)}")
+    suite = suites.pop()
+    print(report.compare_runs(first, second, **_loaded("benchmark" if suite == "retrieval" else suite)))
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m eval")
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    run = commands.add_parser("run", help="run the behavior scenarios or the benchmark questions on a snapshot")
+    run.add_argument("suite", choices=sorted(REPS))
+    run.add_argument("--reps", type=int, help="repetitions of each case; 5 for behavior, 3 for benchmark")
+    run.add_argument("--workers", type=int, default=4)
+    run.set_defaults(handler=_run)
+
+    retrieval = commands.add_parser("retrieval", help="run the reference searches; calls no language model")
+    retrieval.add_argument("--config", default="product", choices=("product", "no_rerank", "no_semantic"))
+    retrieval.set_defaults(handler=_retrieval)
+
+    for command in (run, retrieval):
+        command.add_argument("--db", required=True, help="the snapshot database")
+        command.add_argument("--only", help="case ids or id prefixes, separated by commas")
+        command.add_argument("--defect", help="a named defect of eval/defects.py")
+        command.add_argument("--name", help="continue the run of this name")
+        command.add_argument("--tag", help="suffix of the name of a new run")
+
+    validate = commands.add_parser("validate", help="check preconditions and gold on a snapshot; read-only")
+    validate.add_argument("--db", required=True)
+    validate.set_defaults(handler=_validate)
+
+    judge = commands.add_parser("judge", help="send the turns of a run to the judge")
+    judge.add_argument("run")
+    judge.add_argument("--only", help="case ids or id prefixes, separated by commas")
+    judge.add_argument("--model", default="claude-sonnet-5-5")
+    judge.add_argument("--effort", default="high")
+    judge.add_argument("--workers", type=int, default=4)
+    judge.set_defaults(handler=_judge)
+
+    report = commands.add_parser("report", help="write report.md of a run")
+    report.add_argument("run")
+    report.add_argument("--retrieval", help="the retrieval run to report beside a benchmark run")
+    report.add_argument("--baseline", action="append", default=[], help="an earlier behavior run to compare with")
+    report.set_defaults(handler=_report)
+
+    compare = commands.add_parser("compare", help="compare two runs of the same suite question by question")
+    compare.add_argument("first")
+    compare.add_argument("second")
+    compare.set_defaults(handler=_compare)
+
+    args = parser.parse_args(argv)
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="replace")
+    return args.handler(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

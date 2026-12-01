@@ -1,0 +1,127 @@
+"""Intervals and paired comparison for evaluation metrics.
+
+A metric maps a question id to one (numerator, denominator) pair per run. The resampling unit is the
+question: repeated runs of one question are correlated, so treating runs as independent samples would
+understate the interval.
+"""
+
+from __future__ import annotations
+
+import math
+import random
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from statistics import NormalDist
+
+Metric = Mapping[str, Sequence[tuple[float, float]]]
+
+
+@dataclass(frozen=True)
+class Estimate:
+    value: float | None
+    low: float | None
+    high: float | None
+    numerator: float
+    denominator: float
+    questions: int
+    method: str  # bootstrap | wilson | none
+
+
+def wilson(successes: float, n: float, level: float = 0.95) -> tuple[float, float]:
+    z = NormalDist().inv_cdf(1 - (1 - level) / 2)
+    p = successes / n
+    z2 = z * z
+    centre = p + z2 / (2 * n)
+    margin = z * math.sqrt(p * (1 - p) / n + z2 / (4 * n * n))
+    scale = 1 + z2 / n
+    return max(0.0, (centre - margin) / scale), min(1.0, (centre + margin) / scale)
+
+
+def quantile(values: Sequence[float], q: float) -> float | None:
+    if not 0 <= q <= 1:
+        raise ValueError("q must be within [0, 1]")
+    if not values:
+        return None
+    ordered = sorted(values)
+    pos = q * (len(ordered) - 1)
+    lo = math.floor(pos)
+    hi = math.ceil(pos)
+    return ordered[lo] + (ordered[hi] - ordered[lo]) * (pos - lo)
+
+
+def cohen_kappa(pairs: Sequence[tuple[bool, bool]]) -> float | None:
+    n = len(pairs)
+    agree = sum(1 for a, b in pairs if a == b)
+    a_yes = sum(1 for a, _ in pairs if a)
+    b_yes = sum(1 for _, b in pairs if b)
+    # Integer arithmetic keeps the "expected agreement is exactly 1" test free of float error. Empty input
+    # lands here too, with chance == n * n == 0.
+    chance = a_yes * b_yes + (n - a_yes) * (n - b_yes)
+    if chance == n * n:
+        return None
+    return (agree * n - chance) / (n * n - chance)
+
+
+def _percentile_interval(draws: Sequence[float], level: float) -> tuple[float | None, float | None]:
+    tail = (1 - level) / 2
+    return quantile(draws, tail), quantile(draws, 1 - tail)
+
+
+def estimate(metric: Metric, *, samples: int = 2000, seed: int = 0, level: float = 0.95) -> Estimate:
+    numerator = sum(n for pairs in metric.values() for n, _ in pairs)
+    denominator = sum(d for pairs in metric.values() for _, d in pairs)
+    units = []
+    single_binary = True
+    for pairs in metric.values():
+        n = sum(p[0] for p in pairs)
+        d = sum(p[1] for p in pairs)
+        if d == 0:
+            continue
+        units.append((n, d))
+        if len(pairs) != 1 or tuple(pairs[0]) not in ((0, 1), (1, 1)):
+            single_binary = False
+
+    if not units:
+        return Estimate(None, None, None, numerator, denominator, 0, "none")
+    value = numerator / denominator
+    if len(units) == 1:
+        return Estimate(value, None, None, numerator, denominator, 1, "none")
+    if single_binary:
+        low, high = wilson(numerator, len(units), level)
+        return Estimate(value, low, high, numerator, denominator, len(units), "wilson")
+
+    rng = random.Random(seed)
+    draws = []
+    for _ in range(samples):
+        picked = rng.choices(units, k=len(units))
+        draws.append(sum(n for n, _ in picked) / sum(d for _, d in picked))
+    low, high = _percentile_interval(draws, level)
+    return Estimate(value, low, high, numerator, denominator, len(units), "bootstrap")
+
+
+def _question_values(metric: Metric) -> dict[str, float]:
+    values = {}
+    for qid, pairs in metric.items():
+        d = sum(p[1] for p in pairs)
+        if d != 0:
+            values[qid] = sum(p[0] for p in pairs) / d
+    return values
+
+
+def paired_difference(
+    a: Metric, b: Metric, *, samples: int = 2000, seed: int = 0, level: float = 0.95
+) -> Estimate:
+    values_a = _question_values(a)
+    values_b = _question_values(b)
+    diffs = [values_b[q] - values_a[q] for q in values_a if q in values_b]
+    if not diffs:
+        return Estimate(None, None, None, 0.0, 0.0, 0, "none")
+    total = sum(diffs)
+    value = total / len(diffs)
+    if len(diffs) == 1:
+        return Estimate(value, None, None, total, 1.0, 1, "none")
+
+    rng = random.Random(seed)
+    draws = [sum(rng.choices(diffs, k=len(diffs))) / len(diffs) for _ in range(samples)]
+    low, high = _percentile_interval(draws, level)
+    return Estimate(value, low, high, total, float(len(diffs)), len(diffs), "bootstrap")

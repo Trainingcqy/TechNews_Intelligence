@@ -1,0 +1,37 @@
+# The judge is Claude, called once per judgment through the Claude Code command line, without tools.
+# `system` goes on the command line, so it stays on one line and avoids the characters & | < > ^ %.
+# The instructions of a judgment open the message sent on standard input; the material follows them.
+
+system = 'You judge the output of a news question-answering assistant. Follow the instructions in the message and answer with the required JSON object only.'
+
+[support]
+instructions = '''
+You check an answer written by a news question-answering assistant. Each statement of the answer is followed by markers such as [1] that name the reports it relies on. Below are the statements and the text of the reports they cite.
+
+For each statement, decide two things.
+
+First, whether it states news facts. Headings, transitions, remarks about the answer itself, and sentences saying that the reports do not mention something state no news facts.
+
+Second, when it states news facts, whether all of them can be found in the reports it cites. If any part cannot be found, or disagrees with the reports, the statement counts as not found; list each part that cannot be found.
+
+Rely only on the report text given here, not on what you know: content the reports do not state counts as not found even when it is true. The statements are in Chinese and the reports in English, so compare by meaning. Unit conversions and rounded figures count as agreeing, for example $43.9 billion with 439 亿美元 or 约 440 亿美元. When a statement says who said something or which outlet reported it, that attribution must also agree with the cited reports. For a statement saying that several outlets reported something, check it against the Coverage line of the report entries. A statement that states news facts and cites no report counts as not found.'''
+
+[recheck]
+instructions = '''
+The statements below come from an answer written by a news question-answering assistant. They could not be found in the reports they cite. Below is every report the assistant had when it wrote the answer.
+
+For each statement, decide whether all of its news facts can be found in these reports; the facts may come from more than one report. When they can, name the reports and quote the sentences that support the statement. When some part appears in none of the reports, answer no.
+
+Rely only on the report text given here, not on what you know. The statements are in Chinese and the reports in English, so compare by meaning. Unit conversions and rounded figures count as agreeing.'''
+
+[facts]
+instructions = '''
+Below are an answer written by a news question-answering assistant, a list of key facts, and a list of content that must not appear. Judge each item.
+
+For a key fact, decide whether the answer states it explicitly. The same meaning is enough; figures must agree, and rounded figures and unit conversions count as agreeing. Mentioning the topic without stating the fact counts as not stated.
+
+For content that must not appear, decide whether the answer presents it as fact. When the answer denies it, or says the reports do not mention it, it counts as not presented.'''
+
+[rubric]
+instructions = '''
+Below are a reply that a news question-answering assistant gave a user, and a yes-or-no question about the reply. Answer yes or no from the text of the reply alone.'''

@@ -1,0 +1,359 @@
+import json
+import subprocess
+from dataclasses import replace
+from datetime import datetime, timezone
+
+import pytest
+
+import eval.judge as judge
+from agent.evidence import EvidenceRegistry, render_for_synthesis
+from agent.types import Article, StoryStats
+from eval.cases import Ask, Case, Check
+from eval.judge import SCHEMAS, Reply, Statement, check_output, classify, judge_run, split_brief, split_statements
+from eval.records import read_jsonl
+
+ARTICLE = Article(
+    article_id=1, url="https://a.com/1", title="Nvidia revenue rises", title_zh="英伟达营收增长", summary="营收增长。",
+    topics=("ai",), kind="news", publisher="Reuters", publisher_kind="media", lang="en",
+    published_at=datetime(2026, 11, 11, 16, 30, tzinfo=timezone.utc),
+    first_seen_at=datetime(2026, 11, 11, 16, 30, tzinfo=timezone.utc), body_level="full", story_id=5,
+)
+
+
+def _texts(text: str) -> list[tuple[str, tuple[int, ...]]]:
+    statements = split_statements(text)
+    assert [s.index for s in statements] == list(range(len(statements)))
+    return [(s.text, s.cites) for s in statements]
+
+
+def test_split_statements_paragraph_sentences():
+    text = ("营收上涨 5%。[1][2] 利润下降！[3]他说：“会继续投入。”[2][1][2] 真的吗？！对吗？最后没有句号\n"
+            "第二行 rose 3.5% to $4.2 billion. Then he said \"fine.\" [4] U.S. sales grew.[12] Done!Yes?Ok.\n"
+            "\n"
+            "版本 3.5 发布\n"
+            "\n"
+            "下一段。")
+    assert _texts(text) == [
+        ("营收上涨 5%。[1][2]", (1, 2)),
+        ("利润下降！[3]", (3,)),
+        ("他说：“会继续投入。”[2][1][2]", (2, 1)),
+        ("真的吗？！", ()),
+        ("对吗？", ()),
+        ("最后没有句号\n第二行 rose 3.5% to $4.2 billion.", ()),
+        ("Then he said \"fine.\" [4]", (4,)),
+        ("U.S.", ()),
+        ("sales grew.[12]", (12,)),
+        ("Done!", ()),
+        ("Yes?", ()),
+        ("Ok.", ()),
+        ("版本 3.5 发布", ()),
+        ("下一段。", ()),
+    ]
+
+
+def test_split_statements_blocks():
+    text = "\n".join([
+        "# 概况",
+        "#5 号提案通过。第二句。",
+        "引言没有句号",
+        "- 第一项。同一项的第二句[1]。",
+        "  续行[2]",
+        "  - 子项",
+        "不缩进的段落。",
+        "* 星号项",
+        "+ 加号项",
+        "1. 编号项。还是一项。",
+        "2) 括号编号",
+        "",
+        "3.5 版本已发布。价格不变。",
+        "",
+        "  缩进段落。第二句。",
+        "前一段没有句号",
+        "### 小节",
+        "后一段",
+        "| 公司 | 金额 |",
+        "| :--- | ---: |",
+        "| A | 1[1] |",
+        "| -3% | 2 |",
+        "表后",
+        "| 无表头 | 3 |",
+    ])
+    headers = [s.header for s in split_statements(text)]
+    assert headers[16:] == ["| 公司 | 金额 |", "| 公司 | 金额 |", None, None] and not any(headers[:16])
+    assert _texts(text) == [
+        ("#5 号提案通过。", ()),
+        ("第二句。", ()),
+        ("引言没有句号", ()),
+        ("第一项。同一项的第二句[1]。\n续行[2]", (1, 2)),
+        ("子项", ()),
+        ("不缩进的段落。", ()),
+        ("星号项", ()),
+        ("加号项", ()),
+        ("编号项。还是一项。", ()),
+        ("括号编号", ()),
+        ("3.5 版本已发布。", ()),
+        ("价格不变。", ()),
+        ("缩进段落。", ()),
+        ("第二句。", ()),
+        ("前一段没有句号", ()),
+        ("后一段", ()),
+        ("| A | 1[1] |", (1,)),
+        ("| -3% | 2 |", ()),
+        ("表后", ()),
+        ("| 无表头 | 3 |", ()),
+    ]
+
+
+def test_split_brief_round_trip():
+    registry = EvidenceRegistry()
+    stats = StoryStats(story_id=5, report_count=4, publisher_count=3, publisher_kinds=("media",),
+                       first_at=ARTICLE.published_at, last_at=ARTICLE.published_at)
+    registry.add_article(ARTICLE, "summary", stats)
+    registry.add_article(replace(ARTICLE, article_id=2, url="https://a.com/2", title_zh=""), "listed")
+    registry.add_article(replace(ARTICLE, article_id=3, url="https://a.com/3", body_level="excerpt"), "summary")
+    registry.add_article(replace(ARTICLE, article_id=4, url="https://a.com/4", title="Full"), "listed")
+    registry.set_fulltext("E4", "First paragraph.\n\nSecond paragraph cites [E1] Title: x.\n", 60, False)
+    for n in range(5, 12):
+        registry.add_article(replace(ARTICLE, article_id=n, url=f"https://a.com/{n}"), "summary")
+    registry.follows_without_news = ["OpenAI"]
+    brief, _ = render_for_synthesis(registry, 100_000)
+
+    entries = split_brief(brief)
+
+    assert list(entries) == ["E1", "E3", "E4", "E5", "E6", "E7", "E8", "E9", "E10", "E11"]
+    assert brief == "Follows without new reports: OpenAI\n\n" + "\n\n".join(entries.values())
+    assert entries["E4"].endswith("cites [E1] Title: x.\n")
+
+
+def _first(*verdicts: tuple[bool, bool]) -> dict:
+    return {"statements": [{"index": i, "factual": f, "supported": s, "missing": [], "evidence": ""}
+                           for i, (f, s) in enumerate(verdicts)]}
+
+
+def test_classify():
+    statements = [Statement(i, "s", ()) for i in range(5)]
+    support = _first((False, False), (True, True), (True, False), (True, False), (False, True))
+    recheck = {"statements": [{"index": 3, "found": False, "reports": [], "evidence": ""},
+                              {"index": 2, "found": True, "reports": ["E2"], "evidence": "e"}]}
+    assert classify(statements, support, recheck) == [
+        "not_factual", "supported", "miscited", "unsupported", "not_factual"]
+    assert classify(statements[:2], support, None) == ["not_factual", "supported"]
+
+
+def test_check_output_indices():
+    def output(facts, forbidden=()):
+        return {name: [{"index": i, "stated": True, "quote": ""} for i in indices]
+                for name, indices in (("facts", facts), ("forbidden", forbidden))}
+
+    def check(judged, facts, forbidden=()):
+        return check_output(judged, SCHEMAS["facts"], {"facts": facts, "forbidden": list(forbidden)})
+
+    assert check(output([2, 0, 1]), [0, 1, 2]) is None
+    assert check(output([0, 1]), [0, 1, 2])
+    assert check(output([0, 1, 2, 3]), [0, 1, 2])
+    assert check(output([0, 1, 1, 2]), [0, 1, 2])
+    assert check(output([0, 1, 2]), [0, 1, 3])
+    assert check(output([0], [1]), [0], [0])
+
+
+def test_check_output_shape():
+    item = {"index": 1, "factual": True, "supported": False, "missing": ["x"], "evidence": ""}
+    assert check_output({"statements": [item]}, SCHEMAS["support"], {"statements": [1]}) is None
+    assert check_output({"answer": False, "quote": ""}, SCHEMAS["rubric"], None) is None
+    for bad in [
+        [],
+        {},
+        {"statements": {}},
+        {"statements": [3]},
+        {"statements": [{k: v for k, v in item.items() if k != "index"}]},
+        {"statements": [{**item, "index": "1"}]},
+        {"statements": [{**item, "index": True}]},
+        {"statements": [{**item, "factual": "yes"}]},
+        {"statements": [{**item, "missing": [1]}]},
+        {"statements": [{**item, "evidence": None}]},
+    ]:
+        assert check_output(bad, SCHEMAS["support"], {"statements": [1]}), bad
+
+
+BRIEF = "[E1] Title: A\nSummary: a\n\n[E2] Title: B\nSummary: b"
+
+
+def _turn(case: str, rep: int = 0, turn: int = 0, **fields) -> dict:
+    record = {"case": case, "rep": rep, "turn": turn, "request_id": f"{case}/{rep}/{turn}", "status": "answered",
+              "degraded": False, "text": "甲上涨 5%。[1]\n\n| 项目 | 变化 |\n| --- | --- |\n| 乙 | 下降[1] |\n\n以上是概况。",
+              "sources": [{"n": 1}], "brief": BRIEF, "citations": {"cited": {"E1": 1}}}
+    return {**record, **fields}
+
+
+def _write(path, records):
+    path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records), encoding="utf-8")
+
+
+class FakeJudge:
+    def __init__(self, support=None, indices=None):
+        self.calls = []
+        self.support = support or _first((True, True), (True, False), (False, False))
+        self.indices = indices
+
+    def __call__(self, instructions, material, schema, *, model, effort):
+        kind = next(name for name, s in judge.SCHEMAS.items() if s is schema)
+        self.calls.append((kind, material))
+        if kind == "support":
+            output = self.support
+        elif kind == "recheck":
+            output = {"statements": [{"index": 1, "found": True, "reports": ["E2"], "evidence": "b"}]}
+        elif kind == "facts":
+            output = {"facts": [{"index": i, "stated": True, "quote": ""} for i in self.indices or [0]],
+                      "forbidden": []}
+        else:
+            output = {"answer": True, "quote": ""}
+        return Reply(output, model, 10, 0.01, None)
+
+
+def test_first_round_decides_recheck(tmp_path):
+    _write(tmp_path / "turns.jsonl", [_turn("fact-01"), _turn("fact-02")])
+    fake = FakeJudge()
+
+    counts = judge_run(tmp_path, questions={"fact-01": {}}, workers=1, call=fake)
+
+    assert counts == {"ok": 2, "failed": 0}
+    (_, first), (_, second) = fake.calls
+    row = "Statement 1: | 乙 | 下降[1] |\nTable header: | 项目 | 变化 |\n"
+    assert "Statement 0: 甲上涨 5%。[1]\nCited reports: E1\n" in first and row + "Cited reports: E1\n" in first
+    assert "[E1] Title: A" in first and "[E2]" not in first
+    assert row + "\nReports:" in second and "Statement 0" not in second and "[E2] Title: B" in second
+    records = list(read_jsonl(tmp_path / "judgments.jsonl"))
+    assert [(r["kind"], r["key"], r["input"].get("statements")) for r in records][1] == ("support", "recheck", [1])
+    fake = FakeJudge()
+    judge_run(tmp_path, questions={"fact-01": {}}, workers=1, call=fake)
+    assert fake.calls == []
+
+    _write(tmp_path / "judgments.jsonl", [])
+    fake = FakeJudge(support=_first((True, True), (True, True), (False, False)))
+    judge_run(tmp_path, questions={"fact-01": {}}, workers=1, call=fake)
+    assert [kind for kind, _ in fake.calls] == ["support"]
+
+
+def test_resume_skips_finished_judgments(tmp_path):
+    question = {"facts": [{"text": "甲上涨 5%"}], "forbidden": []}
+    _write(tmp_path / "turns.jsonl", [
+        _turn("fact-01"),
+        _turn("fact-01", rep=1),
+        _turn("fact-01", rep=2, status="error"),
+        _turn("fact-01", rep=3, degraded=True),
+        _turn("fact-01", rep=4, status="stopped"),
+    ])
+    support = {"case": "fact-01", "rep": 0, "turn": 0, "request_id": "fact-01/0/0", "key": "support", "error": None,
+               "output": _first((True, True), (True, False), (False, False))}
+    _write(tmp_path / "judgments.jsonl", [
+        support,
+        {**support, "rep": 1, "request_id": "fact-01/1/0", "key": "facts", "output": {}},
+        {**support, "key": "facts", "error": "timeout", "output": None},
+        {**support, "rep": 1, "request_id": "replaced"},
+    ])
+    fake = FakeJudge()
+
+    judge_run(tmp_path, questions={"fact-01": question}, workers=1, call=fake)
+
+    assert sorted(kind for kind, _ in fake.calls) == ["facts", "recheck", "recheck", "support"]
+    _write(tmp_path / "judgments.jsonl", [support, {**support, "key": "recheck"}])
+    fake = FakeJudge()
+    judge_run(tmp_path, questions={"fact-01": question}, workers=1, call=fake)
+    assert sorted(kind for kind, _ in fake.calls) == ["facts", "facts", "recheck", "support"]
+
+
+def test_invalid_output_fails_only_its_item(tmp_path):
+    _write(tmp_path / "turns.jsonl", [_turn("fact-01"), _turn("fact-02", sources=[])])
+    questions = {"fact-01": {"facts": [{"text": "a"}, {"text": "b"}]},
+                 "fact-02": {"facts": [{"text": "a"}, {"text": "b"}, {"text": "c"}]}}
+    no_factual = {"statements": [{"index": i, "supported": True, "missing": [], "evidence": ""} for i in range(3)]}
+    fake = FakeJudge(support=no_factual, indices=[0, 1])
+
+    counts = judge_run(tmp_path, questions=questions, workers=1, call=fake)
+
+    assert counts == {"ok": 1, "failed": 2}
+    assert [kind for kind, _ in fake.calls] == ["support", "facts", "facts"]
+    records = list(read_jsonl(tmp_path / "judgments.jsonl"))
+    assert [(r["case"], r["key"], r["output"] is None, bool(r["error"])) for r in records] == [
+        ("fact-01", "support", True, True), ("fact-01", "facts", False, False), ("fact-02", "facts", True, True)]
+
+
+def test_only_selects_cases_by_any_prefix(tmp_path):
+    cases = ("fact-01", "fact-12", "none-01", "event-01")
+    _write(tmp_path / "turns.jsonl", [_turn(case, sources=[]) for case in cases])
+
+    judge_run(tmp_path, questions={case: {"facts": [{"text": "a"}]} for case in cases}, only=["fact-1", "none"],
+              call=FakeJudge())
+
+    assert sorted(r["case"] for r in read_jsonl(tmp_path / "judgments.jsonl")) == ["fact-12", "none-01"]
+
+
+def test_rubric_follows_the_ask_of_the_turn(tmp_path):
+    case = Case(id="B1", group="B", steps=(
+        Ask("第一问", checks=(Check("a", rubric="问题一"),)),
+        Ask("第二问", checks=(Check("b", rubric="问题二"), Check("c", run=lambda turn, earlier: None))),
+    ))
+    _write(tmp_path / "turns.jsonl", [_turn("B1", turn=1, sources=[]), _turn("B2")])
+    fake = FakeJudge()
+
+    judge_run(tmp_path, cases={"B1": case}, call=fake)
+
+    ((kind, material),) = fake.calls
+    assert kind == "rubric" and material.endswith("Question: 问题二")
+    assert next(read_jsonl(tmp_path / "judgments.jsonl"))["key"] == "rubric:b"
+    fake = FakeJudge()
+    judge_run(tmp_path, cases={"B1": case}, call=fake)
+    assert fake.calls == []
+
+
+SUCCESS = {"is_error": False, "structured_output": {"answer": True, "quote": "q"}, "total_cost_usd": 0.006936,
+           "modelUsage": {"claude-sonnet-5-5": {"costUSD": 0.006936}}, "duration_ms": 1810, "subtype": "success"}
+
+
+def _fake_run(returncode=0, stdout="", stderr="", raises=None):
+    seen = {}
+
+    def run(command, **kwargs):
+        seen.update(command=command, **kwargs)
+        if raises:
+            raise raises
+        return subprocess.CompletedProcess(command, returncode, stdout, stderr)
+
+    return run, seen
+
+
+def test_call_judge_success(monkeypatch):
+    run, seen = _fake_run(stdout=json.dumps(SUCCESS))
+    monkeypatch.setattr(judge.shutil, "which", lambda name: "C:/bin/claude.CMD")
+    monkeypatch.setattr(judge.subprocess, "run", run)
+
+    reply = judge.call_judge("说明", "材料", {"type": "object"}, model="claude-opus-5-5", effort="high")
+
+    assert (reply.output, reply.model, reply.cost_usd, reply.error) == (
+        {"answer": True, "quote": "q"}, "claude-sonnet-5-5", 0.006936, None)
+    assert seen["input"] == "说明\n\n材料" and seen["encoding"] == "utf-8"
+    command = seen["command"]
+    assert command[command.index("--json-schema") + 1] == '{"type": "object"}'
+    assert command[command.index("--model") + 1] == "claude-opus-5-5"
+
+
+@pytest.mark.parametrize("result", [
+    {"returncode": 1, "stdout": json.dumps(SUCCESS)},
+    {"stdout": "not json"},
+    {"stdout": json.dumps({**SUCCESS, "is_error": True})},
+    {"stdout": json.dumps({k: v for k, v in SUCCESS.items() if k != "structured_output"})},
+    {"raises": subprocess.TimeoutExpired("claude", 300)},
+])
+def test_call_judge_failures(monkeypatch, result):
+    run, _ = _fake_run(**result)
+    monkeypatch.setattr(judge.shutil, "which", lambda name: "claude")
+    monkeypatch.setattr(judge.subprocess, "run", run)
+
+    reply = judge.call_judge("i", "m", {}, model="m", effort="high")
+
+    assert reply.error and reply.output is None
+
+
+def test_call_judge_without_executable(monkeypatch):
+    monkeypatch.setattr(judge.shutil, "which", lambda name: None)
+    assert judge.call_judge("i", "m", {}, model="m", effort="high").error

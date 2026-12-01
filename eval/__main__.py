@@ -109,7 +109,18 @@ def _validate(args: argparse.Namespace) -> int:
         scenarios = []
     runnable = _runnable(scenarios, snap)
     print(f"behavior: {len(runnable)} of {len(scenarios)} scenarios can run")
-    return 0
+    if not QUESTIONS_FILE.exists():
+        return 0
+    from common.db import db_cursor
+    from eval import gold
+
+    questions = harness.load_benchmark(QUESTIONS_FILE)[1]
+    with db_cursor() as (_, cur):
+        problems = gold.problems(questions, cur, snap)
+    for problem in problems:
+        print(problem)
+    print(f"benchmark: {len(questions)} questions, {len(problems)} problems in the gold")
+    return 1 if problems else 0
 
 
 def _judge(args: argparse.Namespace) -> int:

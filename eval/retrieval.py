@@ -259,9 +259,23 @@ def _runs(turns: Sequence[TurnRecord], questions: Mapping[str, Question]
         groups = _groups(questions.get(turn["case"]))
         if not groups or turn["status"] in SKIPPED_STATUSES or turn["degraded"]:
             continue
-        searches = sorted((s for s in turn["searches"] if s["name"] == "search_news"),
-                          key=lambda s: (s["step"], s["index"]))
-        yield turn, groups, searches
+        yield turn, groups, query_searches(turn)
+
+
+def query_searches(turn: TurnRecord) -> list[SearchRecord]:
+    """The search_news calls of a turn in the order they were made."""
+    return sorted((s for s in turn["searches"] if s["name"] == "search_news"), key=lambda s: (s["step"], s["index"]))
+
+
+def miss_stage(group: set[int], searches: Sequence[SearchRecord]) -> str:
+    """The furthest stage a gold group reached in the searches that did not return it."""
+    if not searches:
+        return "no_search"
+    if any(group & set(_reranked_stories(s)) for s in searches):
+        return "beyond_limit"
+    if any(group & {p["story_id"] for p in s["pool"] or []} for s in searches):
+        return "cut_by_rerank"
+    return "not_in_pool"
 
 
 def _returned(searches: list[SearchRecord]) -> set[int]:
@@ -296,17 +310,8 @@ def miss_categories(turns: Sequence[TurnRecord], questions: Mapping[str, Questio
     for _, groups, searches in _runs(turns, questions):
         returned = _returned(searches)
         for group in groups:
-            if group & returned:
-                continue
-            if not searches:
-                stage = "no_search"
-            elif any(group & set(_reranked_stories(s)) for s in searches):
-                stage = "beyond_limit"
-            elif any(group & {p["story_id"] for p in s["pool"] or []} for s in searches):
-                stage = "cut_by_rerank"
-            else:
-                stage = "not_in_pool"
-            counts[stage] += 1
+            if not group & returned:
+                counts[miss_stage(group, searches)] += 1
     return counts
 
 

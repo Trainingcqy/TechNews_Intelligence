@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import pytest
 
-from agent.config import DEFAULT_ZONE, AgentConfig, load_config, zone_named
+from agent.config import DEFAULT_ZONE, AgentConfig, load_config, now_utc, using_clock, zone_named
 
 
 def test_load_config_defaults(monkeypatch) -> None:
@@ -41,3 +42,15 @@ def test_load_config_blank_env_keeps_default(monkeypatch) -> None:
 )
 def test_zone_named_falls_back_to_the_default(name, expected) -> None:
     assert zone_named(name) is expected
+
+
+def test_now_utc_is_the_injected_clock_inside_the_block_and_the_system_time_outside() -> None:
+    clock = datetime(2026, 11, 27, 17, 0, tzinfo=timezone.utc)
+    with using_clock(clock):
+        assert now_utc() == clock
+        with using_clock(None):
+            assert now_utc() == clock
+    assert abs(now_utc() - datetime.now(timezone.utc)) < timedelta(seconds=5)
+    # A naive value would be read as local time.
+    with pytest.raises(ValueError), using_clock(datetime(2026, 11, 27, 17, 0)):
+        pass

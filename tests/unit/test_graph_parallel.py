@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from langchain_core.messages import AIMessage, ToolMessage
 
 from agent import Progress, run_turn, trace_store
-from agent.config import AgentConfig
+from agent.config import DEFAULT_ZONE, AgentConfig, now_utc
 from agent.graph import nodes
 from agent.llm import ModelHandle
 from agent.retrieval.search import SearchResult
@@ -96,3 +96,29 @@ def test_parallel_calls_keep_call_order_and_trace(monkeypatch):
     assert [(call["disposition"], call.get("reason")) for call in first_step.output["calls"]] == [
         ("executed", None), ("rejected", "invalid_args"), ("executed", None), ("executed", None)]
     assert first_step.finished_at_ms >= max(span.finished_at_ms for span in tool_spans)
+
+
+def test_a_turn_given_now_runs_its_parallel_tool_calls_on_that_clock(monkeypatch):
+    persisted: list = []
+    monkeypatch.setattr(nodes, "corpus_info", lambda: "")
+    monkeypatch.setattr(trace_store, "insert_running", lambda trace: None)
+    monkeypatch.setattr(trace_store, "persist", persisted.append)
+    clock = datetime(2026, 11, 20, 3, 0, tzinfo=timezone.utc)
+    seen: dict[str, datetime] = {}
+
+    def search(args):
+        seen[args.query] = now_utc()
+        return SearchResult(hits=[_hit({"Alpha": 1, "Beta": 2}[args.query], args.query)], weak_match=False)
+
+    monkeypatch.setattr(registry, "run_search_news", search)
+    calls = [{"name": "search_news", "args": {"query": name}, "id": name} for name in ("Alpha", "Beta")]
+    gather = FakeChat([AIMessage(content="", tool_calls=calls), AIMessage(content="DONE")])
+    final = FakeChat([AIMessage(content="STATUS: answered\n两家都有发布 [E1][E2]。")])
+
+    run_turn("Alpha 和 Beta 发布了什么？", channel="eval", now=clock, config=AgentConfig(),
+             models=(ModelHandle("gather", "fake", "g", gather), ModelHandle("final", "fake", "f", final)))
+
+    assert seen == {"Alpha": clock, "Beta": clock}
+    (trace,) = persisted
+    context = next(span for span in trace.spans if span.kind == "context")
+    assert context.output["now"] == clock.astimezone(DEFAULT_ZONE).isoformat()

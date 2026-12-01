@@ -10,7 +10,7 @@ import pytest
 from langchain_core.messages import AIMessage
 
 from agent import memory
-from agent.config import using_zone
+from agent.config import using_clock, using_zone
 from agent.llm import ModelHandle
 from agent.memory import Follow, FollowLimitError, FollowQueryError, PastAnswer
 from agent.types import Answer
@@ -201,13 +201,15 @@ def test_remove_follow_deactivates_own_follow(db, rowcount, expected):
     assert params == (USER, 7)
 
 
-def test_record_turn_updates_check_time_of_followed_queries(db):
-    memory.record_turn(USER, Answer(status="answered", text="t", followed_queries=("Anthropic 上市", "OpenAI")))
+def test_record_turn_sets_the_check_time_of_followed_queries_to_the_clock(db):
+    clock = datetime(2026, 11, 27, 17, 0, tzinfo=timezone.utc)
+    with using_clock(clock):
+        memory.record_turn(USER, Answer(status="answered", text="t", followed_queries=("Anthropic 上市", "OpenAI")))
 
     ((update_sql, update_params),) = db.executed
-    assert ("UPDATE public.user_follow SET last_checked_at = NOW() "
+    assert ("UPDATE public.user_follow SET last_checked_at = %s "
             "WHERE user_key = %s AND active AND LOWER(query) = ANY(%s)") in update_sql
-    assert update_params == (USER, ["anthropic 上市", "openai"])
+    assert update_params == (clock, USER, ["anthropic 上市", "openai"])
 
 
 def test_record_turn_without_followed_queries_does_not_open_a_transaction(monkeypatch):

@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, timedelta
 from typing import TYPE_CHECKING
 
-from agent.config import user_zone
+from agent.config import now_utc, user_zone
 from agent.evidence import PUBLISHER_KIND_LABELS, counted
 from agent.retrieval.search import SearchResult, search_stories
 from agent.types import StoryHit, StoryStats
@@ -28,15 +28,11 @@ def run_browse_news(args: BrowseNewsArgs) -> SearchResult:
     return _search(args, None)
 
 
-def _now() -> datetime:
-    return datetime.now(timezone.utc)
-
-
 def _search(args: SearchNewsArgs | BrowseNewsArgs, query: str | None) -> SearchResult:
     start_date = args.start_date
     if start_date is None:
         # days counts calendar days in the user's zone, today included.
-        start_date = _now().astimezone(user_zone()).date() - timedelta(days=args.days - 1)
+        start_date = now_utc().astimezone(user_zone()).date() - timedelta(days=args.days - 1)
     return search_stories(
         query=query, days=args.days, start_date=start_date, end_date=args.end_date,
         topic=args.topic, kinds=(args.kind,) if args.kind else None,

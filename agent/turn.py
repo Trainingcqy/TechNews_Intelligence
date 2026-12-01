@@ -9,7 +9,7 @@ from typing import Callable
 
 from agent import progress
 from agent.citations import ERROR_TEXT, contains_cjk
-from agent.config import DEFAULT_ZONE, AgentConfig, load_config, using_zone
+from agent.config import DEFAULT_ZONE, AgentConfig, load_config, now_utc, using_clock, using_zone
 from agent.evidence import EvidenceRegistry
 from agent.graph import build_turn_graph
 from agent.graph.state import TurnRuntime, TurnStopped
@@ -29,6 +29,7 @@ def run_turn(
     request_id: str | None = None,
     user_key: str | None = None,
     zone: tzinfo | None = None,
+    now: datetime | None = None,
     on_event: Callable[[Progress], None] | None = None,
     stop: threading.Event | None = None,
     config: AgentConfig | None = None,
@@ -36,21 +37,22 @@ def run_turn(
     history_reader: Callable[[], list[dict]] | None = None,
 ) -> Answer:
     """channel is web, telegram, cli or eval: it labels the trace and decides where the gather prompt says follows are
-    managed. zone is the user's clock zone, DEFAULT_ZONE when
-    not given. stop, set from another thread, ends the turn with status stopped before its next model call; a call
-    already running finishes and its result is dropped. history_reader returns the user's past messages for
-    read_history; without it there are none on record."""
+    managed. zone is the user's clock zone, DEFAULT_ZONE when not given. now is the current time of the turn, which
+    the models are told and the time windows end at; the system time when not given. stop, set from another thread,
+    ends the turn with status stopped before its next model call; a call already running finishes and its result is
+    dropped. history_reader returns the user's past messages for read_history; without it there are none on record."""
     config = config or load_config()
     zone = zone or DEFAULT_ZONE
     emit = _safe_emit(on_event)
     runtime = TurnRuntime(
         registry=EvidenceRegistry(),
         tool_state=TurnState(user_urls=set(), user_key=user_key, history_reader=history_reader),
-        config=config, models=models, emit=emit, tool_names=[], followed_queries=[], now=datetime.now(zone),
+        config=config, models=models, emit=emit, tool_names=[], followed_queries=[],
+        now=(now or now_utc()).astimezone(zone),
         channel=channel, stop=stop,
     )
-    with using_zone(zone), request_trace(question=question, channel=channel, thread_id=thread_id,
-                                         request_id=request_id) as trace:
+    with using_zone(zone), using_clock(now), request_trace(question=question, channel=channel, thread_id=thread_id,
+                                                           request_id=request_id) as trace:
         error_message = None
         try:
             runtime.models = models or build_models()

@@ -5,7 +5,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from datetime import tzinfo
+from datetime import datetime, timezone, tzinfo
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 # The zone of the user's clock: the current time given to the models, date filters and the dates shown to users are in
@@ -36,6 +36,30 @@ def using_zone(zone: tzinfo) -> Iterator[None]:
         yield
     finally:
         _USER_ZONE.reset(token)
+
+
+# The clock of a turn. Nothing sets it in production, so the time is the system's; the evaluation fixes it at the
+# moment of its database snapshot.
+_CLOCK: ContextVar[datetime | None] = ContextVar("agent_clock", default=None)
+
+
+def now_utc() -> datetime:
+    return _CLOCK.get() or datetime.now(timezone.utc)
+
+
+@contextmanager
+def using_clock(now: datetime | None) -> Iterator[None]:
+    """Fix now_utc() at `now` inside the block; None leaves the clock as it is."""
+    if now is None:
+        yield
+        return
+    if now.tzinfo is None:
+        raise ValueError("now must be timezone-aware")
+    token = _CLOCK.set(now)
+    try:
+        yield
+    finally:
+        _CLOCK.reset(token)
 
 
 @dataclass(frozen=True)

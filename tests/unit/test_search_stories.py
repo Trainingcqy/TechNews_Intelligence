@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from agent.config import using_zone
+from agent.config import using_clock, using_zone
 from agent.retrieval import search
 from agent.types import Article
 from common.taxonomy import EVENT_KINDS
@@ -237,6 +237,14 @@ def test_time_window_dates_are_in_the_user_zone():
     with using_zone(ZoneInfo("America/New_York")):
         assert search.time_window(7, date(2026, 11, 24), date(2026, 11, 24), now=NOW) == (
             datetime(2026, 11, 24, 5, 0, tzinfo=timezone.utc), datetime(2026, 11, 25, 5, 0, tzinfo=timezone.utc))
+
+
+def test_the_window_of_a_search_ends_at_the_injected_clock(monkeypatch):
+    calls = _patch(monkeypatch)
+    with using_clock(NOW):
+        _search(None)
+
+    assert (calls["browse"]["start_at"], calls["browse"]["end_at"]) == (NOW - timedelta(days=14), NOW)
 
 
 def test_related_over_the_limit_keeps_other_roles_first():

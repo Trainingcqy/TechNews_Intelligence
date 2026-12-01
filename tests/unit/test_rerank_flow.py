@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 import pytest
 import requests
 
 from agent import trace_store
+from agent.config import using_clock
 from agent.retrieval import embeddings as embeddings_mod
 from agent.retrieval import rerank as rerank_mod
 from agent.retrieval import search as retrieval_mod
@@ -126,6 +127,7 @@ def test_lookup_candidates_by_query_rerank_off_keeps_recall_order(traced) -> Non
 
 def test_lookup_candidates_by_query_passes_filters_and_records_them(traced) -> None:
     seen_after = datetime(2026, 4, 1, 8, 0, tzinfo=timezone.utc)
+    clock = datetime(2026, 4, 9, 8, 0, tzinfo=timezone.utc)
     received = {}
 
     def fetch(cur, **kwargs):
@@ -137,13 +139,15 @@ def test_lookup_candidates_by_query_passes_filters_and_records_them(traced) -> N
         patch.object(retrieval_mod, "put_conn", lambda _conn: None),
         patch.object(retrieval_mod, "_get_query_embedding", lambda _q: None),
         patch.object(retrieval_mod, "fetch_hybrid_rows", fetch),
+        using_clock(clock),
     ):
         _, spans = traced(lambda: retrieval_mod.lookup_candidates_by_query(
-            query="OpenAI", limit=2, rerank_mode="none", seen_after=seen_after,
+            query="OpenAI", days=3, limit=2, rerank_mode="none", seen_after=seen_after,
             exclude_url_keys={"a.com/1", "b.com/2"},
         ))
 
     assert (received["seen_after"], received["exclude_url_keys"]) == (seen_after, {"a.com/1", "b.com/2"})
+    assert (received["start_at"], received["end_at"]) == (clock - timedelta(days=3), clock)
     assert (spans["retrieval"].input["seen_after"], spans["retrieval"].input["excluded"]) == (
         "2026-04-01T08:00:00+00:00", 2)
 

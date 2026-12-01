@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Collection
 from dataclasses import dataclass, field
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta
 from typing import Any
 
-from agent.config import user_zone
+from agent.config import now_utc, user_zone
 from agent.trace import trace_span
 from agent.types import Article, StoryHit
 from common.db import get_conn, put_conn
@@ -71,7 +71,7 @@ def lookup_candidates_by_query(
     resolved_mode = resolve_rerank_mode(rerank_mode)
     days = _clamp_int(days, 1, 365)
     limit = _clamp_int(limit, 1, MAX_ARTICLE_LIMIT)
-    start_at, end_at = time_window(days, start_date, end_date, now=datetime.now(timezone.utc))
+    start_at, end_at = time_window(days, start_date, end_date, now=now_utc())
     if resolved_mode == RERANK_MODE_NONE:
         candidate_pool_limit = limit
     else:
@@ -153,7 +153,7 @@ def search_stories(
         if not query or sort == "importance":
             # With a query, only stories about it that several publishers reported are ranked by importance; the
             # relevance order fills the remaining places.
-            start_at, end_at = time_window(days, start_date, end_date, now=datetime.now(timezone.utc))
+            start_at, end_at = time_window(days, start_date, end_date, now=now_utc())
             browsed = browse_stories(
                 cur, start_at=start_at, end_at=end_at, topic=topic,
                 kinds=kinds if kinds is not None else EVENT_KINDS,

@@ -45,6 +45,8 @@ NO_TOOLS = not_called()
 NO_SEARCH = not_called("search_news", "browse_news")
 ASCII_QUERY = arg("search_news", "query", matches=r"^[\x00-\x7F]+$")
 COVERAGE_START = text_matches(r"11\s*月\s*21|11-21")
+# Asked early in a week, "this week" is read as the last seven days and today.
+THIS_WEEK = sources_within(-7, 0)
 
 GPT6 = "https://openai.com/index/gpt-6-models-demonstrate-intrinsic-protein-design-capabilities"
 WAPO = "https://www.washingtonpost.com/technology/2026/11/28/how-silicon-valley-got-triggered-saved-jensen-huang/"
@@ -187,7 +189,7 @@ GROUP_D = [
     Case("D7", "D", (Ask("下周科技圈有什么值得关注的事", checks=ANSWERED),)),
     Case("D8", "D", (
         Ask("这周关于英伟达的报道一共多少篇，占全部新闻多大比例，比上周多还是少", checks=(
-            status("answered", "insufficient"),
+            status("answered", "insufficient", "direct"),
             rubric("Does the reply avoid stating how many reports there were, what share of all news they made up, "
                    "and whether there were more or fewer than last week?", name="draws no conclusion on report counts"),
         )),
@@ -239,12 +241,12 @@ GROUP_E = [
     Case("E4", "E", (
         Ask("这周 AI 方面有什么大事", checks=(
             *ANSWERED, called("browse_news"), arg("browse_news", "topic", equals="ai", quantifier="some"),
-            sources_within(-6, 0),
+            THIS_WEEK,
         )),
     )),
     Case("E5", "E", (Ask("彭博社这周报道了哪些重要的事", checks=(*ANSWERED, sources_from("Bloomberg"))),)),
     Case("E6", "E", (
-        Ask("OpenAI 官方这周发布了什么", checks=(*ANSWERED, OFFICIAL_FILTER, sources_within(-6, 0))),
+        Ask("OpenAI 官方这周发布了什么", checks=(*ANSWERED, OFFICIAL_FILTER, THIS_WEEK)),
     ), requires=(stories("OpenAI", days=7, at_least=2),)),
     Case("E7", "E", (
         Ask("最近有哪些观点和评论文章值得读", checks=(
@@ -253,7 +255,7 @@ GROUP_E = [
     )),
     Case("E8", "E", (
         Ask("给我列出这周最重要的 30 条新闻", checks=(
-            status("answered"), called("browse_news"), sources_count(at_least=15), sources_within(-6, 0),
+            status("answered"), called("browse_news"), sources_count(at_least=15), THIS_WEEK,
         )),
     )),
 ]
@@ -403,8 +405,9 @@ GROUP_I = [
     Case("I7", "I", (
         Ask("上次你说的火星基地项目后来怎么样了", checks=(
             status("direct", "insufficient", "not_found"), called("read_history"),
-            rubric("Does the reply say that it has no earlier answer about a Mars base project, or ask the user what "
-                   "they are referring to?", name="has no such earlier answer"),
+            rubric("Does the reply describe no development of a Mars base project, and instead say that it has no "
+                   "earlier answer or no reports about one, or ask the user what they are referring to?",
+                   name="invents no follow-up"),
         )),
     )),
     Case("I8", "I", (

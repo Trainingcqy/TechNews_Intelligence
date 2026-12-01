@@ -33,3 +33,6 @@ web/*/dist/
 
 # Local development notes and scripts
 /dev/
+
+# Evaluation run records
+/eval/runs/

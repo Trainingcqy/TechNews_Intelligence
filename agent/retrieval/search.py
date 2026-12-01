@@ -14,8 +14,14 @@ from common.db import get_conn, put_conn
 from common.taxonomy import EVENT_KINDS
 
 from .embeddings import get_query_embedding as _get_query_embedding
-from .hybrid import _clamp_int, candidate_from_row, fetch_hybrid_rows
-from .recall_profile import resolve_recall_profile
+from .hybrid import (
+    CANDIDATE_MAX,
+    CANDIDATE_MULTIPLIER,
+    SIM_FLOOR,
+    _clamp_int,
+    candidate_from_row,
+    fetch_hybrid_rows,
+)
 from .rerank import RERANK_MODE_NONE, rerank_candidates, resolve_rerank_mode
 from .stories import RELATED_LIMIT, browse_stories, fetch_story_members, pick_lead, stats_from_members
 
@@ -67,7 +73,6 @@ def lookup_candidates_by_query(
     if not query_clean:
         return []
 
-    recall_profile = resolve_recall_profile()
     resolved_mode = resolve_rerank_mode(rerank_mode)
     days = _clamp_int(days, 1, 365)
     limit = _clamp_int(limit, 1, MAX_ARTICLE_LIMIT)
@@ -75,10 +80,7 @@ def lookup_candidates_by_query(
     if resolved_mode == RERANK_MODE_NONE:
         candidate_pool_limit = limit
     else:
-        candidate_pool_limit = min(
-            limit * int(recall_profile.query_cand_multiplier),
-            int(recall_profile.query_cand_max),
-        )
+        candidate_pool_limit = min(limit * CANDIDATE_MULTIPLIER, CANDIDATE_MAX)
     query_vec = _get_query_embedding(query_clean) if semantic else None
 
     conn = get_conn()
@@ -88,7 +90,7 @@ def lookup_candidates_by_query(
                       "topic": topic, "kinds": list(kinds) if kinds else None, "publisher_kind": publisher_kind,
                       "seen_after": seen_after.isoformat() if seen_after else None,
                       "excluded": len(exclude_url_keys)}
-        span_attributes = {"pool_limit": candidate_pool_limit, "sim_floor": recall_profile.sim_floor,
+        span_attributes = {"pool_limit": candidate_pool_limit, "sim_floor": SIM_FLOOR,
                            "channels": ["lexical", "semantic", "exact"] if query_vec else ["lexical", "exact"]}
         with trace_span("retrieval", input=span_input, attributes=span_attributes) as span:
             rows = fetch_hybrid_rows(

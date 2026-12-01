@@ -13,7 +13,6 @@ from datetime import datetime
 from typing import Any
 
 from .literal import exact_pattern, literal_match
-from .recall_profile import resolve_recall_profile
 from .stories import ARTICLE_COLUMNS, ARTICLE_JOINS, article_from_row
 
 
@@ -21,6 +20,12 @@ RRF_K = 60
 LEXICAL_WEIGHT = 1.0
 SEMANTIC_WEIGHT = 1.0
 EXACT_WEIGHT = 0.7
+
+# The pool handed to the reranker is CANDIDATE_MULTIPLIER times the result limit, CANDIDATE_MAX articles at most.
+CANDIDATE_MULTIPLIER = 6
+CANDIDATE_MAX = 72
+# A candidate that only the semantic channel found is dropped below this similarity.
+SIM_FLOOR = 0.20
 
 _FRESHNESS_BOOST_WEIGHT = 0.0
 _TRGM_THRESHOLD = 0.42
@@ -59,11 +64,10 @@ def _vector_literal(query_vec: list[float] | None) -> str | None:
     return "[" + ",".join(str(v) for v in query_vec) + "]"
 
 
-def _profile_limits(limit: int) -> tuple[int, int, int]:
-    recall_profile = resolve_recall_profile()
+def _channel_limits(limit: int) -> tuple[int, int, int]:
     pool_limit = _clamp_int(limit, 1, 500)
-    channel_limit = max(pool_limit, min(pool_limit * 4, int(recall_profile.query_cand_max)))
-    semantic_limit = max(pool_limit, min(pool_limit * int(recall_profile.query_cand_multiplier), int(recall_profile.query_cand_max)))
+    channel_limit = max(pool_limit, min(pool_limit * 4, CANDIDATE_MAX))
+    semantic_limit = max(pool_limit, min(pool_limit * CANDIDATE_MULTIPLIER, CANDIDATE_MAX))
     return pool_limit, channel_limit, semantic_limit
 
 
@@ -75,7 +79,6 @@ def fetch_hybrid_rows(
     query_vec: list[float] | None,
     start_at: datetime,
     end_at: datetime,
-    sim_floor: float | None = None,
     topic: str | None = None,
     kinds: tuple[str, ...] | None = None,
     publisher_kind: str | None = None,
@@ -87,9 +90,7 @@ def fetch_hybrid_rows(
     if not query_clean:
         return []
 
-    result_limit, lexical_limit, semantic_limit = _profile_limits(limit)
-    recall_profile = resolve_recall_profile()
-    floor = sim_floor if sim_floor is not None else float(recall_profile.sim_floor)
+    result_limit, lexical_limit, semantic_limit = _channel_limits(limit)
 
     query_vec_literal = _vector_literal(query_vec)
     has_vector = bool(query_vec_literal)
@@ -236,8 +237,7 @@ def fetch_hybrid_rows(
         JOIN news.article a ON a.article_id = f.article_id
         {ARTICLE_JOINS}
         WHERE (
-            %(sim_floor)s::float <= 0.0
-            OR f.semantic_score = 0.0
+            f.semantic_score = 0.0
             OR f.semantic_score >= %(sim_floor)s::float
             OR f.text_score > 0.0
             OR f.exact_score > 0.0
@@ -269,7 +269,7 @@ def fetch_hybrid_rows(
             "freshness_weight": freshness_weight,
             "trgm_threshold": trgm_threshold,
             "exact_pattern": pattern,
-            "sim_floor": floor,
+            "sim_floor": SIM_FLOOR,
         },
     )
     return list(cur.fetchall())

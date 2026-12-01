@@ -87,17 +87,7 @@ def test_resolve_rerank_mode_prefers_explicit_then_env(monkeypatch) -> None:
 
     monkeypatch.setenv("NEWS_RERANK_MODE", "none")
     assert rerank_mod.resolve_rerank_mode() == rerank_mod.RERANK_MODE_NONE
-
-    monkeypatch.setenv("NEWS_RERANK_MODE", "llm_rerank")
-    assert rerank_mod.resolve_rerank_mode() == rerank_mod.RERANK_MODE_LLM
-    assert rerank_mod.resolve_rerank_mode("none") == rerank_mod.RERANK_MODE_NONE
-
-    monkeypatch.setenv("NEWS_RERANK_MODE", "unknown_mode")
-    assert rerank_mod.resolve_rerank_mode() == rerank_mod.RERANK_MODE_NONE
-
-    monkeypatch.setenv("NEWS_RERANK_MODE", "llm")
-    assert rerank_mod.resolve_rerank_mode() == rerank_mod.RERANK_MODE_LLM
-    assert rerank_mod.resolve_rerank_mode("unknown-mode") == rerank_mod.RERANK_MODE_NONE
+    assert rerank_mod.resolve_rerank_mode("llm_rerank") == rerank_mod.RERANK_MODE_LLM
 
 
 def test_lookup_candidates_by_query_rerank_off_keeps_recall_order(traced) -> None:

@@ -17,6 +17,7 @@ RERANK_MODE_NONE = "none"
 RERANK_MODE_LLM = "llm_rerank"
 
 DEFAULT_RERANK_MODE_ENV = "NEWS_RERANK_MODE"
+RERANK_TIMEOUT_SEC = 15
 JINA_RERANK_URL = "https://api.jina.ai/v1/rerank"
 JINA_RERANK_MODEL = model_settings.get("rerank").model
 
@@ -47,25 +48,9 @@ def _candidate_text(candidate: dict[str, Any]) -> str:
 
 
 def resolve_rerank_mode(mode: str | None = None) -> str:
-    """Resolve effective rerank mode from the explicit arg, then NEWS_RERANK_MODE; unset means llm_rerank."""
-    raw = (mode or "").strip().lower()
-    if not raw:
-        raw = os.getenv(DEFAULT_RERANK_MODE_ENV, "").strip().lower()
-
-    alias = {
-        "": RERANK_MODE_LLM,
-        "off": RERANK_MODE_NONE,
-        "disabled": RERANK_MODE_NONE,
-        "disable": RERANK_MODE_NONE,
-        RERANK_MODE_NONE: RERANK_MODE_NONE,
-        "llm": RERANK_MODE_LLM,
-        "llm-rerank": RERANK_MODE_LLM,
-        RERANK_MODE_LLM: RERANK_MODE_LLM,
-    }
-    resolved = alias.get(raw, RERANK_MODE_NONE)
-    if raw and raw not in alias:
-        print(f"[Warn] unknown rerank mode '{raw}', fallback to '{RERANK_MODE_NONE}'.")
-    return resolved
+    """The explicit mode, else NEWS_RERANK_MODE: reranking is on unless the value is none."""
+    raw = (mode or os.getenv(DEFAULT_RERANK_MODE_ENV, "")).strip().lower()
+    return RERANK_MODE_NONE if raw == RERANK_MODE_NONE else RERANK_MODE_LLM
 
 
 def _call_jina_rerank(
@@ -83,9 +68,6 @@ def _call_jina_rerank(
         raise RuntimeError("rerank model is empty.")
 
     docs = [_candidate_text(item) for item in candidates]
-    timeout_sec = _safe_float(os.getenv("JINA_RERANK_TIMEOUT_SEC", "15"), 15.0)
-    timeout_sec = max(3.0, min(timeout_sec, 60.0))
-
     resp = requests.post(
         JINA_RERANK_URL,
         headers={
@@ -98,7 +80,7 @@ def _call_jina_rerank(
             "documents": docs,
             "top_n": top_k,
         },
-        timeout=timeout_sec,
+        timeout=RERANK_TIMEOUT_SEC,
     )
     resp.raise_for_status()
     payload = resp.json()

@@ -7,7 +7,6 @@ This module implements the shared SQL pipeline used by query-oriented retrieval:
 
 from __future__ import annotations
 
-import os
 from collections.abc import Collection
 from datetime import datetime
 from typing import Any
@@ -27,7 +26,6 @@ CANDIDATE_MAX = 72
 # A candidate that only the semantic channel found is dropped below this similarity.
 SIM_FLOOR = 0.20
 
-_FRESHNESS_BOOST_WEIGHT = 0.0
 _TRGM_THRESHOLD = 0.42
 
 _FILTERS = """
@@ -48,14 +46,6 @@ def _clamp_int(value: int, minimum: int, maximum: int) -> int:
     except Exception:
         n = minimum
     return max(minimum, min(maximum, n))
-
-
-def _env_float(name: str, *, fallback: float, min_value: float, max_value: float) -> float:
-    try:
-        parsed = float(str(os.getenv(name, "")).strip())
-    except Exception:
-        return fallback
-    return max(min_value, min(max_value, parsed))
 
 
 def _vector_literal(query_vec: list[float] | None) -> str | None:
@@ -95,18 +85,6 @@ def fetch_hybrid_rows(
     query_vec_literal = _vector_literal(query_vec)
     has_vector = bool(query_vec_literal)
 
-    freshness_weight = _env_float(
-        "RETRIEVAL_FRESHNESS_BOOST",
-        fallback=_FRESHNESS_BOOST_WEIGHT,
-        min_value=0.0,
-        max_value=0.05,
-    )
-    trgm_threshold = _env_float(
-        "RETRIEVAL_TRGM_THRESHOLD",
-        fallback=_TRGM_THRESHOLD,
-        min_value=0.1,
-        max_value=0.9,
-    )
     pattern = exact_pattern(query_clean)
     title_hit = "(" + " OR ".join(literal_match(column, pattern, "q.raw_query")
                                   for column in ("a.title", "COALESCE(a.title_zh, '')")) + ")"
@@ -211,12 +189,7 @@ def fetch_hybrid_rows(
         )
         SELECT
             {ARTICLE_COLUMNS},
-            (
-                f.rrf_score
-                + %(freshness_weight)s::float
-                    * EXP(-EXTRACT(EPOCH FROM (%(end_at)s - a.event_at)) / 86400.0
-                          / GREATEST(EXTRACT(EPOCH FROM (%(end_at)s - %(start_at)s)) / 86400.0, 1.0))
-            )::float AS score,
+            f.rrf_score AS score,
             COALESCE(f.text_score, 0.0)::float AS text_score,
             COALESCE(f.semantic_score, 0.0)::float AS semantic_score,
             COALESCE(f.exact_score, 0.0)::float AS exact_score,
@@ -266,8 +239,7 @@ def fetch_hybrid_rows(
             "lexical_weight": LEXICAL_WEIGHT,
             "semantic_weight": SEMANTIC_WEIGHT,
             "exact_weight": EXACT_WEIGHT,
-            "freshness_weight": freshness_weight,
-            "trgm_threshold": trgm_threshold,
+            "trgm_threshold": _TRGM_THRESHOLD,
             "exact_pattern": pattern,
             "sim_floor": SIM_FLOOR,
         },

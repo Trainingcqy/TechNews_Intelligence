@@ -362,7 +362,7 @@ def _behavior_blocks(turns, judgments, cases: Mapping[str, Case], baselines: Seq
         rows.append([group, *_estimate_cells(estimate(subset))])
     blocks = ["## 行为回归集", "### 通过率", _table(["组", *ESTIMATE_HEADERS], rows)]
 
-    ordered = sorted(results)
+    ordered = [case_id for case_id in cases if case_id in results]
     blocks += ["### 场景", _table(["编号", "组", "通过次数", "有效次数", "等判官的重复"],
                                   [[case_id, cases[case_id].group, tally[case_id][0],
                                     tally[case_id][0] + tally[case_id][1], tally[case_id][2]]
@@ -504,7 +504,7 @@ def compare_runs(first, second, *, questions: Mapping[str, Question] | None = No
             blocks += ["## 行为回归集", _table(COMPARE_HEADERS, [row])]
             tallies = [_tally(r) for r in results]
             changed = [[case_id, _fraction(*tallies[0][case_id][:2]), _fraction(*tallies[1][case_id][:2])]
-                       for case_id in sorted(set(tallies[0]) & set(tallies[1]))
+                       for case_id in cases if case_id in tallies[0] and case_id in tallies[1]
                        if tallies[0][case_id][0] != tallies[1][case_id][0]]
             blocks.append("### 通过次数变化的场景")
             blocks.append(_table(["编号", "第一次 通过 / 有效", "第二次 通过 / 有效"], changed) if changed else "没有变化的场景。")

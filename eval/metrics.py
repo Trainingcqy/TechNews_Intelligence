@@ -6,7 +6,6 @@ or case id to one (numerator, denominator) pair per run, the form eval/stats.py 
 
 from __future__ import annotations
 
-import re
 from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
@@ -29,7 +28,6 @@ ON_TOPIC = ("subject", "mention")
 SOURCE_MISANSWER = ("absent", "out_of_range")
 JUDGED_MISANSWER = ("false_premise", "missing_detail", "corpus_stats")
 
-_CITE_RE = re.compile(r"\[(\d+)\]")
 
 
 def _outputs(judgments: Sequence[Judgment]) -> Outputs:
@@ -89,21 +87,6 @@ def _needs_facts(turn: TurnRecord, question: Question) -> bool:
     return subtype in JUDGED_MISANSWER or (subtype == "out_of_scope" and not turn["sources"])
 
 
-def _in_order(groups: Sequence[set[int]], turn: TurnRecord) -> bool | None:
-    """Whether the cited groups are first cited in the order of the groups; None when fewer than two are cited."""
-    story_of = {source["n"]: source["story_id"] for source in turn["sources"]}
-    first: dict[int, int] = {}
-    for match in _CITE_RE.finditer(turn["text"]):
-        story = story_of.get(int(match.group(1)))
-        for i, group in enumerate(groups):
-            if story in group and i not in first:
-                first[i] = match.start()
-    if len(first) < 2:
-        return None
-    positions = [first[i] for i in sorted(first)]
-    return all(a < b for a, b in zip(positions, positions[1:]))
-
-
 def _off_topic(question: Question, turn: TurnRecord) -> tuple[int, int]:
     stories: set[int] = set()
     unlabelled = 0
@@ -151,10 +134,6 @@ def benchmark_metrics(turns: Sequence[TurnRecord], judgments: Sequence[Judgment]
             add("gold_citation", qid, sum(bool(group & cited) for group in groups), len(groups))
         if category == "entity":
             add("off_topic_citation", qid, *_off_topic(question, turn))
-        if category == "event":
-            ordered = _in_order(groups, turn)
-            if ordered is not None:
-                add("order_correct", qid, int(ordered), 1)
         if category in ANSWERABLE:
             add("false_refusal", qid, int(turn["status"] != "answered"), 1)
         if category == "none":

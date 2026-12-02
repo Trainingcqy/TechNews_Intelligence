@@ -119,17 +119,6 @@ def test_off_topic_citation_dedupes_stories_and_counts_each_storyless_source():
     assert benchmark_metrics(turns, [], questions)["off_topic_citation"] == {"en": [(5, 7)]}
 
 
-def test_order_correct_compares_first_citations_of_cited_groups():
-    questions = {"e": {"category": "event", "groups": [[10], [20], [30]]}}
-    sources = [_source(1, 10), _source(2, 20), _source(3, 30)]
-    turns = [_turn("e", text="x [2]。y [1]。z [3]。", sources=sources),
-             _turn("e", text="a [1]。b [9]。c [2]。d [1]。", sources=sources),
-             _turn("e", text="a [3]。b [3]。", sources=sources),
-             _turn("f", text="a [2]。b [1]。", sources=sources)]
-    questions["f"] = {"category": "fact", "groups": [[10], [20]]}
-    assert benchmark_metrics(turns, [], questions)["order_correct"] == {"e": [(0, 1), (1, 1)]}
-
-
 def test_false_refusal_covers_answerable_categories():
     questions = {c: {"category": c, "window": {"start": "2026-11-01", "end": "2026-11-30"}}
                  for c in ("fact", "entity", "event", "period")}

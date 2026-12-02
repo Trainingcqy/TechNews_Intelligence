@@ -53,7 +53,6 @@ LABELS = {
     "facts_all": "全部关键事实写出的运行占比",
     "gold_citation": "金标故事引用率",
     "off_topic_citation": "偏题引用占比",
-    "order_correct": "次序正确率",
     "false_refusal": "误拒率",
     "misanswer": "误答率",
     "window_sources": "窗口内来源占比",

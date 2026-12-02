@@ -317,8 +317,7 @@ def write_run_meta(run_dir: Path, *, suite: str, snapshot: Snapshot, reps: int, 
     configs = [PROJECT_ROOT / "config" / "models.toml", *sorted((PROJECT_ROOT / "config" / "prompts").glob("*.toml"))]
     meta = {
         "suite": suite,
-        "commit": _git("rev-parse", "HEAD"),
-        "dirty": None if (status := _git("status", "--porcelain")) is None else bool(status),
+        **code_state(),
         "snapshot": snapshot.name,
         "taken_at": snapshot.taken_at.isoformat(),
         "timezone": DEFAULT_ZONE.key,
@@ -331,6 +330,12 @@ def write_run_meta(run_dir: Path, *, suite: str, snapshot: Snapshot, reps: int, 
     }
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+
+
+def code_state() -> dict[str, Any]:
+    """The commit a run started from and whether the working tree had changes; None where git gives no answer."""
+    status = _git("status", "--porcelain")
+    return {"commit": _git("rev-parse", "HEAD"), "dirty": None if status is None else bool(status)}
 
 
 def _git(*args: str) -> str | None:

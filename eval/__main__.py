@@ -1,7 +1,7 @@
 """python -m eval <command>. See dev/docs/评测重设计方案.md section 13.
 
 run, retrieval, validate and sheets connect to a snapshot database named by --db and refuse any other database; judge,
-calibrate, report and compare read the records of a run directory only.
+calibrate, report and compare read the records of a run directory only; external reads a dataset from files.
 """
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ import argparse
 import json
 import os
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 EVAL_DIR = Path(__file__).resolve().parent
@@ -180,12 +180,30 @@ def _calibrate(args: argparse.Namespace) -> int:
     return 1 if counts["failed"] else 0
 
 
+def _external(args: argparse.Namespace) -> int:
+    from eval import external, harness
+
+    items = external.LOADERS[args.dataset](args.data)
+    run_dir = _run_dir("external", args.name, args.tag or args.dataset.replace("_", "-"))
+    meta = run_dir / "run.json"
+    if not meta.exists():
+        run_dir.mkdir(parents=True, exist_ok=True)
+        conditions = {"suite": "external", **harness.code_state(), "dataset": args.dataset,
+                      "files_sha256": external.file_hashes(args.data), "model": args.model, "effort": args.effort,
+                      "started_at": datetime.now(timezone.utc).isoformat()}
+        meta.write_text(json.dumps(conditions, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    counts = external.judge_items(items, run_dir / external.RECORDS_FILE, model=args.model, effort=args.effort,
+                                  workers=args.workers, only=_prefixes(args.only))
+    print(f"{run_dir.name}: {counts}")
+    return 1 if counts["failed"] else 0
+
+
 def _report(args: argparse.Namespace) -> int:
     from eval import report
 
     run_dir = _existing(args.run)
     suite = _suite(run_dir)
-    loaded = _loaded("benchmark" if suite == "retrieval" else suite)
+    loaded = {} if suite == "external" else _loaded("benchmark" if suite == "retrieval" else suite)
     path = report.write_report(run_dir, retrieval_dir=_existing(args.retrieval) if args.retrieval else None,
                                baselines=[_existing(name) for name in args.baseline], **loaded)
     print(path)
@@ -238,19 +256,26 @@ def main(argv: list[str] | None = None) -> int:
     judge = commands.add_parser("judge", help="send the turns of a run to the judge")
     judge.add_argument("run")
     judge.add_argument("--only", help="case ids or id prefixes, separated by commas")
-    judge.add_argument("--model", default="claude-sonnet-5-5")
-    judge.add_argument("--effort", default="high")
-    judge.add_argument("--workers", type=int, default=4)
     judge.set_defaults(handler=_judge)
 
     calibrate = commands.add_parser("calibrate", help="calibrate the support judgment on the records of a run")
     calibrate.add_argument("run")
     calibrate.add_argument("step", choices=("perturb", "repeat", "sheet"),
                            help="perturb and repeat call the judge; sheet writes the blind sheet")
-    calibrate.add_argument("--model", default="claude-sonnet-5-5")
-    calibrate.add_argument("--effort", default="high")
-    calibrate.add_argument("--workers", type=int, default=4)
     calibrate.set_defaults(handler=_calibrate)
+
+    external = commands.add_parser("external", help="send a dataset labelled by other people to the judge")
+    external.add_argument("dataset", choices=("fact_cls",))
+    external.add_argument("--data", required=True, help="the folder of the dataset files")
+    external.add_argument("--only", help="item ids or id prefixes, separated by commas")
+    external.add_argument("--name", help="continue the run of this name")
+    external.add_argument("--tag", help="suffix of the name of a new run")
+    external.set_defaults(handler=_external)
+
+    for command in (judge, calibrate, external):
+        command.add_argument("--model", default="claude-sonnet-5-5")
+        command.add_argument("--effort", default="high")
+        command.add_argument("--workers", type=int, default=4)
 
     report = commands.add_parser("report", help="write report.md of a run")
     report.add_argument("run")

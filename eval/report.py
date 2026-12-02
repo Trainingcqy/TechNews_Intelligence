@@ -1,7 +1,8 @@
 """The Markdown report of an evaluation run and the comparison of two runs.
 
 See dev/docs/评测重设计方案.md section 9. The functions read the files of run directories only: run.json, turns.jsonl,
-judgments.jsonl, retrieval.jsonl, calibration.jsonl, blind.md and blind_key.json. A section without data is left out.
+judgments.jsonl, retrieval.jsonl, calibration.jsonl, blind.md, blind_key.json and external.jsonl. A section without
+data is left out.
 """
 
 from __future__ import annotations
@@ -12,7 +13,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from eval import calibration
+from eval import calibration, external
 from eval.cases import Case
 from eval.checks import repetition_passed
 from eval.judge import current
@@ -434,6 +435,31 @@ def _calibration_blocks(run_dir: Path, turns, judgments) -> list[str]:
     return ["## 判官校准", _table(["项", "数值", "个数", "方案的门槛"], rows), *notes]
 
 
+def _external_blocks(run_dir: Path) -> list[str]:
+    everything = list(read_jsonl(run_dir / external.RECORDS_FILE))
+    records = external.current_records(everything)
+    if not records:
+        return []
+    groups = sorted({record["group"] for record in records})
+    rows = []
+    for label, group in [("全部", None), *((group, group) for group in groups)]:
+        found = external.scores(records, group)
+        rows.append([label, found.sentences, found.by_person, found.by_judge,
+                     _fmt(found.precision.value), _interval(found.precision),
+                     _fmt(found.recall.value), _interval(found.recall),
+                     _fmt(found.balanced_accuracy), _fmt(found.kappa, plain=True)])
+    costs = [record["cost_usd"] for record in everything if record["cost_usd"] is not None]
+    notes = ["标出指句子与原文不一致：人工标签为不一致，判官判为含新闻事实且在原文里找不到依据。"
+             "精确率是判官标出的句子里人工也标出的比例，召回率是人工标出的句子里判官也标出的比例；区间按原文重抽样。",
+             f"判官认为不含新闻事实的句子 {external.scores(records).not_factual} 条，按没有标出计。"
+             f"失败而未计入的判定 {sum(record['error'] is not None for record in records)} 次。"
+             f"判定的 cost_usd 之和 {sum(costs):.4f}。",
+             "方案的门槛：全部句子上的 Cohen's kappa 不低于 0.6。"]
+    headers = ["范围", "句子数", "人工标出", "判官标出", "精确率", "95% 区间", "召回率", "95% 区间", "平衡准确率",
+               "Cohen's kappa"]
+    return ["## 外部人工标注集上的判官", _table(headers, rows), *notes]
+
+
 def _status_blocks(turns, everything: Sequence[dict]) -> list[str]:
     if not turns:
         return []
@@ -482,6 +508,7 @@ def build_report(run_dir, *, questions: Mapping[str, Question] | None = None, ca
     if cases and turns:
         blocks += _behavior_blocks(turns, judgments, cases, [Path(b) for b in baselines])
     blocks += _calibration_blocks(run_dir, turns, judgments)
+    blocks += _external_blocks(run_dir)
     blocks += _status_blocks(turns, everything)
     return "\n\n".join(blocks) + "\n"
 

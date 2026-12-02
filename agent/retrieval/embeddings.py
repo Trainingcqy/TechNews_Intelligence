@@ -5,10 +5,10 @@ from __future__ import annotations
 import logging
 import os
 
-import requests
-
 from agent.trace import trace_span
 from common import model_settings
+
+from . import jina
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +26,7 @@ def get_query_embedding(query: str) -> list[float] | None:
             span.warn("semantic_skipped")
             return None
         try:
-            resp = requests.post(
+            resp = jina.session.post(
                 JINA_EMBED_URL,
                 headers={
                     "Authorization": f"Bearer {jina_key}",

@@ -6,10 +6,10 @@ import logging
 import os
 from typing import Any, Sequence
 
-import requests
-
 from agent.trace import trace_span
 from common import model_settings
+
+from . import jina
 
 logger = logging.getLogger(__name__)
 
@@ -68,7 +68,7 @@ def _call_jina_rerank(
         raise RuntimeError("rerank model is empty.")
 
     docs = [_candidate_text(item) for item in candidates]
-    resp = requests.post(
+    resp = jina.session.post(
         JINA_RERANK_URL,
         headers={
             "Authorization": f"Bearer {jina_key}",

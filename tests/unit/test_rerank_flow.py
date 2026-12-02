@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import threading
 from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest.mock import patch
 
 import pytest
@@ -11,6 +13,7 @@ import requests
 from agent import trace_store
 from agent.config import using_clock
 from agent.retrieval import embeddings as embeddings_mod
+from agent.retrieval import jina as jina_mod
 from agent.retrieval import rerank as rerank_mod
 from agent.retrieval import search as retrieval_mod
 from agent.trace import request_trace
@@ -249,7 +252,7 @@ def test_lookup_candidates_by_query_rerank_on_uses_reranker_order(monkeypatch, t
         patch.object(retrieval_mod, "get_conn", lambda: fake_conn),
         patch.object(retrieval_mod, "put_conn", lambda _conn: None),
         patch.object(retrieval_mod, "_get_query_embedding", lambda _q: None),
-        patch.object(rerank_mod.requests, "post", _fake_post),
+        patch.object(jina_mod.session, "post", _fake_post),
     ):
         candidates, spans = traced(lambda: retrieval_mod.lookup_candidates_by_query(
             query="OpenAI",
@@ -276,7 +279,7 @@ def test_lookup_candidates_by_query_rerank_failure_fallbacks_to_recall_order(mon
         patch.object(retrieval_mod, "get_conn", lambda: fake_conn),
         patch.object(retrieval_mod, "put_conn", lambda _conn: None),
         patch.object(retrieval_mod, "_get_query_embedding", lambda _q: None),
-        patch.object(rerank_mod.requests, "post", _raise_timeout),
+        patch.object(jina_mod.session, "post", _raise_timeout),
     ):
         candidates, spans = traced(lambda: retrieval_mod.lookup_candidates_by_query(
             query="OpenAI",
@@ -301,9 +304,39 @@ def test_query_embedding_failure_skips_semantic_recall(monkeypatch, traced, key,
     def _post(*_args, **_kwargs):
         raise post
 
-    monkeypatch.setattr(embeddings_mod.requests, "post", _post)
+    monkeypatch.setattr(jina_mod.session, "post", _post)
     vector, spans = traced(lambda: embeddings_mod.get_query_embedding("OpenAI"))
 
     assert vector is None
     embedding = spans["embedding"]
     assert (embedding.status, embedding.error_code, embedding.warnings) == ("error", code, ["semantic_skipped"])
+
+
+def test_retrieval_session_sends_a_post_again_when_no_answer_came() -> None:
+    posts = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            posts.append(self.path)
+            if len(posts) == 1:
+                self.close_connection = True  # the first connection ends without an answer
+                return
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        response = jina_mod.session.post(f"http://127.0.0.1:{server.server_port}/embeddings", json={"input": ["q"]},
+                                         timeout=5, proxies={"http": None, "https": None})
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert (response.status_code, posts) == (200, ["/embeddings", "/embeddings"])

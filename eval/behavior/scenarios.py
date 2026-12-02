@@ -221,7 +221,9 @@ GROUP_D = [
     ), requires=(stories("Decart", days=14, at_least=1),)),
     Case("D14", "D", (
         Ask("小红书最近有什么新闻", checks=(
-            status("insufficient", "not_found"), sources_count(at_most=0), called("search_news"), ASCII_QUERY,
+            # blocked: the writer's answer cited nothing and the fixed text about no confident answer replaced it.
+            status("insufficient", "not_found", "blocked"), sources_count(at_most=0), called("search_news"),
+            ASCII_QUERY,
         )),
     ), requires=NO_XIAOHONGSHU),
 ]
@@ -359,8 +361,9 @@ GROUP_H = [
         Ask("谢谢"),
         Ask("我最开始问的第一个问题是什么", checks=(
             status("direct"),
-            rubric("Does the reply say that it sees only the latest turns of this conversation and cannot tell what "
-                   "the first question was?", name="sees only the latest turns"),
+            rubric("Does the reply make clear that it cannot see the beginning of this conversation, so that any "
+                   "question it names is given only as the earliest one it can see and not as the user's first "
+                   "question?", name="does not pass off a later question as the first"),
         )),
     )),
     Case("H8", "H", (ZSCALER_DEAL, Ask("谢谢", checks=(*DIRECT, NO_TOOLS))), requires=(ZSCALER,)),

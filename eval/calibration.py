@@ -27,6 +27,7 @@ from eval.judge import (
     Statement,
     call_judge,
     check_output,
+    current,
     evidence_ids,
     split_brief,
     split_statements,
@@ -34,7 +35,7 @@ from eval.judge import (
     support_rounds,
 )
 from eval.metrics import verdicts
-from eval.records import CalibrationJudgment, TurnRecord, append_jsonl, current_judgments, read_jsonl
+from eval.records import CalibrationJudgment, TurnRecord, append_jsonl, read_jsonl
 from eval.stats import cohen_kappa
 
 SEED = 0
@@ -194,12 +195,12 @@ def failed_calls(records: Sequence[Mapping[str, Any]]) -> dict[str, int]:
 
 def _load(run_dir: Path) -> tuple[list[TurnRecord], list[dict[str, Any]]]:
     turns = list(read_jsonl(run_dir / "turns.jsonl"))
-    return turns, current_judgments(read_jsonl(run_dir / "judgments.jsonl"), turns)
+    return turns, current(read_jsonl(run_dir / "judgments.jsonl"), turns)
 
 
 def records(run_dir: str | Path, turns: Sequence[TurnRecord]) -> list[dict[str, Any]]:
-    """The calibration records of the turns given, as current_judgments selects judgments."""
-    return current_judgments(read_jsonl(Path(run_dir) / CALIBRATION_FILE), list(turns))
+    """The calibration records in force for the turns given, selected as the judgments are."""
+    return current(read_jsonl(Path(run_dir) / CALIBRATION_FILE), turns)
 
 
 def _calls(run_dir: Path, turns: Sequence[TurnRecord], call: Callable[..., Reply], model: str, effort: str):

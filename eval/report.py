@@ -15,6 +15,7 @@ from typing import Any
 from eval import calibration
 from eval.cases import Case
 from eval.checks import repetition_passed
+from eval.judge import current
 from eval.metrics import (
     GroupOutcome,
     behavior_metric,
@@ -27,7 +28,7 @@ from eval.metrics import (
     misanswers_by_subtype,
     unjudged,
 )
-from eval.records import current_judgments, read_jsonl
+from eval.records import read_jsonl
 from eval.retrieval import (
     CONFIGS,
     attribution,
@@ -192,7 +193,7 @@ def _turns_and_judgments(run_dir: Path) -> tuple[list[dict], list[dict], list[di
     """The turns, the current judgments, and every judgment ever written (for the cost)."""
     turns = list(read_jsonl(run_dir / "turns.jsonl"))
     everything = list(read_jsonl(run_dir / "judgments.jsonl"))
-    return turns, current_judgments(iter(everything), turns), everything
+    return turns, current(everything, turns), everything
 
 
 def _retrieval_records(directory: Path) -> list[dict]:

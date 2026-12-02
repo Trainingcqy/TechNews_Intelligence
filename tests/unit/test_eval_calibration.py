@@ -17,7 +17,7 @@ from eval.calibration import (
     sample_perturbations,
     write_sheet,
 )
-from eval.judge import Reply, Statement
+from eval.judge import Reply, Statement, split_statements
 from eval.records import read_jsonl
 from eval.stats import cohen_kappa
 
@@ -46,9 +46,19 @@ def _recheck(found):
 FIRST = _support((True, True), (True, True), (True, True), (True, False))
 
 
+def _input(turn, key, output):
+    """What a judgment records of its request, as far as the selection of judgments reads it."""
+    if key == "support":
+        return {"statements": [{"index": s.index, "text": s.text} for s in split_statements(turn["text"])]}
+    if key == "recheck" and output is not None:
+        return {"statements": [item["index"] for item in output["statements"]]}
+    return {}
+
+
 def _record(turn, key, output, kind="support", error=None):
     return {"kind": kind, "case": turn["case"], "rep": turn["rep"], "turn": turn["turn"],
-            "request_id": turn["request_id"], "key": key, "output": None if error else output, "error": error}
+            "request_id": turn["request_id"], "key": key, "input": _input(turn, key, output),
+            "output": None if error else output, "error": error}
 
 
 def _write(path, records):

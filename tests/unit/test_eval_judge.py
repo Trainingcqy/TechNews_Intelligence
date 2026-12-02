@@ -9,7 +9,17 @@ import eval.judge as judge
 from agent.evidence import EvidenceRegistry, render_for_synthesis
 from agent.types import Article, StoryStats
 from eval.cases import Ask, Case, Check
-from eval.judge import SCHEMAS, Reply, Statement, check_output, classify, judge_run, split_brief, split_statements
+from eval.judge import (
+    SCHEMAS,
+    Reply,
+    Statement,
+    check_output,
+    classify,
+    current,
+    judge_run,
+    split_brief,
+    split_statements,
+)
 from eval.records import read_jsonl
 
 ARTICLE = Article(
@@ -39,8 +49,7 @@ def test_split_statements_paragraph_sentences():
         ("他说：“会继续投入。”[2][1][2]", (2, 1)),
         ("真的吗？！", ()),
         ("对吗？", ()),
-        ("最后没有句号\n第二行 rose 3.5% to $4.2 billion.", ()),
-        ("Then he said \"fine.\" [4]", (4,)),
+        ("最后没有句号\n第二行 rose 3.5% to $4.2 billion. Then he said \"fine.\" [4]", (4,)),
         ("U.S.", ()),
         ("sales grew.[12]", (12,)),
         ("Done!", ()),
@@ -49,6 +58,27 @@ def test_split_statements_paragraph_sentences():
         ("版本 3.5 发布", ()),
         ("下一段。", ()),
     ]
+
+
+def test_period_inside_a_chinese_sentence_does_not_end_it():
+    text = ("首席执行官 Nicholas H. Adler 表示合作进入新阶段 [1]。董事长 Harvey C. Jones 与 John A. Smith 出席。"
+            "《The two weeks that rocked U.S. capitalism》一文提到此事 [2]。他说：“We make no promises.” [3] 随后离场。"
+            "定于 Jan. 20 开始")
+    assert _texts(text) == [
+        ("首席执行官 Nicholas H. Adler 表示合作进入新阶段 [1]。", (1,)),
+        ("董事长 Harvey C. Jones 与 John A. Smith 出席。", ()),
+        ("《The two weeks that rocked U.S. capitalism》一文提到此事 [2]。", (2,)),
+        ("他说：“We make no promises.” [3] 随后离场。", (3,)),
+        ("定于 Jan. 20 开始", ()),
+    ]
+    # A piece without Chinese text still ends at its period.
+    assert _texts("公司称：It rose 3.5%. Sales grew. Done.") == [
+        ("公司称：It rose 3.5%. Sales grew.", ()), ("Done.", ())]
+    assert _texts("It rose. 营收上涨。") == [("It rose.", ()), ("营收上涨。", ())]
+    # Full-width punctuation alone marks Chinese text, and a piece left open at the end is kept.
+    assert _texts("Nvidia（NASDAQ: NVDA）said Jan. 20 was final. Done.") == [
+        ("Nvidia（NASDAQ: NVDA）said Jan. 20 was final.", ()), ("Done.", ())]
+    assert _texts("董事长是 Harvey C.") == [("董事长是 Harvey C.", ())]
 
 
 def test_split_statements_blocks():
@@ -243,8 +273,9 @@ def test_resume_skips_finished_judgments(tmp_path):
         _turn("fact-01", rep=3, degraded=True),
         _turn("fact-01", rep=4, status="stopped"),
     ])
+    statements = [{"index": s.index, "text": s.text} for s in split_statements(_turn("fact-01")["text"])]
     support = {"case": "fact-01", "rep": 0, "turn": 0, "request_id": "fact-01/0/0", "key": "support", "error": None,
-               "output": _first((True, True), (True, False), (False, False))}
+               "input": {"statements": statements}, "output": _first((True, True), (True, False), (False, False))}
     _write(tmp_path / "judgments.jsonl", [
         support,
         {**support, "rep": 1, "request_id": "fact-01/1/0", "key": "facts", "output": {}},
@@ -256,10 +287,48 @@ def test_resume_skips_finished_judgments(tmp_path):
     judge_run(tmp_path, questions={"fact-01": question}, workers=1, call=fake)
 
     assert sorted(kind for kind, _ in fake.calls) == ["facts", "recheck", "recheck", "support"]
-    _write(tmp_path / "judgments.jsonl", [support, {**support, "key": "recheck"}])
+    _write(tmp_path / "judgments.jsonl", [support, {**support, "key": "recheck", "input": {"statements": [1]}}])
     fake = FakeJudge()
     judge_run(tmp_path, questions={"fact-01": question}, workers=1, call=fake)
     assert sorted(kind for kind, _ in fake.calls) == ["facts", "facts", "recheck", "support"]
+
+
+def test_current_drops_support_rounds_that_no_longer_fit():
+    a, b = _turn("fact-01"), _turn("fact-02")
+    statements = [{"index": s.index, "text": s.text} for s in split_statements(a["text"])]
+    first = _first((True, True), (True, False), (False, False))  # statement 1 goes to the second round
+
+    def record(turn, key, judged, output=first, error=None):
+        return {"request_id": turn["request_id"], "key": key, "input": judged, "output": output, "error": error}
+
+    fitting = [record(a, "support", {"statements": statements}), record(a, "recheck", {"statements": [1]}),
+               record(a, "facts", {})]
+    assert current(fitting, [a, b]) == fitting
+    # The first round judged other statements than the splitter gives now: it goes, and its second round with it.
+    other = [{"index": 0, "text": "甲上涨 5%。"}, *statements[1:]]
+    stale = [record(b, "support", {"statements": other}), record(b, "recheck", {"statements": [1]}),
+             record(b, "facts", {})]
+    assert current(stale, [a, b]) == stale[2:]
+    # A second round for other statements than the first round sends there goes alone.
+    leftover = [fitting[0], record(a, "recheck", {"statements": [0, 1]})]
+    assert current(leftover, [a, b]) == fitting[:1]
+    # A failed judgment pairs nothing with anything and stays.
+    failed = [record(a, "support", {"statements": statements}, output=None, error="timeout"),
+              record(b, "support", {"statements": other}, output=None, error="timeout")]
+    assert current(failed, [a, b]) == failed
+
+
+def test_a_support_judgment_on_other_statements_is_made_again(tmp_path):
+    turn = _turn("fact-01")
+    _write(tmp_path / "turns.jsonl", [turn])
+    _write(tmp_path / "judgments.jsonl", [
+        {"case": "fact-01", "rep": 0, "turn": 0, "request_id": turn["request_id"], "key": "support", "error": None,
+         "input": {"statements": [{"index": 0, "text": "按另一种规则切出的陈述"}]}, "output": _first((True, True))}])
+    fake = FakeJudge()
+
+    judge_run(tmp_path, questions={"fact-01": {}}, workers=1, call=fake)
+
+    assert [kind for kind, _ in fake.calls] == ["support", "recheck"]
 
 
 def test_invalid_output_fails_only_its_item(tmp_path):

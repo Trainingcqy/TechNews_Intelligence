@@ -13,14 +13,14 @@ import subprocess
 import threading
 import time
 import tomllib
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from eval.cases import Ask, Case
-from eval.records import Judgment, TurnRecord, append_jsonl, read_jsonl
+from eval.records import Judgment, TurnRecord, append_jsonl, current_judgments, read_jsonl
 
 PROMPTS = tomllib.loads(Path(__file__).with_name("judge_prompts.toml").read_text(encoding="utf-8"))
 
@@ -42,6 +42,8 @@ _CITES = r"(?:[ \t]*\[\d+\])*"
 # points stay inside the sentence.
 _SENTENCE_RE = re.compile(rf".*?(?:(?:[。！？!?]|\.(?={_CLOSE}{_CITES}(?:\s|$)))+{_CLOSE}{_CITES}|$)", re.S)
 _CITE_RE = re.compile(r"\[(\d+)\]")
+_PERIOD_END_RE = re.compile(rf"\.{_CLOSE}{_CITES}$")
+_CHINESE_RE = re.compile(r"[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]")
 _ENTRY_RE = re.compile(r"^\[(E\d+)\] Title: ", re.M)
 
 
@@ -81,7 +83,19 @@ def split_statements(text: str) -> list[Statement]:
 
 
 def _sentences(lines: list[str]) -> list[tuple[str, None]]:
-    return [(s.strip(), None) for s in _SENTENCE_RE.findall("\n".join(lines)) if s.strip()]
+    units = []
+    pending = ""
+    # The last match of the pattern is empty, so a sentence still open at the end is closed by it.
+    for piece in _SENTENCE_RE.findall("\n".join(lines)):
+        pending += piece
+        # In a piece with Chinese text, a period before a space belongs to an initial or an abbreviation, as in
+        # "首席执行官 Nicholas H. Adler 表示": the sentence goes on.
+        if _PERIOD_END_RE.search(piece) and _CHINESE_RE.search(piece):
+            continue
+        if pending.strip():
+            units.append((pending.strip(), None))
+        pending = ""
+    return units
 
 
 def _is_separator(line: str) -> bool:
@@ -317,13 +331,37 @@ def support_rounds(turn: TurnRecord, done: Mapping[tuple[str, str], Mapping[str,
         judge("recheck", request)
 
 
+def current(judgments: Iterable[dict[str, Any]], turns: Sequence[TurnRecord]) -> list[dict[str, Any]]:
+    """The judgments in force for the turns given: current_judgments, less the support rounds that no longer fit.
+
+    A first round fits when it judged the statements that split_statements gives now, and a second round when it
+    judged the statements that the first round in force sends there. Otherwise a changed splitting rule, or a
+    second round left from an earlier first round, would pair verdicts with other statements.
+    """
+    selected = current_judgments(iter(judgments), list(turns))
+    texts = {turn["request_id"]: [s.text for s in split_statements(turn["text"])] for turn in turns}
+    pending = {j["request_id"]: _needs_recheck(j["output"]) for j in selected
+               if j["key"] == "support" and j["error"] is None
+               and [s["text"] for s in j["input"]["statements"]] == texts[j["request_id"]]}
+
+    def fits(judgment: dict[str, Any]) -> bool:
+        if judgment["error"] is not None or judgment["key"] not in ("support", "recheck"):
+            return True
+        if judgment["key"] == "support":
+            return judgment["request_id"] in pending
+        return judgment["input"]["statements"] == pending.get(judgment["request_id"])
+
+    return [judgment for judgment in selected if fits(judgment)]
+
+
 def judge_run(run_dir: str | Path, *, questions: Mapping[str, dict] | None = None,
               cases: Mapping[str, Case] | None = None, model: str = "claude-sonnet-5-5", effort: str = "high",
               workers: int = 4, only: Sequence[str] | None = None,
               call: Callable[..., Reply] = call_judge) -> dict[str, int]:
     run_dir = Path(run_dir)
     out = run_dir / "judgments.jsonl"
-    done = {(j["request_id"], j["key"]): j for j in read_jsonl(out) if j["error"] is None}
+    turns = list(read_jsonl(run_dir / "turns.jsonl"))
+    done = {(j["request_id"], j["key"]): j for j in current(read_jsonl(out), turns) if j["error"] is None}
     lock = threading.Lock()
     counts = {"ok": 0, "failed": 0}
 
@@ -363,7 +401,7 @@ def judge_run(run_dir: str | Path, *, questions: Mapping[str, dict] | None = Non
               f"Reply:\n\n{turn['text']}\n\nQuestion: {question}")
 
     tasks: list[Callable[[], None]] = []
-    for turn in read_jsonl(run_dir / "turns.jsonl"):
+    for turn in turns:
         if turn["status"] in ("error", "stopped") or turn["degraded"]:
             continue
         case = turn["case"]

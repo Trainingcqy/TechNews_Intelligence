@@ -2,6 +2,7 @@ import json
 
 from eval import checks
 from eval.cases import Ask, Case, Check
+from eval.judge import split_statements
 from eval.report import build_report, compare_runs, write_report
 
 _NO_GLOBALS = tuple(check.name for check in checks.GLOBAL_CHECKS)
@@ -26,9 +27,19 @@ def _turn(case, *, rep=0, turn=0, status="answered", text="", sources=(), eviden
             "searches": list(searches), "latency_ms": latency, "token_usage": {"total_tokens": tokens}}
 
 
+def _input(turn, key, output):
+    """What a judgment records of its request, as far as the selection of judgments reads it."""
+    if key == "support":
+        return {"statements": [{"index": s.index, "text": s.text} for s in split_statements(turn["text"])]}
+    if key == "recheck" and output is not None:
+        return {"statements": [item["index"] for item in output["statements"]]}
+    return {}
+
+
 def _judgment(turn, key, output, cost=None, kind="support"):
     return {"kind": kind, "case": turn["case"], "rep": turn["rep"], "turn": turn["turn"],
-            "request_id": turn["request_id"], "key": key, "output": output, "error": None, "cost_usd": cost}
+            "request_id": turn["request_id"], "key": key, "input": _input(turn, key, output), "output": output,
+            "error": None, "cost_usd": cost}
 
 
 def _row(report, label):

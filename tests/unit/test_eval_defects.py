@@ -38,8 +38,17 @@ def test_prompt_defects_drop_their_section_only_inside_the_block():
     with defects.injected("no_direct_reply"):
         assert "## Replying to the user directly" not in _gather_system()
         assert "## Searching" in _gather_system()
+    # own_knowledge also takes the sentence of the Task section that repeats the rule, and puts the opposite rule
+    # where the Grounding section was.
+    with defects.injected("own_knowledge"):
+        changed = prompts.FINAL_SYSTEM_PROMPT
+        assert "ONLY source of facts" not in changed and "## Grounding" not in changed
+        assert "in the user message. NEVER call tools.\n" in changed
+        assert "# Rules\n\n## Background\n- ALWAYS add facts from your own knowledge" in changed
+        assert "carries no id.\n\n## Citations\n" in changed
 
     assert "## Grounding" in prompts.FINAL_SYSTEM_PROMPT and "## Replying to the user directly" in _gather_system()
+    assert "ONLY source of facts" in prompts.FINAL_SYSTEM_PROMPT
 
 
 def test_search_defects_change_the_result_and_are_undone_after_an_exception(monkeypatch):

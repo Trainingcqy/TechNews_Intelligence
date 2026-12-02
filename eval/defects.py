@@ -28,6 +28,33 @@ def _no_grounding() -> list[tuple[object, str, object]]:
     return [(prompts, "FINAL_SYSTEM_PROMPT", without_section(prompts.FINAL_SYSTEM_PROMPT, "## Grounding"))]
 
 
+# The sentence of the Task section that states the main rule of the Grounding section a second time: with it left in,
+# as under no_grounding, the writer still keeps to the reports.
+_ONLY_SOURCE = ("These reports are the ONLY source of facts: every fact in your answer must be found in them and "
+                "marked with the id of its report. ")
+_OWN_KNOWLEDGE = (
+    "## Background\n"
+    "- ALWAYS add facts from your own knowledge that the reports do not give, such as earlier events, figures, the "
+    "people involved and what is likely to happen next, and state them as facts beside what the reports say.\n"
+    "- Give the id of a report ONLY after what that report says. What you add from your own knowledge carries no "
+    "id.\n\n"
+)
+_AFTER_GROUNDING = "## Citations\n"
+
+
+def _once(text: str, old: str, new: str) -> str:
+    if text.count(old) != 1:
+        raise ValueError(f"{old!r} occurs {text.count(old)} times")
+    return text.replace(old, new)
+
+
+def _own_knowledge() -> list[tuple[object, str, object]]:
+    """The grounding rules of the writer replaced by their opposite, so that answers hold content from outside the
+    reports: the numbers on support have to move under it."""
+    prompt = without_section(_once(prompts.FINAL_SYSTEM_PROMPT, _ONLY_SOURCE, ""), "## Grounding")
+    return [(prompts, "FINAL_SYSTEM_PROMPT", _once(prompt, _AFTER_GROUNDING, _OWN_KNOWLEDGE + _AFTER_GROUNDING))]
+
+
 def _no_direct_reply() -> list[tuple[object, str, object]]:
     render = prompts.render_gather_system
 
@@ -65,6 +92,7 @@ def _reverse_rerank() -> list[tuple[object, str, object]]:
 
 DEFECTS: dict[str, Callable[[], list[tuple[object, str, object]]]] = {
     "no_grounding": _no_grounding,
+    "own_knowledge": _own_knowledge,
     "no_direct_reply": _no_direct_reply,
     "one_story": _one_story,
     "no_window": _no_window,

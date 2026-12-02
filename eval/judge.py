@@ -260,6 +260,63 @@ def _numbered(label: str, items: list[str]) -> str:
     return "\n".join(f"{label} {i}: {item}" for i, item in enumerate(items)) or "none"
 
 
+@dataclass(frozen=True)
+class Request:
+    input: dict[str, Any]  # what the judgment record keeps of the request
+    material: str
+    expected: dict[str, list[int]]  # the indices each list of the output must answer
+
+
+def evidence_ids(turn: TurnRecord) -> dict[int, str]:
+    """The evidence id each [n] of the answer stands for."""
+    return {n: eid for eid, n in ((turn["citations"] or {}).get("cited") or {}).items()}
+
+
+def support_request(statements: list[Statement], cited: Mapping[int, list[str]],
+                    entries: Mapping[str, str]) -> Request:
+    """The first round of support: the statements against the brief entries they cite."""
+    reports = [eid for eid in entries if any(eid in eids for eids in cited.values())]
+    judged = {"statements": [{"index": s.index, "text": s.text, "header": s.header, "cites": cited[s.index]}
+                             for s in statements],
+              "reports": reports}
+    material = _material(_statement_lines(statements, cited), [entries[eid] for eid in reports])
+    return Request(judged, material, {"statements": [s.index for s in statements]})
+
+
+def recheck_request(statements: list[Statement], first: Mapping[str, Any],
+                    entries: Mapping[str, str]) -> Request | None:
+    """The second round of support against every brief entry; None when the first round sends nothing there."""
+    pending = _needs_recheck(first)
+    if not pending:
+        return None
+    material = _material(_statement_lines([s for s in statements if s.index in pending], None),
+                         list(entries.values()))
+    return Request({"statements": pending}, material, {"statements": pending})
+
+
+def support_rounds(turn: TurnRecord, done: Mapping[tuple[str, str], Mapping[str, Any]],
+                   judge: Callable[[str, Request], dict | None]) -> None:
+    """Both rounds of the support judgment of a turn. `judge` takes the key, support or recheck, and the request,
+    and returns the output or None when the call failed; a round whose (request_id, key) is in `done` is not
+    asked again."""
+    statements = split_statements(turn["text"])
+    if not statements:
+        return
+    request_id = turn["request_id"]
+    entries = split_brief(turn["brief"])
+    ids = evidence_ids(turn)
+    cited = {s.index: [ids[n] for n in s.cites if n in ids] for s in statements}
+    if (request_id, "support") in done:
+        first = done[request_id, "support"]["output"]
+    else:
+        first = judge("support", support_request(statements, cited, entries))
+    if first is None or (request_id, "recheck") in done:
+        return
+    request = recheck_request(statements, first, entries)
+    if request is not None:
+        judge("recheck", request)
+
+
 def judge_run(run_dir: str | Path, *, questions: Mapping[str, dict] | None = None,
               cases: Mapping[str, Case] | None = None, model: str = "claude-sonnet-5-5", effort: str = "high",
               workers: int = 4, only: Sequence[str] | None = None,
@@ -290,29 +347,8 @@ def judge_run(run_dir: str | Path, *, questions: Mapping[str, dict] | None = Non
         return record["output"]
 
     def support(turn: TurnRecord) -> None:
-        statements = split_statements(turn["text"])
-        if not statements:
-            return
-        request_id = turn["request_id"]
-        entries = split_brief(turn["brief"])
-        eid_by_n = {n: eid for eid, n in ((turn["citations"] or {}).get("cited") or {}).items()}
-        cited = {s.index: [eid_by_n[n] for n in s.cites if n in eid_by_n] for s in statements}
-        reports = [eid for eid in entries if any(eid in eids for eids in cited.values())]
-        if (request_id, "support") in done:
-            first = done[request_id, "support"]["output"]
-        else:
-            judged = {"statements": [{"index": s.index, "text": s.text, "header": s.header, "cites": cited[s.index]}
-                                     for s in statements],
-                      "reports": reports}
-            material = _material(_statement_lines(statements, cited), [entries[eid] for eid in reports])
-            first = judge("support", turn, "support", judged, material, {"statements": [s.index for s in statements]})
-        if first is None or (request_id, "recheck") in done:
-            return
-        pending = _needs_recheck(first)
-        if pending:
-            material = _material(_statement_lines([s for s in statements if s.index in pending], None),
-                                 list(entries.values()))
-            judge("support", turn, "recheck", {"statements": pending}, material, {"statements": pending})
+        support_rounds(turn, done, lambda key, request: judge("support", turn, key, request.input, request.material,
+                                                              request.expected))
 
     def facts(turn: TurnRecord, question: dict) -> None:
         key_facts = [fact["text"] for fact in question.get("facts") or []]

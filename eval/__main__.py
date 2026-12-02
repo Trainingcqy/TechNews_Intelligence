@@ -1,7 +1,7 @@
 """python -m eval <command>. See dev/docs/评测重设计方案.md section 13.
 
 run, retrieval, validate and sheets connect to a snapshot database named by --db and refuse any other database; judge,
-report and compare read the records of a run directory only.
+calibrate, report and compare read the records of a run directory only.
 """
 
 from __future__ import annotations
@@ -162,6 +162,23 @@ def _judge(args: argparse.Namespace) -> int:
     return 1 if counts["failed"] else 0
 
 
+def _calibrate(args: argparse.Namespace) -> int:
+    from eval import calibration
+
+    run_dir = _existing(args.run)
+    if args.step == "sheet":
+        sheet = run_dir / calibration.SHEET_FILE
+        if sheet.exists():
+            # The sheet on disk may hold what a person filled in.
+            raise SystemExit(f"not written, {sheet} exists")
+        print(calibration.write_sheet(run_dir))
+        return 0
+    run = calibration.perturb_run if args.step == "perturb" else calibration.repeat_run
+    counts = run(run_dir, model=args.model, effort=args.effort, workers=args.workers)
+    print(f"{run_dir.name}: {counts}")
+    return 1 if counts["failed"] else 0
+
+
 def _report(args: argparse.Namespace) -> int:
     from eval import report
 
@@ -224,6 +241,15 @@ def main(argv: list[str] | None = None) -> int:
     judge.add_argument("--effort", default="high")
     judge.add_argument("--workers", type=int, default=4)
     judge.set_defaults(handler=_judge)
+
+    calibrate = commands.add_parser("calibrate", help="calibrate the support judgment on the records of a run")
+    calibrate.add_argument("run")
+    calibrate.add_argument("step", choices=("perturb", "repeat", "sheet"),
+                           help="perturb and repeat call the judge; sheet writes the blind sheet")
+    calibrate.add_argument("--model", default="claude-sonnet-5-5")
+    calibrate.add_argument("--effort", default="high")
+    calibrate.add_argument("--workers", type=int, default=4)
+    calibrate.set_defaults(handler=_calibrate)
 
     report = commands.add_parser("report", help="write report.md of a run")
     report.add_argument("run")

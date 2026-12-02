@@ -1,7 +1,8 @@
 """The records of an evaluation run, one JSON object per line in eval/runs/<run>/.
 
 Checks, metrics and the judge read these records and nothing else, so a number can be recomputed without running a
-model again. The harness writes turns.jsonl, the retrieval command retrieval.jsonl, the judge judgments.jsonl.
+model again. The harness writes turns.jsonl, the retrieval command retrieval.jsonl, the judge judgments.jsonl, the
+calibrate command calibration.jsonl.
 """
 
 from __future__ import annotations
@@ -124,6 +125,21 @@ class Judgment(TypedDict):
     key: str  # support, recheck (the second round of support), facts, or rubric:<check name>
     input: dict[str, Any]
     output: dict[str, Any] | None  # the judge's structured output; None when the call failed
+    model: str
+    latency_ms: int
+    cost_usd: float | None
+    error: str | None
+
+
+class CalibrationJudgment(TypedDict):
+    kind: str  # number | citation (the perturbations) | repeat
+    case: str
+    rep: int
+    turn: int
+    request_id: str
+    key: str  # <kind>:<statement index> for a perturbation; support or recheck for a repeat
+    input: dict[str, Any]  # a perturbation: the original text, the changed text, the evidence ids it now cites
+    output: dict[str, Any] | None
     model: str
     latency_ms: int
     cost_usd: float | None

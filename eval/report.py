@@ -1,7 +1,7 @@
 """The Markdown report of an evaluation run and the comparison of two runs.
 
 See dev/docs/评测重设计方案.md section 9. The functions read the files of run directories only: run.json, turns.jsonl,
-judgments.jsonl, retrieval.jsonl and calibration.json. A section without data is left out.
+judgments.jsonl, retrieval.jsonl, calibration.jsonl, blind.md and blind_key.json. A section without data is left out.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from eval import calibration
 from eval.cases import Case
 from eval.checks import repetition_passed
 from eval.metrics import (
@@ -403,11 +404,33 @@ def _behavior_blocks(turns, judgments, cases: Mapping[str, Case], baselines: Seq
 # --- calibration and cost ---
 
 
-def _calibration_blocks(run_dir: Path) -> list[str]:
-    calibration = _read_json(run_dir / "calibration.json")
-    if not calibration:
+def _ratio(numerator: int, denominator: int) -> str:
+    return f"{_fmt(numerator / denominator)}，{numerator} / {denominator}" if denominator else "无数据"
+
+
+def _calibration_blocks(run_dir: Path, turns, judgments) -> list[str]:
+    sheet = calibration.read_blind(run_dir)
+    if not (run_dir / calibration.CALIBRATION_FILE).exists() and sheet is None:
         return []
-    return ["## 判官校准", _table(["项", "值"], [list(item) for item in _flatten(calibration)])]
+    records = calibration.records(run_dir, turns)
+    detected = calibration.detection(records)
+    same, statements, compared = calibration.agreement(turns, judgments, records)
+    blind = sheet or calibration.BlindScores(0, 0, (0, 0), (0, 0), None)
+    rows = [
+        ["改动数字的检出率", _ratio(*detected["number"]), detected["number"][1], "90%"],
+        ["改动引用的检出率", _ratio(*detected["citation"]), detected["citation"][1], "90%"],
+        ["重判的一致率", _ratio(same, statements), compared, "95%"],
+        ["盲标：检出无依据陈述的精确率", _ratio(*blind.precision), blind.labelled, "无"],
+        ["盲标：检出无依据陈述的召回率", _ratio(*blind.recall), blind.labelled, "无"],
+        ["盲标：Cohen's kappa", _fmt(blind.kappa, plain=True), blind.labelled, "0.6"],
+    ]
+    failed = calibration.failed_calls(records)
+    notes = ["个数一列：检出率是送判的改动条数，一致率是重判的回答数，盲标是标注了 y 或 n 的陈述数。",
+             f"失败而未计入的判定：改动数字 {failed['number']} 次，改动引用 {failed['citation']} 次，"
+             f"重判 {failed['repeat']} 次。"]
+    if sheet is not None:
+        notes.append(f"盲标表里没有填 y 或 n 的条目 {blind.unlabelled} 条，未计入。")
+    return ["## 判官校准", _table(["项", "数值", "个数", "方案的门槛"], rows), *notes]
 
 
 def _status_blocks(turns, everything: Sequence[dict]) -> list[str]:
@@ -457,7 +480,7 @@ def build_report(run_dir, *, questions: Mapping[str, Question] | None = None, ca
             blocks += _category_section(found, turns, judgments, questions)
     if cases and turns:
         blocks += _behavior_blocks(turns, judgments, cases, [Path(b) for b in baselines])
-    blocks += _calibration_blocks(run_dir)
+    blocks += _calibration_blocks(run_dir, turns, judgments)
     blocks += _status_blocks(turns, everything)
     return "\n\n".join(blocks) + "\n"
 

@@ -8,15 +8,14 @@ _NO_GLOBALS = tuple(check.name for check in checks.GLOBAL_CHECKS)
 _ids = iter(range(10**6))
 
 
-def _write(path, turns=(), judgments=(), retrieval=(), meta=None, calibration=None):
+def _write(path, turns=(), judgments=(), retrieval=(), meta=None):
     path.mkdir(parents=True, exist_ok=True)
     for name, records in (("turns", turns), ("judgments", judgments), ("retrieval", retrieval)):
         if records:
             lines = (json.dumps(record, ensure_ascii=False) for record in records)
             (path / f"{name}.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    for name, value in (("run", meta), ("calibration", calibration)):
-        if value is not None:
-            (path / f"{name}.json").write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8")
+    if meta is not None:
+        (path / "run.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
     return path
 
 
@@ -102,8 +101,7 @@ def test_benchmark_report_puts_each_number_in_its_own_row_and_section(tmp_path):
         _record("E", "product", [50, 51, 52]),
     ]
     run = _write(tmp_path / "run", [a, b, c, d, f, n, *n2, failed], judgments, retrieval=retrieval,
-                 meta={"suite": "benchmark", "commit": "abc", "defect": None},
-                 calibration={"kappa": 0.75, "nested": {"agreement": 0.5}})
+                 meta={"suite": "benchmark", "commit": "abc", "defect": None, "nested": {"agreement": 0.5}})
 
     report = build_report(run, questions=questions)
 

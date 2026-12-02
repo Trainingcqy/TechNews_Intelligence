@@ -17,7 +17,7 @@ from eval.calibration import (
     sample_perturbations,
     write_sheet,
 )
-from eval.judge import Reply, Statement, split_statements
+from eval.judge import Reply, Statement, cited_reports, split_statements
 from eval.records import read_jsonl
 from eval.stats import cohen_kappa
 
@@ -49,9 +49,12 @@ FIRST = _support((True, True), (True, True), (True, True), (True, False))
 def _input(turn, key, output):
     """What a judgment records of its request, as far as the selection of judgments reads it."""
     if key == "support":
-        return {"statements": [{"index": s.index, "text": s.text} for s in split_statements(turn["text"])]}
+        statements = split_statements(turn["text"])
+        cited = cited_reports(turn, statements)
+        return {"statements": [{"index": s.index, "text": s.text, "cites": cited[s.index]} for s in statements]}
     if key == "recheck" and output is not None:
-        return {"statements": [item["index"] for item in output["statements"]]}
+        # The first rounds of these tests list no missing part.
+        return {"statements": [{"index": item["index"], "missing": []} for item in output["statements"]]}
     return {}
 
 
@@ -242,7 +245,7 @@ def test_runs_write_records_and_redo_only_failed_calls(tmp_path):
     assert len(fake.calls) == 4 and all("[3]" in material for _, material in fake.calls)
     assert perturb_run(tmp_path, workers=1, call=FakeJudge()) == {"ok": 0, "failed": 0}
 
-    recheck = "Statement 3: 丁卖出 120 台。[1]\n\nReports"
+    recheck = "Statement 3: 丁卖出 120 台。[1]\nNot found:"
     assert repeat_run(tmp_path, workers=1, call=FakeJudge(fail=(recheck,))) == {"ok": 2, "failed": 2}
     fake = FakeJudge()
     assert repeat_run(tmp_path, workers=1, call=fake) == {"ok": 2, "failed": 0}

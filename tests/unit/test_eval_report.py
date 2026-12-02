@@ -2,7 +2,7 @@ import json
 
 from eval import checks
 from eval.cases import Ask, Case, Check
-from eval.judge import split_statements
+from eval.judge import cited_reports, split_statements
 from eval.report import build_report, compare_runs, write_report
 
 _NO_GLOBALS = tuple(check.name for check in checks.GLOBAL_CHECKS)
@@ -24,22 +24,26 @@ def _turn(case, *, rep=0, turn=0, status="answered", text="", sources=(), eviden
           tokens=100):
     return {"case": case, "rep": rep, "turn": turn, "question": "q", "request_id": f"r{next(_ids)}", "status": status,
             "text": text, "sources": list(sources), "evidence": list(evidence), "brief": "brief", "degraded": False,
-            "searches": list(searches), "latency_ms": latency, "token_usage": {"total_tokens": tokens}}
+            "searches": list(searches), "latency_ms": latency, "token_usage": {"total_tokens": tokens},
+            "citations": {"cited": {"E1": 1}}}
 
 
 def _input(turn, key, output):
     """What a judgment records of its request, as far as the selection of judgments reads it."""
     if key == "support":
-        return {"statements": [{"index": s.index, "text": s.text} for s in split_statements(turn["text"])]}
+        statements = split_statements(turn["text"])
+        cited = cited_reports(turn, statements)
+        return {"statements": [{"index": s.index, "text": s.text, "cites": cited[s.index]} for s in statements]}
     if key == "recheck" and output is not None:
-        return {"statements": [item["index"] for item in output["statements"]]}
+        # The first rounds of these tests list no missing part.
+        return {"statements": [{"index": item["index"], "missing": []} for item in output["statements"]]}
     return {}
 
 
-def _judgment(turn, key, output, cost=None, kind="support"):
+def _judgment(turn, key, output, cost=None, kind="support", judged=None):
     return {"kind": kind, "case": turn["case"], "rep": turn["rep"], "turn": turn["turn"],
-            "request_id": turn["request_id"], "key": key, "input": _input(turn, key, output), "output": output,
-            "error": None, "cost_usd": cost}
+            "request_id": turn["request_id"], "key": key, "input": judged or _input(turn, key, output),
+            "output": output, "error": None, "cost_usd": cost}
 
 
 def _row(report, label):
@@ -102,7 +106,8 @@ def test_benchmark_report_puts_each_number_in_its_own_row_and_section(tmp_path):
     failed = _turn("B", rep=1, status="error", latency=None, tokens=None)
     judgments = [
         _judgment(a, "support", {"statements": [{"index": 0, "factual": True, "supported": True}]}, cost=0.5),
-        _judgment(a, "facts", {"facts": [{"index": 0, "stated": True}], "forbidden": []}, cost=0.25, kind="facts"),
+        _judgment(a, "facts", {"facts": [{"index": 0, "stated": True}], "forbidden": []}, cost=0.25, kind="facts",
+                  judged={"facts": ["f"], "forbidden": []}),
     ]
     retrieval = [
         _record("A", "product", [10, 11], [_pooled(10, text_score=1.0, semantic_score=1.0)]),
@@ -294,6 +299,10 @@ def test_compare_runs_takes_second_minus_first(tmp_path):
     assert _row(compared, "通过率")[1:4] == ["75.0%", "100.0%", "+33.3%"]
     assert "| X | 0 / 1 | 1 / 1 |" in compared and "| U | 2 / 2 | 1 / 1 |" in compared
     assert "| Y |" not in _section(compared, "### 通过次数变化的场景")
+    assert "差值是各题差值的平均" in compared
+
+    nothing = compare_runs(_write(tmp_path / "e1"), _write(tmp_path / "e2"), questions=questions, cases=cases)
+    assert nothing.endswith("差值为第二次减第一次。\n\n没有可比较的记录。\n")
 
 
 def test_compare_runs_pairs_retrieval_records_of_the_same_config(tmp_path):

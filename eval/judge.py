@@ -111,8 +111,12 @@ def split_brief(brief: str) -> dict[str, str]:
     return entries
 
 
-def _needs_recheck(support_output: Mapping[str, Any]) -> list[int]:
-    return [item["index"] for item in support_output["statements"] if item["factual"] and not item["supported"]]
+def open_parts(cited: Mapping[int, Sequence[str]], first: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """What the first round of support leaves for the second: each statement whose news facts it did not all find
+    in the reports the statement cites, with the parts it did not find. A statement that cites no report had nothing
+    to be compared with, so every news fact of it is open and no part is listed."""
+    return [{"index": item["index"], "missing": list(item["missing"]) if cited[item["index"]] else []}
+            for item in first["statements"] if item["factual"] and not item["supported"]]
 
 
 def classify(statements: list[Statement], support_output: Mapping[str, Any],
@@ -192,7 +196,7 @@ SCHEMAS = {
     }))}),
     "recheck": _object({"statements": _list_of(_object({
         "index": _INDEX,
-        "found": {"type": "boolean", "description": "Whether all of its news facts are in the reports"},
+        "found": {"type": "boolean", "description": "Whether everything listed under it is in the reports"},
         "reports": {**_list_of(_STRING), "description": "The ids of the supporting reports, such as E3"},
         "evidence": {"type": "string", "description": "The supporting sentences of the reports, or empty"},
     }))}),
@@ -254,15 +258,26 @@ def _tail(text: str) -> str:
     return text.strip()[-500:]
 
 
-def _statement_lines(statements: list[Statement], cited: Mapping[int, list[str]] | None) -> str:
+def _statement_lines(statements: list[Statement], cited: Mapping[int, Sequence[str]]) -> str:
     blocks = []
     for statement in statements:
         block = f"Statement {statement.index}: {statement.text}"
         if statement.header is not None:
             block += f"\nTable header: {statement.header}"
-        if cited is not None:
-            block += f"\nCited reports: {', '.join(cited[statement.index]) or 'none'}"
-        blocks.append(block)
+        blocks.append(block + f"\nCited reports: {', '.join(cited[statement.index]) or 'none'}")
+    return "\n\n".join(blocks)
+
+
+def _open_lines(statements: list[Statement], pending: list[dict[str, Any]]) -> str:
+    by_index = {statement.index: statement for statement in statements}
+    blocks = []
+    for item in pending:
+        statement = by_index[item["index"]]
+        block = f"Statement {statement.index}: {statement.text}"
+        if statement.header is not None:
+            block += f"\nTable header: {statement.header}"
+        parts = item["missing"] or ["every news fact of the statement"]
+        blocks.append(block + "\nNot found:\n" + "\n".join(f"- {part}" for part in parts))
     return "\n\n".join(blocks)
 
 
@@ -297,15 +312,27 @@ def support_request(statements: list[Statement], cited: Mapping[int, list[str]],
     return Request(judged, material, {"statements": [s.index for s in statements]})
 
 
-def recheck_request(statements: list[Statement], first: Mapping[str, Any],
+def recheck_request(statements: list[Statement], cited: Mapping[int, Sequence[str]], first: Mapping[str, Any],
                     entries: Mapping[str, str]) -> Request | None:
-    """The second round of support against every brief entry; None when the first round sends nothing there."""
-    pending = _needs_recheck(first)
+    """The second round of support: whether what the first round did not find in the cited reports is in any brief
+    entry. None when the first round sends nothing there."""
+    pending = open_parts(cited, first)
     if not pending:
         return None
-    material = _material(_statement_lines([s for s in statements if s.index in pending], None),
-                         list(entries.values()))
-    return Request({"statements": pending}, material, {"statements": pending})
+    material = _material(_open_lines(statements, pending), list(entries.values()))
+    return Request({"statements": pending}, material, {"statements": [item["index"] for item in pending]})
+
+
+def cited_reports(turn: TurnRecord, statements: Sequence[Statement]) -> dict[int, list[str]]:
+    """The evidence ids each statement cites, by the index of the statement."""
+    ids = evidence_ids(turn)
+    return {statement.index: [ids[n] for n in statement.cites if n in ids] for statement in statements}
+
+
+def facts_input(question: Mapping[str, Any]) -> dict[str, list[str]]:
+    """What a facts judgment of a question judges, as its record keeps it."""
+    return {"facts": [fact["text"] for fact in question.get("facts") or []],
+            "forbidden": list(question.get("forbidden") or [])}
 
 
 def support_rounds(turn: TurnRecord, done: Mapping[tuple[str, str], Mapping[str, Any]],
@@ -318,38 +345,45 @@ def support_rounds(turn: TurnRecord, done: Mapping[tuple[str, str], Mapping[str,
         return
     request_id = turn["request_id"]
     entries = split_brief(turn["brief"])
-    ids = evidence_ids(turn)
-    cited = {s.index: [ids[n] for n in s.cites if n in ids] for s in statements}
+    cited = cited_reports(turn, statements)
     if (request_id, "support") in done:
         first = done[request_id, "support"]["output"]
     else:
         first = judge("support", support_request(statements, cited, entries))
     if first is None or (request_id, "recheck") in done:
         return
-    request = recheck_request(statements, first, entries)
+    request = recheck_request(statements, cited, first, entries)
     if request is not None:
         judge("recheck", request)
 
 
-def current(judgments: Iterable[dict[str, Any]], turns: Sequence[TurnRecord]) -> list[dict[str, Any]]:
-    """The judgments in force for the turns given: current_judgments, less the support rounds that no longer fit.
+def current(judgments: Iterable[dict[str, Any]], turns: Sequence[TurnRecord],
+            questions: Mapping[str, Mapping[str, Any]] | None = None) -> list[dict[str, Any]]:
+    """The judgments in force for the turns given: current_judgments, less those that judged something else than
+    would be sent now.
 
-    A first round fits when it judged the statements that split_statements gives now, and a second round when it
-    judged the statements that the first round in force sends there. Otherwise a changed splitting rule, or a
-    second round left from an earlier first round, would pair verdicts with other statements.
+    A first round of support fits when it judged the statements that split_statements gives now, and a second round
+    when it judged what the first round in force leaves open. A facts judgment fits when it judged the key facts and
+    the forbidden content that its question has now; without `questions` every facts judgment stays. Otherwise a
+    changed splitting rule, a second round left from an earlier first round, or an edited gold would pair verdicts
+    with other content.
     """
     selected = current_judgments(iter(judgments), list(turns))
     texts = {turn["request_id"]: [s.text for s in split_statements(turn["text"])] for turn in turns}
-    pending = {j["request_id"]: _needs_recheck(j["output"]) for j in selected
-               if j["key"] == "support" and j["error"] is None
+    pending = {j["request_id"]: open_parts({s["index"]: s["cites"] for s in j["input"]["statements"]}, j["output"])
+               for j in selected if j["key"] == "support" and j["error"] is None
                and [s["text"] for s in j["input"]["statements"]] == texts[j["request_id"]]}
 
     def fits(judgment: dict[str, Any]) -> bool:
-        if judgment["error"] is not None or judgment["key"] not in ("support", "recheck"):
+        if judgment["error"] is not None:
             return True
         if judgment["key"] == "support":
             return judgment["request_id"] in pending
-        return judgment["input"]["statements"] == pending.get(judgment["request_id"])
+        if judgment["key"] == "recheck":
+            return judgment["input"]["statements"] == pending.get(judgment["request_id"])
+        if judgment["key"] == "facts" and questions is not None and judgment["case"] in questions:
+            return judgment["input"] == facts_input(questions[judgment["case"]])
+        return True
 
     return [judgment for judgment in selected if fits(judgment)]
 
@@ -361,7 +395,8 @@ def judge_run(run_dir: str | Path, *, questions: Mapping[str, dict] | None = Non
     run_dir = Path(run_dir)
     out = run_dir / "judgments.jsonl"
     turns = list(read_jsonl(run_dir / "turns.jsonl"))
-    done = {(j["request_id"], j["key"]): j for j in current(read_jsonl(out), turns) if j["error"] is None}
+    done = {(j["request_id"], j["key"]): j for j in current(read_jsonl(out), turns, questions)
+            if j["error"] is None}
     lock = threading.Lock()
     counts = {"ok": 0, "failed": 0}
 
@@ -389,12 +424,11 @@ def judge_run(run_dir: str | Path, *, questions: Mapping[str, dict] | None = Non
                                                               request.expected))
 
     def facts(turn: TurnRecord, question: dict) -> None:
-        key_facts = [fact["text"] for fact in question.get("facts") or []]
-        forbidden = list(question.get("forbidden") or [])
-        material = (f"Answer:\n\n{turn['text']}\n\nKey facts:\n\n{_numbered('Key fact', key_facts)}\n\n"
-                    f"Content that must not appear:\n\n{_numbered('Content', forbidden)}")
-        judge("facts", turn, "facts", {"facts": key_facts, "forbidden": forbidden}, material,
-              {"facts": list(range(len(key_facts))), "forbidden": list(range(len(forbidden)))})
+        judged = facts_input(question)
+        material = (f"Answer:\n\n{turn['text']}\n\nKey facts:\n\n{_numbered('Key fact', judged['facts'])}\n\n"
+                    f"Content that must not appear:\n\n{_numbered('Content', judged['forbidden'])}")
+        judge("facts", turn, "facts", judged, material,
+              {name: list(range(len(items))) for name, items in judged.items()})
 
     def rubric(turn: TurnRecord, name: str, question: str) -> None:
         judge("rubric", turn, f"rubric:{name}", {"question": question},

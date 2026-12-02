@@ -14,7 +14,7 @@ from typing import Any
 
 from eval.cases import Case
 from eval.checks import Result, evaluate, repetition_passed, with_rubrics
-from eval.judge import classify, split_statements
+from eval.judge import cited_reports, classify, split_statements
 from eval.records import Judgment, TurnRecord
 from eval.retrieval import miss_stage, query_searches
 from eval.stats import Metric
@@ -135,7 +135,11 @@ def benchmark_metrics(turns: Sequence[TurnRecord], judgments: Sequence[Judgment]
             factual = sum(counts[v] for v in FACTUAL)
             add("support_rate", qid, counts["supported"], factual)
             add("unsupported_answers", qid, int(counts["unsupported"] > 0), 1)
-            add("miscited_rate", qid, counts["miscited"], factual)
+            # A miscited statement is in the reports but not in those it cites: it cites none, or the wrong ones.
+            cited = cited_reports(turn, split_statements(turn["text"]))
+            wrong = sum(verdict == "miscited" and bool(cited[i]) for i, verdict in enumerate(found))
+            add("uncited_rate", qid, counts["miscited"] - wrong, factual)
+            add("wrong_citation_rate", qid, wrong, factual)
         facts = outputs.get((turn["request_id"], "facts"))
         if question.get("facts") and facts is not None:
             stated = _stated(facts["facts"])

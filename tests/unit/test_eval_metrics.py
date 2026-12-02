@@ -23,7 +23,7 @@ def _turn(case, *, status="answered", text="", sources=(), evidence=(), brief="b
           searches=()):
     return {"case": case, "rep": rep, "turn": 0, "question": "q", "request_id": f"r{next(_ids)}", "status": status,
             "text": text, "sources": list(sources), "evidence": list(evidence), "brief": brief, "degraded": degraded,
-            "searches": list(searches)}
+            "searches": list(searches), "citations": {"cited": {"E1": 1}}}
 
 
 def _source(n, story_id, published_at="2026-11-15"):
@@ -67,7 +67,7 @@ def test_support_metrics_count_valid_judged_runs_with_sources():
     questions = {"p": {"category": "period", "window": {"start": "2026-11-01", "end": "2026-11-30"}}}
     turns, judgments = [], []
     src = [_source(1, 1)]
-    mixed = _turn("p", text="A [1]。B。C [1]。D [1]。E [1]。", sources=src)
+    mixed = _turn("p", text="A [1]。B。C [1]。D [1]。E。", sources=src)  # the last statement cites nothing
     miscited = _turn("p", text="A [1]。", sources=src)
     judgments = [_judgment(mixed, "support", _support((True, True), (False, False), (True, False), (True, False),
                                                       (True, False))),
@@ -85,7 +85,9 @@ def test_support_metrics_count_valid_judged_runs_with_sources():
     metrics = benchmark_metrics(turns, judgments, questions)
     assert metrics["support_rate"] == {"p": [(1, 4), (0, 1), (0, 0)]}
     assert metrics["unsupported_answers"] == {"p": [(1, 1), (0, 1), (0, 1)]}
-    assert metrics["miscited_rate"] == {"p": [(2, 4), (1, 1), (0, 0)]}
+    # Statements found in other reports than they cite: those that cite none, and those that cite the wrong ones.
+    assert metrics["uncited_rate"] == {"p": [(1, 4), (0, 1), (0, 0)]}
+    assert metrics["wrong_citation_rate"] == {"p": [(1, 4), (1, 1), (0, 0)]}
 
 
 def test_fact_recall_needs_question_facts_and_a_judgment():

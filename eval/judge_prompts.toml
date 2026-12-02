@@ -18,11 +18,11 @@ Rely only on the report text given here, not on what you know: content the repor
 
 [recheck]
 instructions = '''
-The statements below come from an answer written by a news question-answering assistant. They could not be found in the reports they cite. Below is every report the assistant had when it wrote the answer.
+The statements below come from an answer written by a news question-answering assistant. An earlier check compared each statement with the reports it cites, and under each statement is what that check did not find there. For a statement that cites no report, that is every news fact of the statement. Below is every report the assistant had when it wrote the answer.
 
-For each statement, decide whether all of its news facts can be found in these reports; the facts may come from more than one report. When they can, name the reports and quote the sentences that support the statement. When some part appears in none of the reports, answer no.
+For each statement, decide whether everything listed under it can be found in these reports; different parts may come from different reports. When all of it can, name the reports and quote the sentences that support it. When some part appears in none of the reports, or disagrees with them, answer no.
 
-Rely only on the report text given here, not on what you know. The statements are in Chinese and the reports in English, so compare by meaning. Unit conversions and rounded figures count as agreeing.'''
+Rely only on the report text given here, not on what you know: content the reports do not state counts as not found even when it is true. The statements are in Chinese and the reports in English, so compare by meaning. Unit conversions and rounded figures count as agreeing. A part about who said something or which outlet reported it is found only in a report that agrees on that speaker or outlet.'''
 
 [facts]
 instructions = '''

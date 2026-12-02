@@ -1,4 +1,5 @@
 import json
+import re
 import subprocess
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -219,6 +220,13 @@ def _write(path, records):
     path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records), encoding="utf-8")
 
 
+def _judged(turn: dict) -> list[dict]:
+    """The statements of a turn as a first round records them."""
+    statements = split_statements(turn["text"])
+    cited = judge.cited_reports(turn, statements)
+    return [{"index": s.index, "text": s.text, "header": s.header, "cites": cited[s.index]} for s in statements]
+
+
 class FakeJudge:
     def __init__(self, support=None, indices=None):
         self.calls = []
@@ -231,7 +239,8 @@ class FakeJudge:
         if kind == "support":
             output = self.support
         elif kind == "recheck":
-            output = {"statements": [{"index": 1, "found": True, "reports": ["E2"], "evidence": "b"}]}
+            output = {"statements": [{"index": int(i), "found": True, "reports": ["E2"], "evidence": "b"}
+                                     for i in re.findall(r"^Statement (\d+):", material, re.M)]}
         elif kind == "facts":
             output = {"facts": [{"index": i, "stated": True, "quote": ""} for i in self.indices or [0]],
                       "forbidden": []}
@@ -242,7 +251,11 @@ class FakeJudge:
 
 def test_first_round_decides_recheck(tmp_path):
     _write(tmp_path / "turns.jsonl", [_turn("fact-01"), _turn("fact-02")])
-    fake = FakeJudge()
+    # Statement 1 cites a report that lacks two parts; statement 2 states news facts and cites nothing.
+    support = _first((True, True), (True, False), (True, False))
+    support["statements"][1]["missing"] = ["乙下降", "下降的原因"]
+    support["statements"][2]["missing"] = ["The statement cites no report."]
+    fake = FakeJudge(support=support)
 
     counts = judge_run(tmp_path, questions={"fact-01": {}}, workers=1, call=fake)
 
@@ -250,10 +263,15 @@ def test_first_round_decides_recheck(tmp_path):
     (_, first), (_, second) = fake.calls
     row = "Statement 1: | 乙 | 下降[1] |\nTable header: | 项目 | 变化 |\n"
     assert "Statement 0: 甲上涨 5%。[1]\nCited reports: E1\n" in first and row + "Cited reports: E1\n" in first
+    assert "Statement 2: 以上是概况。\nCited reports: none\n" in first
     assert "[E1] Title: A" in first and "[E2]" not in first
-    assert row + "\nReports:" in second and "Statement 0" not in second and "[E2] Title: B" in second
+    # The second round is asked about what the first did not find, against every report.
+    assert row + "Not found:\n- 乙下降\n- 下降的原因\n\n" in second
+    assert "Statement 2: 以上是概况。\nNot found:\n- every news fact of the statement\n\nReports:" in second
+    assert "Statement 0" not in second and "Cited reports" not in second and "[E2] Title: B" in second
     records = list(read_jsonl(tmp_path / "judgments.jsonl"))
-    assert [(r["kind"], r["key"], r["input"].get("statements")) for r in records][1] == ("support", "recheck", [1])
+    assert [(r["kind"], r["key"], r["input"].get("statements")) for r in records][1] == (
+        "support", "recheck", [{"index": 1, "missing": ["乙下降", "下降的原因"]}, {"index": 2, "missing": []}])
     fake = FakeJudge()
     judge_run(tmp_path, questions={"fact-01": {}}, workers=1, call=fake)
     assert fake.calls == []
@@ -273,13 +291,14 @@ def test_resume_skips_finished_judgments(tmp_path):
         _turn("fact-01", rep=3, degraded=True),
         _turn("fact-01", rep=4, status="stopped"),
     ])
-    statements = [{"index": s.index, "text": s.text} for s in split_statements(_turn("fact-01")["text"])]
     support = {"case": "fact-01", "rep": 0, "turn": 0, "request_id": "fact-01/0/0", "key": "support", "error": None,
-               "input": {"statements": statements}, "output": _first((True, True), (True, False), (False, False))}
+               "input": {"statements": _judged(_turn("fact-01"))},
+               "output": _first((True, True), (True, False), (False, False))}
+    facts = {"facts": ["甲上涨 5%"], "forbidden": []}
     _write(tmp_path / "judgments.jsonl", [
         support,
-        {**support, "rep": 1, "request_id": "fact-01/1/0", "key": "facts", "output": {}},
-        {**support, "key": "facts", "error": "timeout", "output": None},
+        {**support, "rep": 1, "request_id": "fact-01/1/0", "key": "facts", "input": facts, "output": {}},
+        {**support, "key": "facts", "input": facts, "error": "timeout", "output": None},
         {**support, "rep": 1, "request_id": "replaced"},
     ])
     fake = FakeJudge()
@@ -287,35 +306,69 @@ def test_resume_skips_finished_judgments(tmp_path):
     judge_run(tmp_path, questions={"fact-01": question}, workers=1, call=fake)
 
     assert sorted(kind for kind, _ in fake.calls) == ["facts", "recheck", "recheck", "support"]
-    _write(tmp_path / "judgments.jsonl", [support, {**support, "key": "recheck", "input": {"statements": [1]}}])
+    second = {**support, "key": "recheck", "input": {"statements": [{"index": 1, "missing": []}]}}
+    _write(tmp_path / "judgments.jsonl", [support, second])
     fake = FakeJudge()
     judge_run(tmp_path, questions={"fact-01": question}, workers=1, call=fake)
     assert sorted(kind for kind, _ in fake.calls) == ["facts", "facts", "recheck", "support"]
 
 
-def test_current_drops_support_rounds_that_no_longer_fit():
+def test_current_drops_judgments_of_something_else_than_would_be_sent_now():
     a, b = _turn("fact-01"), _turn("fact-02")
-    statements = [{"index": s.index, "text": s.text} for s in split_statements(a["text"])]
+    statements = _judged(a)
     first = _first((True, True), (True, False), (False, False))  # statement 1 goes to the second round
+    first["statements"][1]["missing"] = ["乙下降"]
+    asked = {"statements": [{"index": 1, "missing": ["乙下降"]}]}
 
     def record(turn, key, judged, output=first, error=None):
-        return {"request_id": turn["request_id"], "key": key, "input": judged, "output": output, "error": error}
+        return {"case": turn["case"], "request_id": turn["request_id"], "key": key, "input": judged,
+                "output": output, "error": error}
 
-    fitting = [record(a, "support", {"statements": statements}), record(a, "recheck", {"statements": [1]}),
+    fitting = [record(a, "support", {"statements": statements}), record(a, "recheck", asked),
                record(a, "facts", {})]
     assert current(fitting, [a, b]) == fitting
     # The first round judged other statements than the splitter gives now: it goes, and its second round with it.
-    other = [{"index": 0, "text": "甲上涨 5%。"}, *statements[1:]]
-    stale = [record(b, "support", {"statements": other}), record(b, "recheck", {"statements": [1]}),
-             record(b, "facts", {})]
+    other = [{**statements[0], "text": "甲上涨 5%。"}, *statements[1:]]
+    stale = [record(b, "support", {"statements": other}), record(b, "recheck", asked), record(b, "facts", {})]
     assert current(stale, [a, b]) == stale[2:]
-    # A second round for other statements than the first round sends there goes alone.
-    leftover = [fitting[0], record(a, "recheck", {"statements": [0, 1]})]
-    assert current(leftover, [a, b]) == fitting[:1]
+    # A second round asked about something else than the first round leaves open goes alone: other statements,
+    # other parts, or the statements without their parts as an earlier version asked.
+    for left in ([{"index": 0, "missing": []}, *asked["statements"]], [{"index": 1, "missing": ["乙"]}], [1]):
+        assert current([fitting[0], record(a, "recheck", {"statements": left})], [a, b]) == fitting[:1]
+    # A statement that cites no report is open as a whole, whatever the first round wrote about it.
+    uncited = _first((True, True), (True, True), (True, False))
+    uncited["statements"][2]["missing"] = ["The statement cites no report."]
+    whole = [record(a, "support", {"statements": statements}, output=uncited),
+             record(a, "recheck", {"statements": [{"index": 2, "missing": []}]})]
+    assert current(whole, [a, b]) == whole
     # A failed judgment pairs nothing with anything and stays.
     failed = [record(a, "support", {"statements": statements}, output=None, error="timeout"),
               record(b, "support", {"statements": other}, output=None, error="timeout")]
     assert current(failed, [a, b]) == failed
+    # A facts judgment made on other key facts or forbidden content than the question has now goes.
+    question = {"facts": [{"text": "甲上涨 5%"}], "forbidden": ["乙上涨"]}
+    kept = record(a, "facts", {"facts": ["甲上涨 5%"], "forbidden": ["乙上涨"]})
+    edited = [record(b, "facts", {"facts": ["11 月 23 日，甲上涨 5%"], "forbidden": ["乙上涨"]}),
+              record(_turn("fact-03"), "facts", {"facts": ["甲上涨 5%"], "forbidden": []})]
+    turns = [a, b, _turn("fact-03")]
+    assert current([kept, *edited], turns, dict.fromkeys(("fact-01", "fact-02", "fact-03"), question)) == [kept]
+    assert current([kept, *edited], turns, {"fact-01": question}) == [kept, *edited]
+    assert current([kept, *edited], turns) == [kept, *edited]
+
+
+def test_facts_are_judged_again_after_the_gold_changed(tmp_path):
+    _write(tmp_path / "turns.jsonl", [_turn("event-01", sources=[])])
+    judge_run(tmp_path, questions={"event-01": {"facts": [{"text": "11 月 23 日，甲上涨 5%"}]}}, call=FakeJudge())
+    edited = {"event-01": {"facts": [{"text": "甲上涨 5%"}]}}
+    fake = FakeJudge()
+
+    judge_run(tmp_path, questions=edited, call=fake)
+
+    ((kind, material),) = fake.calls
+    assert kind == "facts" and "Key fact 0: 甲上涨 5%\n" in material
+    fake = FakeJudge()
+    judge_run(tmp_path, questions=edited, call=fake)
+    assert fake.calls == []
 
 
 def test_a_support_judgment_on_other_statements_is_made_again(tmp_path):
@@ -323,7 +376,8 @@ def test_a_support_judgment_on_other_statements_is_made_again(tmp_path):
     _write(tmp_path / "turns.jsonl", [turn])
     _write(tmp_path / "judgments.jsonl", [
         {"case": "fact-01", "rep": 0, "turn": 0, "request_id": turn["request_id"], "key": "support", "error": None,
-         "input": {"statements": [{"index": 0, "text": "按另一种规则切出的陈述"}]}, "output": _first((True, True))}])
+         "input": {"statements": [{"index": 0, "text": "按另一种规则切出的陈述", "header": None, "cites": ["E1"]}]},
+         "output": _first((True, True))}])
     fake = FakeJudge()
 
     judge_run(tmp_path, questions={"fact-01": {}}, workers=1, call=fake)

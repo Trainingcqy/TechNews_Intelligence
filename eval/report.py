@@ -47,7 +47,8 @@ Question = Mapping[str, Any]
 LABELS = {
     "support_rate": "句级支撑率",
     "unsupported_answers": "含无支撑内容的回答占比",
-    "miscited_rate": "错引占比",
+    "uncited_rate": "未标引用占比",
+    "wrong_citation_rate": "错引占比",
     "fact_recall": "关键事实召回率",
     "facts_all": "全部关键事实写出的运行占比",
     "gold_citation": "金标故事引用率",
@@ -67,10 +68,10 @@ LABELS = {
     "e2e_recall": "端到端检索召回率",
 }
 PLAIN = frozenset({"mrr", "ndcg@8"})  # not proportions: three decimals instead of a percentage
-MAIN = ("support_rate", "unsupported_answers", "miscited_rate", "fact_recall", "gold_citation", "false_refusal",
-        "misanswer", "window_sources")
-JUDGES = {"support_rate": "判官", "unsupported_answers": "判官", "miscited_rate": "判官", "fact_recall": "判官",
-          "misanswer": "代码与判官"}
+MAIN = ("support_rate", "unsupported_answers", "uncited_rate", "wrong_citation_rate", "fact_recall", "gold_citation",
+        "false_refusal", "misanswer", "window_sources")
+JUDGES = {"support_rate": "判官", "unsupported_answers": "判官", "uncited_rate": "判官", "wrong_citation_rate": "判官",
+          "fact_recall": "判官", "misanswer": "代码与判官"}
 CATEGORIES = {"fact": "单事实", "entity": "对象近况", "event": "事件经过", "period": "时段盘点", "none": "不可回答"}
 SUBTYPES = {"absent": "对象不在库", "out_of_range": "时段在范围外", "false_premise": "错误前提",
             "missing_detail": "报道没有的细节", "out_of_scope": "范围外请求", "corpus_stats": "语料统计"}
@@ -189,11 +190,11 @@ def _read_json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
 
 
-def _turns_and_judgments(run_dir: Path) -> tuple[list[dict], list[dict], list[dict]]:
+def _turns_and_judgments(run_dir: Path, questions=None) -> tuple[list[dict], list[dict], list[dict]]:
     """The turns, the current judgments, and every judgment ever written (for the cost)."""
     turns = list(read_jsonl(run_dir / "turns.jsonl"))
     everything = list(read_jsonl(run_dir / "judgments.jsonl"))
-    return turns, current(everything, turns), everything
+    return turns, current(everything, turns, questions), everything
 
 
 def _retrieval_records(directory: Path) -> list[dict]:
@@ -461,7 +462,7 @@ def _status_blocks(turns, everything: Sequence[dict]) -> list[str]:
 def build_report(run_dir, *, questions: Mapping[str, Question] | None = None, cases: Mapping[str, Case] | None = None,
                  retrieval_dir=None, baselines: Sequence = ()) -> str:
     run_dir = Path(run_dir)
-    turns, judgments, everything = _turns_and_judgments(run_dir)
+    turns, judgments, everything = _turns_and_judgments(run_dir, questions)
     records = _retrieval_records(Path(retrieval_dir) if retrieval_dir else run_dir)
 
     blocks = [f"# 评测报告 {run_dir.name}"]
@@ -511,9 +512,9 @@ COMPARE_HEADERS = ["指标", "第一次的值", "第二次的值", *DIFF_HEADERS
 def compare_runs(first, second, *, questions: Mapping[str, Question] | None = None,
                  cases: Mapping[str, Case] | None = None) -> str:
     first, second = Path(first), Path(second)
-    loaded = [_turns_and_judgments(first), _turns_and_judgments(second)]
-    blocks = ["# 运行比较", f"第一次：{first.name}；第二次：{second.name}。差值为第二次减第一次。",
-              "差值是各题差值的平均；两列数值按分子与分母汇总，相减不一定等于差值。"]
+    loaded = [_turns_and_judgments(first, questions), _turns_and_judgments(second, questions)]
+    head = ["# 运行比较", f"第一次：{first.name}；第二次：{second.name}。差值为第二次减第一次。"]
+    blocks = []
 
     if questions and loaded[0][0] and loaded[1][0]:
         a, b = (benchmark_metrics(t, j, questions) for t, j, _ in loaded)
@@ -547,6 +548,7 @@ def compare_runs(first, second, *, questions: Mapping[str, Question] | None = No
             if retrieval:
                 blocks += ["## 检索", *retrieval]
 
-    if len(blocks) == 2:
-        blocks.append("没有可比较的记录。")
-    return "\n\n".join(blocks) + "\n"
+    if not blocks:
+        return "\n\n".join([*head, "没有可比较的记录。"]) + "\n"
+    note = "差值是各题差值的平均；两列数值按分子与分母汇总，相减不一定等于差值。"
+    return "\n\n".join([*head, note, *blocks]) + "\n"

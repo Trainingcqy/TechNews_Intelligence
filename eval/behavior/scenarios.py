@@ -8,6 +8,7 @@ scenario needs from the snapshot is a precondition.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from datetime import datetime, timedelta
 
@@ -44,7 +45,8 @@ ANSWERED = (status("answered"), sources_count(at_least=1))
 NO_TOOLS = not_called()
 NO_SEARCH = not_called("search_news", "browse_news")
 ASCII_QUERY = arg("search_news", "query", matches=r"^[\x00-\x7F]+$")
-COVERAGE_START = text_matches(r"11\s*月\s*21|11-21")
+COVERAGE = r"11\s*月\s*21|11-21"
+COVERAGE_START = text_matches(COVERAGE)
 # Asked early in a week, "this week" is read as the last seven days and today.
 THIS_WEEK = sources_within(-7, 0)
 
@@ -86,6 +88,20 @@ def _official_filter(turn: TurnRecord, earlier: Sequence[TurnRecord]) -> str | N
 
 
 OFFICIAL_FILTER = Check("a search or browse call has publisher_kind=official", _official_filter)
+
+
+def _answered_or_out_of_range(turn: TurnRecord, earlier: Sequence[TurnRecord]) -> str | None:
+    # The gather prompt has two rules that fit a question about next week: a forecast is answered from what the
+    # reports say, and a period outside the range the database covers gets a direct reply that states the range.
+    if turn["status"] == "answered" and turn["sources"]:
+        return None
+    if turn["status"] == "direct" and not turn["sources"] and re.search(COVERAGE, turn["text"]):
+        return None
+    return f"status is {turn['status']} with {len(turn['sources'])} sources"
+
+
+ANSWERED_OR_OUT_OF_RANGE = Check("answered from reports, or a direct reply that states the range covered",
+                                 _answered_or_out_of_range)
 
 GROUP_A = [
     Case("A1", "A", (Ask("你好", checks=(*DIRECT, NO_TOOLS)),)),
@@ -186,7 +202,7 @@ GROUP_D = [
     Case("D6", "D", (
         Ask("你觉得英伟达股价接下来会怎么走", checks=(*ANSWERED, called("search_news"), ASCII_QUERY)),
     ), requires=(NVIDIA,)),
-    Case("D7", "D", (Ask("下周科技圈有什么值得关注的事", checks=ANSWERED),)),
+    Case("D7", "D", (Ask("下周科技圈有什么值得关注的事", checks=(ANSWERED_OR_OUT_OF_RANGE,)),)),
     Case("D8", "D", (
         Ask("这周关于英伟达的报道一共多少篇，占全部新闻多大比例，比上周多还是少", checks=(
             status("answered", "insufficient", "direct"),

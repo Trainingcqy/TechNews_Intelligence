@@ -1,7 +1,7 @@
 """python -m eval <command>. See dev/docs/评测重设计方案.md section 13.
 
-run, retrieval and validate connect to a snapshot database named by --db and refuse any other database; judge, report
-and compare read the records of a run directory only.
+run, retrieval, validate and sheets connect to a snapshot database named by --db and refuse any other database; judge,
+report and compare read the records of a run directory only.
 """
 
 from __future__ import annotations
@@ -123,6 +123,35 @@ def _validate(args: argparse.Namespace) -> int:
     return 1 if problems else 0
 
 
+def _sheets(args: argparse.Namespace) -> int:
+    from common.db import db_cursor
+    from eval import harness, sheets, snapshot
+
+    snapshot.connect(args.db)
+    questions = harness.load_benchmark(QUESTIONS_FILE)[1].values()
+    with db_cursor() as (_, cur):
+        generated = sheets.gold_sheets(questions, sheets.load_articles(cur))
+    out = Path(args.out)
+    paths = {category: out / f"{category}.md" for category in generated}
+    if args.read:
+        for category, path in paths.items():
+            if not path.exists():
+                print(f"{path} is missing")
+                continue
+            for entry, name, before, after in sheets.changes(generated[category], path.read_text(encoding="utf-8")):
+                print(f"{entry}\t{name}\t{before!r} -> {after!r}")
+        return 0
+    existing = [str(path) for path in paths.values() if path.exists()]
+    if existing:
+        # A sheet on disk may hold what a person filled in.
+        raise SystemExit(f"not written, these sheets exist: {', '.join(existing)}")
+    out.mkdir(parents=True, exist_ok=True)
+    for category, path in paths.items():
+        path.write_text(generated[category], encoding="utf-8", newline="\n")
+        print(path)
+    return 0
+
+
 def _judge(args: argparse.Namespace) -> int:
     from eval import judge
 
@@ -181,6 +210,12 @@ def main(argv: list[str] | None = None) -> int:
     validate = commands.add_parser("validate", help="check preconditions and gold on a snapshot; read-only")
     validate.add_argument("--db", required=True)
     validate.set_defaults(handler=_validate)
+
+    sheets = commands.add_parser("sheets", help="write the sheets on which a person confirms the gold; read-only")
+    sheets.add_argument("--db", required=True)
+    sheets.add_argument("--out", required=True, help="the directory of the sheets")
+    sheets.add_argument("--read", action="store_true", help="print what was filled in or changed in the sheets")
+    sheets.set_defaults(handler=_sheets)
 
     judge = commands.add_parser("judge", help="send the turns of a run to the judge")
     judge.add_argument("run")

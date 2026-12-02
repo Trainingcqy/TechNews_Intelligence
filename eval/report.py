@@ -40,7 +40,7 @@ from eval.retrieval import (
     search_counts,
     unjudged_at_8,
 )
-from eval.stats import Estimate, Metric, estimate, paired_difference, quantile
+from eval.stats import Estimate, Metric, estimate, paired_difference, quantile, shared
 
 Question = Mapping[str, Any]
 
@@ -498,7 +498,7 @@ def write_report(run_dir, **kwargs) -> Path:
 def _comparison_rows(first: Mapping[str, Metric], second: Mapping[str, Metric]) -> list[list[str]]:
     rows = []
     for name in _ordered(list(set(first) | set(second))):
-        a, b = first.get(name, {}), second.get(name, {})
+        a, b = shared(first.get(name, {}), second.get(name, {}))
         plain = name in PLAIN
         rows.append([_label(name), _fmt(estimate(a).value, plain), _fmt(estimate(b).value, plain),
                      *_diff_cells(paired_difference(a, b), plain)])
@@ -523,7 +523,7 @@ def compare_runs(first, second, *, questions: Mapping[str, Question] | None = No
     if cases and loaded[0][0] and loaded[1][0]:
         results = [behavior_results(t, j, cases) for t, j, _ in loaded]
         if results[0] or results[1]:
-            metrics = [behavior_metric(r) for r in results]
+            metrics = shared(*(behavior_metric(r) for r in results))
             rate = paired_difference(*metrics)
             row = ["通过率", *(_fmt(estimate(metric).value) for metric in metrics), *_diff_cells(rate)]
             blocks += ["## 行为回归集", _table(COMPARE_HEADERS, [row])]
@@ -549,5 +549,6 @@ def compare_runs(first, second, *, questions: Mapping[str, Question] | None = No
 
     if not blocks:
         return "\n\n".join([*head, "没有可比较的记录。"]) + "\n"
-    note = "差值是各题差值的平均；两列数值按分子与分母汇总，相减不一定等于差值。"
+    note = ("两列数值与差值只取两次运行都有数值的题。差值是各题差值的平均；两列数值按分子与分母汇总，"
+            "相减不一定等于差值。")
     return "\n\n".join([*head, note, *blocks]) + "\n"

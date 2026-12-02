@@ -108,6 +108,13 @@ def _question_values(metric: Metric) -> dict[str, float]:
     return values
 
 
+def shared(a: Metric, b: Metric) -> tuple[Metric, Metric]:
+    """Both metrics on the questions that have a value in each: those a paired difference is taken over. A run of a
+    part of the questions is set against the same part of the other run, not against all of it."""
+    keep = _question_values(a).keys() & _question_values(b).keys()
+    return {q: a[q] for q in a if q in keep}, {q: b[q] for q in b if q in keep}
+
+
 def paired_difference(
     a: Metric, b: Metric, *, samples: int = 2000, seed: int = 0, level: float = 0.95
 ) -> Estimate:

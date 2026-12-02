@@ -301,6 +301,14 @@ def test_compare_runs_takes_second_minus_first(tmp_path):
     assert "| Y |" not in _section(compared, "### 通过次数变化的场景")
     assert "差值是各题差值的平均" in compared
 
+    # A run of a part of the questions is set against the same part of the other run.
+    mixed = _write(tmp_path / "mixed", [_turn("A", status="refused"), _turn("B"), _turn("C")])
+    part = _write(tmp_path / "part", [_turn("A")])
+    assert _row(compare_runs(mixed, part, questions=questions), "误拒率")[1:4] == ["100.0%", "0.0%", "-100.0%"]
+    assert _row(compare_runs(part, mixed, questions=questions), "误拒率")[1:4] == ["0.0%", "100.0%", "+100.0%"]
+    only_x = _write(tmp_path / "b3", _outcome_turns({"X": [True]}))
+    assert _row(compare_runs(first, only_x, cases=cases), "通过率")[1:4] == ["0.0%", "100.0%", "+100.0%"]
+
     nothing = compare_runs(_write(tmp_path / "e1"), _write(tmp_path / "e2"), questions=questions, cases=cases)
     assert nothing.endswith("差值为第二次减第一次。\n\n没有可比较的记录。\n")
 

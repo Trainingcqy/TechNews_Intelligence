@@ -14,12 +14,12 @@ import threading
 import time
 import tomllib
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from eval.cases import Ask, Case
+from eval.parallel import run_all
 from eval.records import Judgment, TurnRecord, append_jsonl, current_judgments, read_jsonl
 
 PROMPTS = tomllib.loads(Path(__file__).with_name("judge_prompts.toml").read_text(encoding="utf-8"))
@@ -420,7 +420,5 @@ def judge_run(run_dir: str | Path, *, questions: Mapping[str, dict] | None = Non
                 if check.rubric is not None and (request_id, f"rubric:{check.name}") not in done:
                     tasks.append(lambda turn=turn, check=check: rubric(turn, check.name, check.rubric))
 
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        for future in [pool.submit(task) for task in tasks]:
-            future.result()
+    run_all(tasks, workers)
     return counts

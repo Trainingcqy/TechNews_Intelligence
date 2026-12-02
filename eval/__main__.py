@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -265,7 +266,13 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(errors="replace")
-    return args.handler(args)
+    try:
+        return args.handler(args)
+    except KeyboardInterrupt:
+        print("interrupted: the records written so far are kept, and running the command again goes on from them; "
+              "run and retrieval take the run to continue with --name", file=sys.stderr, flush=True)
+        # Threads still inside a model call would keep the interpreter from exiting.
+        os._exit(130)
 
 
 if __name__ == "__main__":

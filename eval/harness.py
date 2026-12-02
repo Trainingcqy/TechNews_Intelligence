@@ -18,7 +18,6 @@ import time
 import uuid
 from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -32,6 +31,7 @@ from app.chat_service import model_history_item, user_history_item
 from common import prompt_text
 from common.db import db_cursor
 from eval.cases import Ask, Case, Follow
+from eval.parallel import run_all
 from eval.records import DEGRADED_WARNINGS, FollowRecord, TurnRecord, append_jsonl, read_jsonl
 from eval.snapshot import Snapshot
 
@@ -239,9 +239,7 @@ def run_cases(cases: Sequence[Case], *, snapshot: Snapshot, run_dir: Path, reps:
         _run_unit(case, rep, snapshot=snapshot, models=models, fetch=fetch, story_ids=story_ids, write=write)
 
     path.parent.mkdir(parents=True, exist_ok=True)
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        for future in [pool.submit(run_unit, case, rep) for case, rep in units]:
-            future.result()
+    run_all([lambda case=case, rep=rep: run_unit(case, rep) for case, rep in units], workers)
     return dict(counts)
 
 

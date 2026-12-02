@@ -13,7 +13,6 @@ import re
 import threading
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -35,6 +34,7 @@ from eval.judge import (
     support_rounds,
 )
 from eval.metrics import verdicts
+from eval.parallel import run_all
 from eval.records import CalibrationJudgment, TurnRecord, append_jsonl, read_jsonl
 from eval.stats import cohen_kappa
 
@@ -230,12 +230,6 @@ def _calls(run_dir: Path, turns: Sequence[TurnRecord], call: Callable[..., Reply
     return judge, done, counts
 
 
-def _run_all(tasks: Sequence[Callable[[], Any]], workers: int) -> None:
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        for future in [pool.submit(task) for task in tasks]:
-            future.result()
-
-
 def perturb_run(run_dir: str | Path, *, model: str = "claude-sonnet-5-5", effort: str = "high", workers: int = 4,
                 call: Callable[..., Reply] = call_judge) -> dict[str, int]:
     run_dir = Path(run_dir)
@@ -246,7 +240,7 @@ def perturb_run(run_dir: str | Path, *, model: str = "claude-sonnet-5-5", effort
         key = f"{p.kind}:{p.index}"
         if (p.turn["request_id"], key) not in done:
             tasks.append(lambda p=p, key=key: judge(p.kind, p.turn, key, "support", p.request, p.input))
-    _run_all(tasks, workers)
+    run_all(tasks, workers)
     return counts
 
 
@@ -259,7 +253,7 @@ def repeat_run(run_dir: str | Path, *, model: str = "claude-sonnet-5-5", effort:
     def repeat(turn: TurnRecord) -> None:
         support_rounds(turn, done, lambda key, request: judge("repeat", turn, key, key, request, request.input))
 
-    _run_all([lambda turn=turn: repeat(turn) for turn in repeat_turns(turns, judgments)], workers)
+    run_all([lambda turn=turn: repeat(turn) for turn in repeat_turns(turns, judgments)], workers)
     return counts
 
 

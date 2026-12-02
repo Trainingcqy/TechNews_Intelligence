@@ -512,7 +512,8 @@ def compare_runs(first, second, *, questions: Mapping[str, Question] | None = No
                  cases: Mapping[str, Case] | None = None) -> str:
     first, second = Path(first), Path(second)
     loaded = [_turns_and_judgments(first), _turns_and_judgments(second)]
-    blocks = ["# 运行比较", f"第一次：{first.name}；第二次：{second.name}。差值为第二次减第一次。"]
+    blocks = ["# 运行比较", f"第一次：{first.name}；第二次：{second.name}。差值为第二次减第一次。",
+              "差值是各题差值的平均；两列数值按分子与分母汇总，相减不一定等于差值。"]
 
     if questions and loaded[0][0] and loaded[1][0]:
         a, b = (benchmark_metrics(t, j, questions) for t, j, _ in loaded)

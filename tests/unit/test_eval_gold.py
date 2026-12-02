@@ -172,6 +172,7 @@ def test_body_only_looks_at_every_member_of_every_story_in_the_group():
     (setting(["labels", "10"], "mention"), ["groups[0]"]),
     (setting(["labels"], {}), ["groups[0]"]),
     (setting(["groups"], [[10], [40]]), ["groups[1]"]),
+    (setting(["groups"], []), []),
     (setting(["window", "start"], "2026-12-01"), ["window"]),
     (setting(["window", "end"], "20261130"), ["window.end"]),
     (setting(["window", "start"], 20261117), ["window.start"]),

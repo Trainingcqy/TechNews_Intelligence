@@ -244,6 +244,14 @@ def test_fixed_query_metrics():
     assert e1 == pytest.approx(0.5395, abs=1e-4) and e2 == pytest.approx(0.2019, abs=1e-4)
 
 
+def test_entity_without_gold_groups_is_scored_by_its_labels_only():
+    questions = {"e": {"category": "entity", "groups": [], "labels": {"95": "subject", "96": "mention"}}}
+    m = fixed_query_metrics([rec("e", [96, 95, 1], [P(1, 95, 1)])], questions)
+    assert m["precision@8"] == {"e": [(1, 3)]}
+    assert m["ndcg@8"] == {"e": [(pytest.approx((1 + 2 / math.log2(3)) / (2 + 1 / math.log2(3))), 1)]}
+    assert all(m[name] == {} for name in ("pool_recall", "rerank_recall", "recall@8", "recall@20", "mrr"))
+
+
 def test_channel_breakdown_takes_the_first_pool_report_of_each_group():
     assert channel_breakdown(RECORDS, QUESTIONS) == {
         "semantic": 2, "lexical+exact": 1, "none": 1, "lexical+semantic": 1, "exact": 2,

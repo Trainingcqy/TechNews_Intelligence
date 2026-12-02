@@ -219,9 +219,9 @@ def _window(question: Question) -> tuple[tuple[date, date] | None, list[str]]:
     return (days["start"], days["end"]), []
 
 
-def _groups(question: Question, corpus: Corpus) -> list[str]:
+def _groups(question: Question, corpus: Corpus, *, required: bool = True) -> list[str]:
     groups = question["groups"]
-    found = [] if groups else ["groups is empty"]
+    found = [] if groups or not required else ["groups is empty"]
     for i, group in enumerate(groups):
         if not group:
             found.append(f"groups[{i}] is empty")
@@ -302,7 +302,8 @@ def _fact(question: Question, corpus: Corpus) -> list[str]:
 
 
 def _entity(question: Question, corpus: Corpus) -> list[str]:
-    found = _groups(question, corpus) + _search(question)
+    # An entity with no story that must be mentioned has no group; its labels still score what is cited and returned.
+    found = _groups(question, corpus, required=False) + _search(question)
     labels = question["labels"]
     for key, label in labels.items():
         story = _story_key(key)

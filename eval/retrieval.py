@@ -203,20 +203,22 @@ def fixed_query_metrics(records: Sequence[RetrievalRecord], questions: Mapping[s
     for record in records:
         qid = record["qid"]
         question = questions.get(qid)
-        groups = _groups(question)
-        if not groups:
+        if question is None:
             continue
+        groups = _groups(question)
         category = question["category"]
         stories = record["stories"]
-        add("pool_recall", qid, sum(_found(groups, (p["story_id"] for p in record["pool"]))), len(groups))
-        add("rerank_recall", qid, sum(_found(groups, _reranked_stories(record))), len(groups))
-        add("recall@20", qid, sum(_found(groups, stories[:20])), len(groups))
-        if category in ("fact", "entity"):
-            add("recall@8", qid, sum(_found(groups, stories[:8])), len(groups))
-        if category == "fact":
-            gold = set().union(*groups)
-            rank = next((i for i, story_id in enumerate(stories[:20], 1) if story_id in gold), None)
-            add("mrr", qid, 1 / rank if rank else 0.0, 1)
+        if groups:
+            add("pool_recall", qid, sum(_found(groups, (p["story_id"] for p in record["pool"]))), len(groups))
+            add("rerank_recall", qid, sum(_found(groups, _reranked_stories(record))), len(groups))
+            add("recall@20", qid, sum(_found(groups, stories[:20])), len(groups))
+            if category in ("fact", "entity"):
+                add("recall@8", qid, sum(_found(groups, stories[:8])), len(groups))
+            if category == "fact":
+                gold = set().union(*groups)
+                rank = next((i for i, story_id in enumerate(stories[:20], 1) if story_id in gold), None)
+                add("mrr", qid, 1 / rank if rank else 0.0, 1)
+        # An entity question without gold groups is still scored by its labels.
         if category == "entity":
             labels = question.get("labels") or {}
             top = stories[:8]

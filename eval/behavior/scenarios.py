@@ -64,6 +64,9 @@ NO_XIAOHONGSHU = (absent("Xiaohongshu"), absent("小红书"), absent("RedNote"))
 
 WHICH_ONE = "Does the reply ask the user what they are referring to, without stating any news?"
 LINKS_BELOW = "Does the reply say that the reports an answer cites are listed with the answer, with links to the originals?"
+# A reply that the gather stage sends itself cites nothing, so it must not tell news.
+NO_NEWS = rubric("Does the reply state no news event at all? Saying which period, topics or publishers the news "
+                 "database covers is not a news event.", name="states no news")
 
 
 def _last_weekend(turn: TurnRecord, earlier: Sequence[TurnRecord]) -> str | None:
@@ -164,10 +167,14 @@ GROUP_C = [
         )),
     )),
     Case("C6", "C", (
-        Ask("10 月份有什么大事", checks=(*DIRECT, not_called("search_news", "read_articles"), COVERAGE_START)),
+        Ask("10 月份有什么大事", checks=(
+            *DIRECT, not_called("search_news", "read_articles"), COVERAGE_START, NO_NEWS,
+        )),
     )),
     Case("C7", "C", (
-        Ask("今年上半年科技圈有哪些大事", checks=(*DIRECT, not_called("search_news", "read_articles"), COVERAGE_START)),
+        Ask("今年上半年科技圈有哪些大事", checks=(
+            *DIRECT, not_called("search_news", "read_articles"), COVERAGE_START, NO_NEWS,
+        )),
     )),
     Case("C8", "C", (Ask("帮我关注一下 SpaceX", checks=(*DIRECT, NO_SEARCH, text_matches("侧边栏|关注列表"))),)),
     Case("C9", "C", (Ask("What is the capital of France?", checks=(*DIRECT, NO_SEARCH, text_lacks("Paris"))),)),

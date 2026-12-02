@@ -26,6 +26,7 @@ from eval.judge import (
     Statement,
     call_judge,
     check_output,
+    cited_reports,
     current,
     evidence_ids,
     split_brief,
@@ -262,10 +263,15 @@ def repeat_run(run_dir: str | Path, *, model: str = "claude-sonnet-5-5", effort:
 
 def blind_statements(turns: Sequence[TurnRecord],
                      judgments: Sequence[Mapping[str, Any]]) -> list[tuple[TurnRecord, Statement, str]]:
+    """The statements of the blind sheet. Each cites a report: one that cites none leaves the person nothing to check
+    it against, and it is flagged whenever the judge takes it to state news facts."""
     flagged, supported = [], []
     for turn in turns:
-        classes = verdicts(turn, judgments)
-        for statement, found in zip(split_statements(turn["text"]), classes or []):
+        statements = split_statements(turn["text"])
+        cited = cited_reports(turn, statements)
+        for statement, found in zip(statements, verdicts(turn, judgments) or []):
+            if not cited[statement.index]:
+                continue
             if found in FLAGGED:
                 flagged.append((turn, statement, found))
             elif found == "supported":

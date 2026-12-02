@@ -171,18 +171,21 @@ def _fill(sheet, labels):
 
 
 def test_blind_sheet(tmp_path):
-    turns = [_turn(i) for i in range(30)]
-    firsts = [_support((True, True), (True, False), (True, False), (True, True)),
-              _support((True, True), (True, False), (True, False), (False, False))]
+    # The last statement cites no report and is flagged in every answer.
+    turns = [_turn(i, text=TEXT + "\n\n戊卖出 9 台。") for i in range(30)]
+    firsts = [_support((True, True), (True, False), (True, False), (True, True), (True, False)),
+              _support((True, True), (True, False), (True, False), (False, False), (True, False))]
     _write(tmp_path / "turns.jsonl", turns)
     _write(tmp_path / "judgments.jsonl", [record for i, turn in enumerate(turns) for record in (
-        _record(turn, "support", firsts[i % 2]), _record(turn, "recheck", _recheck({1: True, 2: False})))])
+        _record(turn, "support", firsts[i % 2]), _record(turn, "recheck", _recheck({1: True, 2: False, 4: False})))])
 
     sheet = write_sheet(tmp_path).read_text(encoding="utf-8")
 
     key = json.loads((tmp_path / "blind_key.json").read_text(encoding="utf-8"))
     classes = Counter(entry["class"] for entry in key.values())
     assert len(key) == 80 and classes["supported"] == 40 and classes["miscited"] + classes["unsupported"] == 40
+    # A statement without a citation has no report to be checked against, so it is not on the sheet.
+    assert 4 not in {entry["statement"] for entry in key.values()}
     assert "supported" in {key[f"s{i}"]["class"] for i in range(1, 41)}
     assert not re.search(r"supported|miscited|not_factual", sheet)
     statement = judge.split_statements(TEXT)[key["s1"]["statement"]]

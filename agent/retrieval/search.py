@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from typing import Any
@@ -12,6 +12,7 @@ from agent.trace import trace_span
 from agent.types import Article, StoryHit
 from common.db import get_conn, put_conn
 from common.taxonomy import EVENT_KINDS
+from common.urls import url_key
 
 from .embeddings import get_query_embedding as _get_query_embedding
 from .hybrid import (
@@ -105,6 +106,7 @@ def lookup_candidates_by_query(
                 publisher_kind=publisher_kind,
                 seen_after=seen_after,
                 exclude_url_keys=exclude_url_keys,
+                any_term=semantic and query_vec is None,
             )
             span.output = {"candidates": [_trace_candidate(row) for row in rows]}
         cur.close()
@@ -121,13 +123,17 @@ class SearchResult:
     browsed: dict[int, list[int]] = field(default_factory=dict)
 
 
-def _related(lead: Article, members: list[Article]) -> tuple[Article, ...]:
+def _related(lead: Article, members: list[Article],
+             in_window: Callable[[Article], bool]) -> tuple[tuple[Article, ...], int]:
+    """The other members inside the search's window, at most RELATED_LIMIT, and the number of those outside it."""
     others = [m for m in members if m.article_id != lead.article_id]
-    if len(others) > RELATED_LIMIT:
+    listed = [m for m in others if in_window(m)]
+    outside = len(others) - len(listed)
+    if len(listed) > RELATED_LIMIT:
         # sorted() is stable, so each group keeps its time order.
-        kept = sorted(others, key=lambda m: m.publisher_kind == lead.publisher_kind)[:RELATED_LIMIT]
-        others = sorted(kept, key=lambda m: m.published_at)
-    return tuple(others)
+        kept = sorted(listed, key=lambda m: m.publisher_kind == lead.publisher_kind)[:RELATED_LIMIT]
+        listed = sorted(kept, key=lambda m: m.published_at)
+    return tuple(listed), outside
 
 
 def search_stories(
@@ -148,6 +154,15 @@ def search_stories(
         for candidate in candidates:
             leads.setdefault(candidate["article"].story_id, candidate)
 
+    start_at, end_at = time_window(days, start_date, end_date, now=now_utc())
+
+    def in_window(article: Article) -> bool:
+        # Topic, kind and publisher kind are left out, so that an official release and its media reports are listed
+        # together.
+        return (start_at <= article.published_at < end_at
+                and (seen_after is None or article.first_seen_at > seen_after)
+                and url_key(article.url) not in exclude_url_keys)
+
     browsed: dict[int, list[int]] = {}
     conn = get_conn()
     try:
@@ -155,7 +170,6 @@ def search_stories(
         if not query or sort == "importance":
             # With a query, only stories about it that several publishers reported are ranked by importance; the
             # relevance order fills the remaining places.
-            start_at, end_at = time_window(days, start_date, end_date, now=now_utc())
             browsed = browse_stories(
                 cur, start_at=start_at, end_at=end_at, topic=topic,
                 kinds=kinds if kinds is not None else EVENT_KINDS,
@@ -184,11 +198,13 @@ def search_stories(
             if not eligible:
                 continue
             lead = pick_lead(eligible)
+        related, outside_window = _related(lead, group, in_window)
         hits.append(StoryHit(
             lead=lead,
             stats=stats,
-            related=_related(lead, group),
+            related=related,
             match_score=candidate["match_score"] if candidate else None,
+            outside_window=outside_window,
         ))
     if query and sort == "time":
         hits.sort(key=lambda hit: hit.lead.published_at, reverse=True)

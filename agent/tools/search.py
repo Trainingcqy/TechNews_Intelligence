@@ -126,6 +126,9 @@ def render_hit(hit: StoryHit, lead_eid: str, related_eids: list[str], told_on: d
                 head.append(NO_FULL_TEXT)
             others.append(f'[{eid}] {" · ".join(head)} "{a.title}"')
         lines.append(f"{INDENT}Other reports in the story: " + "; ".join(others))
+    if hit.outside_window:
+        lines.append(f"{INDENT}Not listed, outside this search's window: "
+                     f"{counted(hit.outside_window, 'other report', 'other reports')} in the story.")
     return lines
 
 

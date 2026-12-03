@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta, timezone
+
+import pytest
 
 from agent.retrieval import hybrid, literal
 
@@ -41,6 +44,27 @@ def test_every_channel_applies_seen_after_and_excluded_urls_before_its_limit() -
         assert EXCLUDED in body, name
     assert params["seen_after"] == NOW - timedelta(days=3)
     assert sorted(params["exclude_url_keys"]) == ["a.com/1", "b.com/2"]
+
+
+@pytest.mark.parametrize("any_term", [False, True])
+def test_the_lexical_rank_fed_to_rrf_follows_the_channel_order(any_term) -> None:
+    sql, _ = _captured("Jensen Huang resign", any_term=any_term)
+    lexical = sql.split("lexical_ranked AS (")[1].split("semantic AS (")[0]
+    channel, rrf = (order.replace("a.", "") for order in re.findall(r"ORDER BY ([\w., ]+)", lexical))
+    assert channel == rrf
+    assert channel.startswith("matched_terms DESC") is any_term
+
+
+def test_a_stop_word_is_not_a_counted_word_because_only_the_english_half_decides() -> None:
+    # The simple configuration keeps "the" as a lexeme that nearly every summary contains.
+    sql, params = _captured("Jensen the resign", any_term=True)
+    terms = sql.split("terms AS (")[1].split("\n        ),")[0]
+    condition = terms.split("WHERE", 1)[1]
+    assert "websearch_to_tsquery('english', w.word)" in condition
+    assert "'simple'" not in condition
+    # A negated word alone would match every article without it.
+    assert "querytree(websearch_to_tsquery('english', w.word)) <> 'T'" in condition
+    assert params["words"] == ["Jensen", "the", "resign"]
 
 
 def test_without_conditions_the_filter_parameters_are_null() -> None:

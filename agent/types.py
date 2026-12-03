@@ -39,6 +39,7 @@ class StoryHit:
     stats: StoryStats
     related: tuple[Article, ...]
     match_score: float | None
+    outside_window: int = 0
 
 
 @dataclass

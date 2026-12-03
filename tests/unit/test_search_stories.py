@@ -65,9 +65,13 @@ def _patch(monkeypatch, *, candidates=(), members=None, browse=None):
     return calls
 
 
+NOW = datetime(2026, 11, 21, 12, 0, tzinfo=timezone.utc)
+
+
 def _search(query, *, sort="relevance", limit=3, kinds=None, **filters):
-    return search.search_stories(query=query, days=14, start_date=None, end_date=None, topic=None,
-                                 kinds=kinds, publisher_kind=None, sort=sort, limit=limit, **filters)
+    with using_clock(NOW):
+        return search.search_stories(query=query, days=14, start_date=None, end_date=None, topic=None,
+                                     kinds=kinds, publisher_kind=None, sort=sort, limit=limit, **filters)
 
 
 def test_query_groups_by_story_in_first_seen_order_and_stops_at_limit(monkeypatch):
@@ -185,16 +189,34 @@ def test_semantic_recall_is_on_by_default_and_the_flag_reaches_lookup(monkeypatc
 
 
 def test_the_browsed_lead_comes_from_passing_members_and_the_rest_uses_all(monkeypatch):
-    failing_official = _article(1, 4, day=1, publisher_kind="official")
-    failing = _article(2, 4, day=2, publisher_kind="official")
-    passing = _article(3, 4, day=3)
+    failing_official = _article(1, 4, day=11, publisher_kind="official")
+    failing = _article(2, 4, day=12, publisher_kind="official")
+    passing = _article(3, 4, day=13)
     _patch(monkeypatch, members={4: [failing_official, failing, passing]}, browse={4: [3]})
 
     hit = _search(None, sort="importance").hits[0]
 
     assert hit.lead.article_id == 3
     assert [a.article_id for a in hit.related] == [1, 2]
-    assert (hit.stats.report_count, hit.stats.first_at) == (3, _at(1))
+    assert (hit.stats.report_count, hit.stats.first_at) == (3, _at(11))
+
+
+def test_related_lists_only_the_members_inside_the_window_and_counts_the_rest(monkeypatch):
+    lead = _article(1, 4, day=11)
+    at_start = _article(2, 4, day=10)
+    before = _article(3, 4, day=9)
+    at_end = _article(4, 4, day=13)
+    seen_before = _article(5, 4, day=11, first_seen_at=_at(5))
+    told = _article(6, 4, day=11)
+    _patch(monkeypatch, candidates=[_candidate(lead)], members={4: [before, at_start, lead, seen_before, told, at_end]})
+    # The no_window defect of the evaluation replaces this name, and the related reports have to follow it.
+    monkeypatch.setattr(search, "time_window", lambda days, start_date, end_date, *, now: (_at(10), _at(13)))
+
+    hit = _search("x", seen_after=_at(5), exclude_url_keys={"x.com/6"}).hits[0]
+
+    assert [a.article_id for a in hit.related] == [2]
+    assert hit.outside_window == 4
+    assert hit.stats.report_count == 6
 
 
 def test_a_browsed_story_without_loaded_passing_members_is_dropped(monkeypatch):
@@ -214,9 +236,6 @@ def test_with_filters_a_found_story_keeps_its_first_candidate_as_lead(monkeypatc
 
     assert hit.lead.article_id == 2
     assert [a.article_id for a in hit.related] == [1]
-
-
-NOW = datetime(2026, 11, 21, 12, 0, tzinfo=timezone.utc)
 
 
 @pytest.mark.parametrize(
@@ -247,9 +266,11 @@ def test_the_window_of_a_search_ends_at_the_injected_clock(monkeypatch):
     assert (calls["browse"]["start_at"], calls["browse"]["end_at"]) == (NOW - timedelta(days=14), NOW)
 
 
-def test_related_over_the_limit_keeps_other_roles_first():
+def test_related_over_the_limit_keeps_other_roles_first_and_counts_only_the_members_outside_the_window():
     lead = _article(1, 9)
     media = [_article(10 + day, 9, day=day) for day in range(1, 8)]
     official = _article(99, 9, day=20, publisher_kind="official")
-    related = search._related(lead, [lead, *media, official])
+    outside = _article(98, 9, day=25)
+    related, outside_window = search._related(lead, [lead, *media, official, outside], lambda m: m is not outside)
     assert [a.article_id for a in related] == [11, 12, 13, 14, 15, 99]
+    assert outside_window == 1

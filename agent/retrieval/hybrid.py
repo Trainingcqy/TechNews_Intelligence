@@ -74,8 +74,12 @@ def fetch_hybrid_rows(
     publisher_kind: str | None = None,
     seen_after: datetime | None = None,
     exclude_url_keys: Collection[str] = (),
+    any_term: bool = False,
 ) -> list[tuple]:
-    """Execute the hybrid RRF SQL; each row is ARTICLE_COLUMNS followed by the five score columns."""
+    """Execute the hybrid RRF SQL; each row is ARTICLE_COLUMNS followed by the five score columns.
+
+    The lexical channel matches articles containing every word of the query; with any_term, articles containing any
+    word, ranked first by how many of the words they contain."""
     query_clean = (query or "").strip()
     if not query_clean:
         return []
@@ -84,6 +88,26 @@ def fetch_hybrid_rows(
 
     query_vec_literal = _vector_literal(query_vec)
     has_vector = bool(query_vec_literal)
+
+    if any_term:
+        # The simple configuration keeps stop words, so a word is dropped when the english one finds no lexeme in it.
+        # A negated word such as -openai is dropped too: on its own it would match every article without that word.
+        terms_cte = """terms AS (
+            SELECT websearch_to_tsquery('english', w.word) || websearch_to_tsquery('simple', w.word) AS term
+            FROM unnest(%(words)s::text[]) AS w(word)
+            WHERE numnode(websearch_to_tsquery('english', w.word)) > 0
+              AND querytree(websearch_to_tsquery('english', w.word)) <> 'T'
+        ),
+        """
+        tsq = "(SELECT string_agg('(' || term::text || ')', ' | ')::tsquery FROM terms)"
+        matched_terms = "\n                (SELECT count(*) FROM terms t WHERE a.search_tsv @@ t.term) AS matched_terms,"
+        lexical_order = "matched_terms DESC, "
+    else:
+        terms_cte = ""
+        tsq = """(websearch_to_tsquery('english', %(query)s)
+                    || websearch_to_tsquery('simple', %(query)s))"""
+        matched_terms = ""
+        lexical_order = ""
 
     pattern = exact_pattern(query_clean)
     title_hit = "(" + " OR ".join(literal_match(column, pattern, "q.raw_query")
@@ -114,28 +138,27 @@ def fetch_hybrid_rows(
     """
 
     sql = f"""
-        WITH q AS (
+        WITH {terms_cte}q AS (
             SELECT
                 %(query)s::text AS raw_query,
-                (websearch_to_tsquery('english', %(query)s)
-                    || websearch_to_tsquery('simple', %(query)s)) AS tsq
+                {tsq} AS tsq
         ),
         lexical_ranked AS (
             SELECT
                 a.article_id,
-                ts_rank_cd(a.search_tsv, q.tsq, 32)::float AS text_score,
+                ts_rank_cd(a.search_tsv, q.tsq, 32)::float AS text_score,{matched_terms}
                 a.event_at
             FROM q
             JOIN news.article a ON numnode(q.tsq) > 0 AND a.search_tsv @@ q.tsq
             JOIN news.publisher p ON p.publisher_id = a.publisher_id
             WHERE a.event_at >= %(start_at)s AND a.event_at < %(end_at)s{_FILTERS}
-            ORDER BY text_score DESC, a.event_at DESC
+            ORDER BY {lexical_order}text_score DESC, a.event_at DESC
             LIMIT %(lexical_limit)s
         ),
         lexical AS (
             SELECT
                 article_id,
-                ROW_NUMBER() OVER (ORDER BY text_score DESC, event_at DESC) AS lexical_rank,
+                ROW_NUMBER() OVER (ORDER BY {lexical_order}text_score DESC, event_at DESC) AS lexical_rank,
                 text_score
             FROM lexical_ranked
         ),
@@ -223,6 +246,7 @@ def fetch_hybrid_rows(
         sql,
         {
             "query": query_clean,
+            "words": query_clean.split(),
             "start_at": start_at,
             "end_at": end_at,
             "topic": topic,

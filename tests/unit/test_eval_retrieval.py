@@ -57,10 +57,9 @@ def fake(monkeypatch):
         return ranked
 
     def search_stories(*, query, semantic=True, **kwargs):
-        state.calls.append({"query": query, "semantic": semantic, "mode": os.environ.get("NEWS_RERANK_MODE"),
-                            "now": now_utc(), **kwargs})
-        if semantic:
-            rs._get_query_embedding(query)
+        vec = rs._get_query_embedding(query) if semantic else None
+        state.calls.append({"query": query, "semantic": semantic, "vec": vec,
+                            "mode": os.environ.get("NEWS_RERANK_MODE"), "now": now_utc(), **kwargs})
         rows = rs.fetch_hybrid_rows(None, query=query)
         if state.exc:
             raise state.exc
@@ -122,11 +121,10 @@ def test_no_rerank_sets_mode_only_during_run(fake, tmp_path, monkeypatch, saved)
     assert (record["config"], record["reranked"], record["error"]) == ("no_rerank", None, None)
 
 
-def test_no_semantic_passes_semantic_false_only_during_run(fake, tmp_path):
-    fake.vec = None
+def test_no_semantic_fails_the_query_embedding_only_during_run(fake, tmp_path):
     out = tmp_path / "retrieval.jsonl"
     run_reference_searches(SEARCH_QUESTIONS, snapshot=SNAPSHOT, out_path=out, config="no_semantic", only="f1")
-    assert fake.calls[0]["semantic"] is False
+    assert (fake.calls[0]["semantic"], fake.calls[0]["vec"]) == (True, None)
     (record,) = read_jsonl(out)
     assert record["error"] is None
     assert record["reranked"] == [2, 1]

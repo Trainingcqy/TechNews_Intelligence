@@ -351,6 +351,16 @@ def test_hit_marks_only_the_reports_without_full_text():
             '[E3] TechCrunch · media · 11-12 "B"') in text
 
 
+@pytest.mark.parametrize("related", [(), (replace(ARTICLE, article_id=31, url="https://a.com/a", title="A"),)])
+def test_hit_counts_the_reports_outside_the_window_after_those_listed(related):
+    hit = StoryHit(lead=ARTICLE, stats=replace(STATS, report_count=4), related=related, match_score=None,
+                   outside_window=2)
+    lines = _commit("search_news", SearchNewsArgs(query="Genie 4"), [hit]).gather_text.splitlines()
+
+    assert lines[-1] == "     Not listed, outside this search's window: 2 other reports in the story."
+    assert lines[-2].startswith("     Other reports in the story: [E2]" if related else "     Summary: ")
+
+
 def _read_payload(args: ReadArticlesArgs, items=None, ok=True) -> ToolPayload:
     data = ReadResult(items=items) if ok else None
     return ToolPayload(index=0, call_id="c0", name="read_articles", args=args, ok=ok, data=data,

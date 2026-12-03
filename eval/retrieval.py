@@ -97,12 +97,13 @@ def _configured(config: str) -> Iterator[None]:
             else:
                 os.environ[DEFAULT_RERANK_MODE_ENV] = saved
     elif config == "no_semantic":
-        search_stories = tool_search.search_stories
-        tool_search.search_stories = lambda **kwargs: search_stories(**kwargs, semantic=False)
+        # The embedding fails as when Jina's endpoint is down; _capturing wraps this replacement per search.
+        embed = retrieval_search._get_query_embedding
+        retrieval_search._get_query_embedding = lambda query: None
         try:
             yield
         finally:
-            tool_search.search_stories = search_stories
+            retrieval_search._get_query_embedding = embed
     else:
         yield
 

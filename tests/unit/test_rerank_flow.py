@@ -145,17 +145,19 @@ def test_lookup_candidates_by_query_passes_filters_and_records_them(traced) -> N
         "2026-04-01T08:00:00+00:00", 2)
 
 
-@pytest.mark.parametrize(("kwargs", "requested", "vector", "channels"), [
-    ({}, ["OpenAI"], [0.1, 0.2], ["lexical", "semantic", "exact"]),
-    ({"semantic": False}, [], None, ["lexical", "exact"]),
+@pytest.mark.parametrize(("kwargs", "returned", "requested", "vector", "channels", "any_term"), [
+    ({}, [0.1, 0.2], ["OpenAI"], [0.1, 0.2], ["lexical", "semantic", "exact"], False),
+    ({}, None, ["OpenAI"], None, ["lexical", "exact"], True),
+    # check_follows reports a follow without news only while every word has to match.
+    ({"semantic": False}, [0.1, 0.2], [], None, ["lexical", "exact"], False),
 ])
-def test_lookup_candidates_by_query_requests_the_query_vector_only_with_semantic_recall(
-        traced, kwargs, requested, vector, channels) -> None:
+def test_lookup_candidates_by_query_requests_the_vector_with_semantic_recall_and_matches_any_word_if_it_fails(
+        traced, kwargs, returned, requested, vector, channels, any_term) -> None:
     embedded, received = [], {}
 
     def embed(query):
         embedded.append(query)
-        return [0.1, 0.2]
+        return returned
 
     def fetch(cur, **fetch_kwargs):
         received.update(fetch_kwargs)
@@ -171,7 +173,7 @@ def test_lookup_candidates_by_query_requests_the_query_vector_only_with_semantic
             query="OpenAI", limit=2, rerank_mode="none", **kwargs))
 
     assert [item["url"] for item in candidates] == ["https://1.com", "https://2.com"]
-    assert (embedded, received["query_vec"]) == (requested, vector)
+    assert (embedded, received["query_vec"], received["any_term"]) == (requested, vector, any_term)
     assert (spans["retrieval"].attributes["channels"], spans["retrieval"].warnings) == (channels, [])
 
 

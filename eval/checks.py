@@ -309,13 +309,15 @@ def rubric(question: str, name: str | None = None) -> Check:
 
 # --- global checks ----------------------------------------------------------------------------------------------
 
-_STATUS_LINE_RE = re.compile(r"^[ \t]*STATUS:.*$", re.MULTILINE | re.IGNORECASE)
+_STATUS_LINE_RE = re.compile(r"^[ \t]*STATUS[:：].*$", re.MULTILINE | re.IGNORECASE)
+# A later 状态 line can be content, such as the state of a software bug.
+_FIRST_ZH_STATUS_LINE_RE = re.compile(r"\A\s*状态[:：].*")
 _URL_RE = re.compile(r"https?://\S*", re.IGNORECASE)
 
 
 def _no_status_line(turn: TurnRecord, earlier: Sequence[TurnRecord]) -> str | None:
-    found = _STATUS_LINE_RE.search(turn["text"])
-    return f"the text has a STATUS line: {_clip(found.group(0))}" if found else None
+    found = _STATUS_LINE_RE.search(turn["text"]) or _FIRST_ZH_STATUS_LINE_RE.match(turn["text"])
+    return f"the text has a STATUS line: {_clip(found.group(0).strip())}" if found else None
 
 
 def _no_url(turn: TurnRecord, earlier: Sequence[TurnRecord]) -> str | None:

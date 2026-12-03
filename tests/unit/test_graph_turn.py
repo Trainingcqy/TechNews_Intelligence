@@ -612,25 +612,28 @@ def test_follow_check_turn_leaves_out_the_reports_told_before(turn, monkeypatch)
 def test_follow_check_without_follows_says_so(turn, monkeypatch, user_key, found, question, text):
     _follows(monkeypatch, found=found)
 
-    r = turn([CHECK, DONE], user_key=user_key, question=question)
+    r = turn([CHECK], user_key=user_key, question=question)
 
     assert (r.answer.status, r.answer.text, r.answer.followed_queries) == ("not_found", text, ())
+    assert len(r.gather.calls) == 1
     assert r.trace.output["route"] == {"decision": "not_found", "tools_called": True, "citable": 0,
                                        "reply": "no_follows"}
     assert r.final.calls == []
 
 
-@pytest.mark.parametrize("found, question, text", [
-    (FOLLOWS, "我关注的有什么新进展", "你关注的 2 项都没有新报道。"),
-    (FOLLOWS, "Anything new?", "There are no new reports on your 2 follows."),
-    (FOLLOWS[:1], "Anything new?", "There are no new reports on your 1 follow."),
+@pytest.mark.parametrize("found, question", [
+    (FOLLOWS, "我关注的有什么新进展"),
+    (FOLLOWS, "Anything new?"),
+    (FOLLOWS[:1], "Anything new?"),
 ], ids=["zh", "en", "en_one"])
-def test_follow_check_without_new_reports_says_so(turn, monkeypatch, found, question, text):
+def test_follow_check_without_new_reports_says_so(turn, monkeypatch, found, question):
     _follows(monkeypatch, found=found)
 
-    r = turn([CHECK, DONE], user_key="tg:1", question=question)
+    r = turn([CHECK], user_key="tg:1", question=question)
 
-    assert (r.answer.status, r.answer.text) == ("not_found", text)
+    assert r.answer.status == "not_found"
+    assert all(follow.query in r.answer.text for follow in found)
+    assert len(r.gather.calls) == 1
     assert r.answer.followed_queries == tuple(follow.query for follow in found)
     assert r.trace.output["route"] == {"decision": "not_found", "tools_called": True, "citable": 0,
                                        "reply": "no_new_reports"}
@@ -668,9 +671,10 @@ def test_follow_check_without_new_reports_says_so_over_history_evidence(turn, mo
                {"role": "model", "parts": [{"text": "Genie 4 新增了音频 [1]"}], "citation_urls": [ARTICLE.url]}]
     _follows(monkeypatch)
 
-    r = turn([CHECK, DONE], [ANSWERED], user_key="tg:1", history=history)
+    r = turn([CHECK], [ANSWERED], user_key="tg:1", history=history)
 
-    assert (r.answer.status, r.answer.text) == ("not_found", "你关注的 2 项都没有新报道。")
+    assert r.answer.status == "not_found"
+    assert all(follow.query in r.answer.text for follow in FOLLOWS)
     assert r.trace.output["route"] == {"decision": "not_found", "tools_called": True, "citable": 1,
                                        "reply": "no_new_reports"}
     assert r.final.calls == []
@@ -727,28 +731,27 @@ def test_reply_to_user_after_evidence_skips_synthesis_and_is_cleaned(turn):
                                        "citable": 1}
 
 
-@pytest.mark.parametrize("found, followed", [([], ()), (FOLLOWS, ("Genie 4", "具身智能"))],
-                         ids=["no_follows", "no_new_reports"])
-def test_reply_to_user_after_check_follows_comes_before_the_fixed_replies(turn, monkeypatch, found, followed):
-    _follows(monkeypatch, found=found)
+@pytest.mark.parametrize("calls, failing", [
+    (_calls(("c1", "check_follows", {}), ("c2", "search_news", {"query": "不存在的产品"})), ()),
+    (CHECK, ("embodied AI",)),
+], ids=["beside_another_call", "failed_search"])
+def test_check_follows_without_a_fixed_reply_goes_back_to_the_gather_model(turn, monkeypatch, calls, failing):
+    _follows(monkeypatch, failing=failing)
 
-    r = turn([CHECK, _reply("关注项要在页面上添加。")], user_key="tg:1", question="我关注的有什么新进展")
+    r = turn([calls, _reply("关注项要在页面上添加。")], user_key="tg:1", question="我关注的有什么新进展")
 
-    assert (r.answer.status, r.answer.text, r.answer.tool_calls) == ("direct", "关注项要在页面上添加。", ("check_follows",))
-    assert r.answer.followed_queries == followed
-    assert r.trace.output["route"] == {"decision": "direct", "via": "reply_to_user", "tools_called": True,
-                                       "citable": 0}
+    assert (r.answer.status, r.answer.text) == ("direct", "关注项要在页面上添加。")
+    assert len(r.gather.calls) == 2
 
 
 def test_text_written_after_check_follows_is_still_dropped(turn, monkeypatch):
-    _follows(monkeypatch)
+    _follows(monkeypatch, failing=("embodied AI",))
 
     text = AIMessage(content="你关注了 Genie 4 和具身智能。")
 
     r = turn([CHECK, text, text], user_key="tg:1")
 
-    assert (r.answer.status, r.answer.text) == ("not_found", "你关注的 2 项都没有新报道。")
-    assert r.trace.output["route"]["reply"] == "no_new_reports"
+    assert (r.answer.status, r.answer.text) == ("not_found", NOT_FOUND_TEXT["zh"])
     # The first text is returned to the model once; the same text written again is dropped.
     assert len(r.gather.calls) == 3
     assert [step.output.get("reply") for step in _spans(r.trace, "step")] == [None, None, text.content]
@@ -950,8 +953,10 @@ def test_done_in_the_first_step_without_history_evidence_is_the_fallback_reply(t
     assert r.trace.output["route"] == {"decision": "direct", "via": "text", "tools_called": False, "citable": 0}
 
 
-def test_done_beside_reply_to_user_in_the_first_step_rewrites_from_history_evidence(turn, monkeypatch):
-    r = turn([_done(("c9", "reply_to_user", {"text": "placeholder"}))], [ANSWERED],
+@pytest.mark.parametrize("content, text", [("DONE", "placeholder"), ("", " DONE\n")],
+                         ids=["done_written", "done_replied"])
+def test_done_beside_reply_to_user_in_the_first_step_rewrites_from_history_evidence(turn, monkeypatch, content, text):
+    r = turn([_done(("c9", "reply_to_user", {"text": text}), content=content)], [ANSWERED],
              history=_cited_history(monkeypatch))
 
     assert r.answer == _answered()

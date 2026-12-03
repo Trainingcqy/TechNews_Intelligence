@@ -7,7 +7,18 @@ from functools import cache
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 
-from .nodes import after_gather, after_route, collect, finalize, gather, prepare, route, run_tool, synthesize
+from .nodes import (
+    after_collect,
+    after_gather,
+    after_route,
+    collect,
+    finalize,
+    gather,
+    prepare,
+    route,
+    run_tool,
+    synthesize,
+)
 from .state import TurnGraphState
 
 
@@ -21,7 +32,7 @@ def build_turn_graph() -> CompiledStateGraph:
     graph.add_edge("prepare", "gather")
     graph.add_conditional_edges("gather", after_gather, ["run_tool", "collect", "route"])
     graph.add_edge("run_tool", "collect")
-    graph.add_edge("collect", "gather")
+    graph.add_conditional_edges("collect", after_collect, ["gather", "route"])
     graph.add_conditional_edges("route", after_route, ["synthesize", END])
     graph.add_edge("synthesize", "finalize")
     graph.add_edge("finalize", END)

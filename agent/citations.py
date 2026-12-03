@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, replace
+from datetime import date
 
 from agent.config import user_zone
 from agent.evidence import EvidenceRegistry
@@ -18,11 +19,6 @@ NOT_FOUND_TEXT = {
 NO_FOLLOWS_TEXT = {
     "zh": "你还没有关注项，添加后可以问我它们的新进展。",
     "en": "You have no follows yet. Once you add some, you can ask me about their new developments.",
-}
-# Filled with both n and follows; each language uses one of them.
-NO_NEW_REPORTS_TEXT = {
-    "zh": "你关注的 {n} 项都没有新报道。",
-    "en": "There are no new reports on your {follows}.",
 }
 BLOCKED_TEXT = {
     "zh": "抱歉，这个问题我没能依据新闻库里的报道给出有把握的回答。新闻库里可能没有直接相关的报道，"
@@ -53,6 +49,9 @@ _SOURCE_HEADER_RE = re.compile(
     re.IGNORECASE,
 )
 _STATUS_RE = re.compile(r"^\s*STATUS:\s*(answered|insufficient)\s*$", re.IGNORECASE)
+_LOOSE_STATUS_RE = re.compile(r"^\s*(?:STATUS|状态)[:：](.*)$", re.IGNORECASE)
+_MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
+           "November", "December")
 _NUMERIC_CITATION_RE = re.compile(r"\[(\d{1,3})\]")
 _EID_LIST_RE = re.compile(r"\[(E\d{1,3}(?:\s*[,，、]\s*E\d{1,3})+)\]")
 _EID_RE = re.compile(r"\[E(\d{1,3})\]|(?<![A-Za-z0-9_\[])E(\d{1,3})(?![A-Za-z0-9_\]-])")
@@ -70,7 +69,7 @@ _NO_SPACE_BEFORE = frozenset("\n，。、；：！？）,.;:!?)")
 class CitationCheck:
     """What citation checking found in the synthesis output."""
 
-    status_line: str | None = None  # answered | insufficient；没有 STATUS 行时为空
+    status_line: str | None = None  # answered | insufficient; None without a status line or with another value
     cited: tuple[tuple[str, int], ...] = ()  # 证据编号与重编号后的序号，按首次出现的顺序
     removed_eids: tuple[str, ...] = ()  # 不可引用而被删除的编号
     removed_urls: int = 0
@@ -107,7 +106,18 @@ def split_status(raw: str) -> tuple[str | None, str]:
         match = _STATUS_RE.match(line)
         if match is not None:
             return match.group(1).lower(), "".join(lines[:i] + lines[i + 1 :])
-    return None, raw
+    i = next((i for i, line in enumerate(lines) if line.strip()), None)
+    match = _LOOSE_STATUS_RE.match(lines[i]) if i is not None else None
+    if match is None:
+        return None, raw
+    value = match.group(1).strip()
+    if "insufficient" in value.lower() or "不足" in value:
+        status = "insufficient"
+    elif value.lower() == "answered" or any(word in value for word in ("回答", "答复", "解答", "作答")):
+        status = "answered"
+    else:
+        status = None
+    return status, "".join(lines[:i] + lines[i + 1 :])
 
 
 def resolve_citations(body: str, registry: EvidenceRegistry) -> tuple[str, tuple[Source, ...], CitationCheck]:
@@ -167,6 +177,22 @@ def clean_direct_reply(text: str, question: str) -> str:
     return GREETING_TEXT["zh" if contains_cjk(question) else "en"]
 
 
+def no_new_reports_text(language: str, follows: list[tuple[str, date | None, int]]) -> str:
+    """The reply when no follow has new reports. Each follow is its name, the day of its last check in the user's
+    zone, None when it was never checked, and the days searched."""
+    if language == "en":
+        clauses = [f"{name} since {_MONTHS[checked.month - 1]} {checked.day}" if checked
+                   else f"{name} in the last {days} days" for name, checked, days in follows]
+        if len(clauses) == 1:
+            return f"There are no new reports on {clauses[0]}."
+        return f"None of your follows has new reports: {', '.join(clauses)}."
+    clauses = [name + _space(name[-1]) + (f"自 {checked.month} 月 {checked.day} 日以来" if checked else f"最近 {days} 天里")
+               for name, checked, days in follows]
+    if len(clauses) == 1:
+        return f"你关注的{_space(follows[0][0][0])}{clauses[0]}没有新报道。"
+    return f"你关注的各项都没有新报道：{'，'.join(clause + '没有' for clause in clauses)}。"
+
+
 def rewrite_history_citations(text: str, sources: list[dict], registry: EvidenceRegistry) -> str:
     def rewrite(match: re.Match[str]) -> str:
         n = int(match.group(1))
@@ -184,6 +210,10 @@ def _close_gap(match: re.Match[str]) -> str:
     after = match.string[end] if end < len(match.string) else "\n"
     spaced = any(char in " \t" for char in match.group(0))
     return " " if spaced and before != "\n" and after not in _NO_SPACE_BEFORE else ""
+
+
+def _space(char: str) -> str:
+    return " " if char.isascii() and char.isalnum() else ""
 
 
 def _source(n: int, evidence: Evidence) -> Source:

@@ -2,19 +2,20 @@
 
 from __future__ import annotations
 
-from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langgraph.graph import END
 from langgraph.types import Send
 
 from agent import progress, prompts
 from agent.citations import (
     NO_FOLLOWS_TEXT,
-    NO_NEW_REPORTS_TEXT,
     NOT_FOUND_TEXT,
     clean_direct_reply,
     contains_cjk,
     finalize_answer,
+    no_new_reports_text,
 )
+from agent.config import user_zone
 from agent.context import build_context
 from agent.evidence import EvidenceRegistry, counted
 from agent.llm import call_text, call_with_tools, coerce_to_text
@@ -101,17 +102,18 @@ def gather(state, config) -> dict:
         with within(step):
             reply = call_with_tools(runtime.models[0], messages, tool_schemas())
         text = coerce_to_text(reply.content)
-    replies = any(call["name"] == REPLY_TO_USER for call in reply.tool_calls)
+    checked = {index: check_reply(index, call) for index, call in enumerate(reply.tool_calls)
+               if call["name"] == REPLY_TO_USER}
+    done = text.strip() == "DONE" or any(isinstance(result, str) and result.strip() == "DONE"
+                                         for result in checked.values())
     # Handing over yields at worst a grounded answer or a fixed reply; a reply would send any text to the user.
-    if not reply.tool_calls or (text.strip() == "DONE" and replies):
+    if not reply.tool_calls or (done and checked):
         step.output = {"calls": [_call_record(index, call, None, "dropped")
                                  for index, call in enumerate(reply.tool_calls)], "reply": text}
         step.finish()
         runtime.step_span = None
-        return {"direct_text": text, "pending": [], "rejected": []}
+        return {"direct_text": "DONE" if checked else text, "pending": [], "rejected": []}
 
-    checked = {index: check_reply(index, call) for index, call in enumerate(reply.tool_calls)
-               if call["name"] == REPLY_TO_USER}
     chosen = next((index for index, result in checked.items() if isinstance(result, str)), None)
     if chosen is not None:
         step.output = {"calls": [_call_record(index, call, None, "reply" if index == chosen else "skipped")
@@ -193,6 +195,14 @@ def collect(state, config) -> dict:
     return {"messages": messages, "step": step + 1, "pending": [], "rejected": []}
 
 
+def after_collect(state, config) -> str:
+    calls = next(message for message in reversed(state["messages"]) if isinstance(message, AIMessage)).tool_calls
+    # Asked again, the gather model would write its own reply in place of route's fixed one.
+    if all(call["name"] == "check_follows" for call in calls) and _follows_reply(state, _runtime(config).registry)[0]:
+        return "route"
+    return "gather"
+
+
 def route(state, config) -> dict:
     runtime = _runtime(config)
     question = state["question"]
@@ -207,13 +217,7 @@ def route(state, config) -> dict:
                          "tools_called": tools_called, "citable": citable}
         text = "" if done else state.get("reply_text", state.get("direct_text", ""))
         return {"answer": Answer(status="direct", text=clean_direct_reply(text, question))}
-    checks = _follow_checks(state, runtime.registry)
-    reply = None
-    if checks == []:
-        reply = "no_follows"
-    elif checks and all(check.error is None for check in checks):
-        # A story found by a follow would be citable evidence of this turn, so each follow found none.
-        reply = "no_new_reports"
+    reply, checks = _follows_reply(state, runtime.registry)
     decision = "synthesize" if citable and not reply else "not_found"
     runtime.route = {"decision": decision, "tools_called": tools_called, "citable": citable}
     if reply:
@@ -224,18 +228,27 @@ def route(state, config) -> dict:
     if reply == "no_follows":
         text = NO_FOLLOWS_TEXT[language]
     elif reply == "no_new_reports":
-        text = NO_NEW_REPORTS_TEXT[language].format(n=len(checks), follows=counted(len(checks), "follow", "follows"))
+        text = no_new_reports_text(language, [
+            (check.follow.query,
+             check.follow.last_checked_at.astimezone(user_zone()).date() if check.follow.last_checked_at else None,
+             check.days) for check in checks])
     else:
         text = NOT_FOUND_TEXT[language]
     return {"answer": Answer(status="not_found", text=text)}
 
 
-def _follow_checks(state, registry: EvidenceRegistry) -> list[FollowCheck] | None:
-    """The checks of this turn's follow check when no citable evidence was registered this turn, else None."""
+def _follows_reply(state, registry: EvidenceRegistry) -> tuple[str | None, list[FollowCheck]]:
+    """The fixed reply to this turn's follow check, no_follows or no_new_reports, with its checks, else None."""
     if any(not registry.get(eid).history for eid in registry.citable_ids()):
-        return None
-    return next((payload.data.checks for payload in state.get("payloads", {}).values()
-                 if payload.name == "check_follows" and payload.ok), None)
+        return None, []
+    checks = next((payload.data.checks for payload in state.get("payloads", {}).values()
+                   if payload.name == "check_follows" and payload.ok), None)
+    if checks == []:
+        return "no_follows", checks
+    if checks and all(check.error is None for check in checks):
+        # A story found by a follow would be citable evidence of this turn, so each follow found none.
+        return "no_new_reports", checks
+    return None, []
 
 
 def after_route(state) -> str:

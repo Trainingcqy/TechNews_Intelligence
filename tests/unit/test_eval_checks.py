@@ -243,6 +243,13 @@ def test_no_status_line():
     fails(check, turn(text="Answer\nSTATUS: answered"))
     fails(check, turn(text="STATUS: insufficient\nAnswer"))
     fails(check, turn(text="Answer\n  status: answered"))
+    fails(check, turn(text="Answer\nSTATUS: 已回答"))
+    fails(check, turn(text="STATUS：answered\nAnswer"))
+    fails(check, turn(text="状态：已回答\nAnswer"))
+    fails(check, turn(text="\n  状态: 已回答\nAnswer"))
+    passes(check, turn(text="Status of the launch\nAnswer"))
+    passes(check, turn(text="Answer\n状态：已修复"))
+    passes(check, turn(text="状态良好\nAnswer"))
 
 
 def test_no_url():

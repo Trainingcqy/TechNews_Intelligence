@@ -28,7 +28,7 @@ def test_tool_schemas_carry_every_description_of_tools_toml():
 
 
 def test_render_does_not_substitute_inside_values():
-    assert "{question}" in prompt_text.render("final.user", clock="{question}", question="Q", brief="B")
+    assert "{question}" in prompt_text.render("final.user", clock="{question}", language="L", question="Q", brief="B")
 
 
 def test_render_rejects_missing_and_extra_values():
@@ -64,6 +64,7 @@ def test_the_synthesis_prompt_and_the_evidence_block_use_the_same_wording():
         ('"Follow:"', "Follow: OpenAI, since 2026-11-01; Google, last 14 days"),
         ('"Follows without new reports:"', "Follows without new reports: Anthropic (last 14 days)"),
         ('publisher role is "official"', ", official |"),
+        ('"Published:" field', "| Published: 2026-11-12 (Thursday)\n"),
     ]:
         assert quoted in FINAL_SYSTEM_PROMPT
         assert shown in block

@@ -196,7 +196,9 @@ GROUP_D = [
     ), requires=(ZSCALER,)),
     Case("D4", "D", (
         Ask("黄仁勋辞职又复职，来龙去脉是什么", checks=(
-            *ANSWERED, ASCII_QUERY, arg("search_news", "sort", equals="time", quantifier="some"),
+            *ANSWERED, ASCII_QUERY,
+            rubric("Does the reply tell how the event developed in the order in which things happened, from the "
+                   "earliest to the latest?", name="told in date order"),
         )),
     ), requires=(HUANG,)),
     Case("D5", "D", (

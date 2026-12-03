@@ -17,6 +17,7 @@ PUBLISHER_KIND_LABELS = {
     "personal": "personal blog",
     "unknown": "unclassified",
 }
+WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
 
 def counted(n: int, one: str, many: str) -> str:
@@ -125,18 +126,20 @@ def _render(evidence: Evidence, with_body: bool, told_on: date | None, follows: 
 
 def _render_article(evidence: Evidence, told_on: date | None, follows: list[str] | None) -> list[str]:
     article = evidence.article
-    lines = [f"[{evidence.eid}] Title: {article.title}"]
+    published = article.published_at.astimezone(user_zone())
+    # The publisher sits beside the id so that the writer does not take one report's publisher for another's.
+    lines = [f"[{evidence.eid}] Publisher: {article.publisher}, {PUBLISHER_KIND_LABELS[article.publisher_kind]} | "
+             f"Published: {published:%Y-%m-%d} ({WEEKDAYS[published.weekday()]})",
+             f"Title: {article.title}"]
     if article.title_zh:
         lines.append(f"Chinese title: {article.title_zh}")
-    meta = [
-        f"Publisher: {article.publisher}, {PUBLISHER_KIND_LABELS[article.publisher_kind]}",
-        f"Date: {article.published_at.astimezone(user_zone()):%Y-%m-%d}",
-    ]
+    meta = []
     if article.topics:
         meta.append("Topics: " + ", ".join(article.topics))
     if article.kind:
         meta.append(f"Type: {article.kind}")
-    lines.append(" | ".join(meta))
+    if meta:
+        lines.append(" | ".join(meta))
     if evidence.stats is not None:
         lines.append(_render_stats(evidence.stats))
     if follows:

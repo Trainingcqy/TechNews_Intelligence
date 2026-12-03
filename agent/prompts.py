@@ -4,13 +4,12 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from agent.evidence import EvidenceRegistry, counted, render_for_synthesis
+from agent.citations import contains_cjk
+from agent.evidence import WEEKDAYS, EvidenceRegistry, counted, render_for_synthesis
 from common import prompt_text
 
 # Read at call time, so that an evaluation run can replace it.
 FINAL_SYSTEM_PROMPT = prompt_text.text("final.system")
-
-_WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
 
 def _clock(key: str, now: datetime) -> str:
@@ -18,7 +17,7 @@ def _clock(key: str, now: datetime) -> str:
     utc = f"UTC{offset[:3]}:{offset[3:]}"
     # A fixed-offset zone, such as the CLI machine's, has no name.
     name = getattr(now.tzinfo, "key", None)
-    return prompt_text.render(key, now=f"{now:%Y-%m-%d} {_WEEKDAYS[now.weekday()]} {now:%H:%M}",
+    return prompt_text.render(key, now=f"{now:%Y-%m-%d} {WEEKDAYS[now.weekday()]} {now:%H:%M}",
                               zone=f"{name}, {utc}" if name else utc)
 
 
@@ -44,4 +43,7 @@ def render_final_user(question: str, registry: EvidenceRegistry, max_chars: int,
                       now: datetime) -> tuple[str, list[str]]:
     """The synthesis user message, and the evidence ids left out of its brief, see render_for_synthesis."""
     brief, left_out = render_for_synthesis(registry, max_chars)
-    return prompt_text.render("final.user", clock=final_clock(now), question=question, brief=brief), left_out
+    # Named next to the question, since the system prompt's rule alone does not keep the writer to its language.
+    language = "Chinese" if contains_cjk(question) else "English"
+    return prompt_text.render("final.user", clock=final_clock(now), language=language, question=question,
+                              brief=brief), left_out

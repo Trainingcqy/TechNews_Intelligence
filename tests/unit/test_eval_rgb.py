@@ -58,7 +58,7 @@ class FakeWriter:
 
     def invoke(self, messages):
         self.calls.append(messages)
-        question = messages[-1].content.split("User question:\n", 1)[1].split("\n", 1)[0]
+        question = messages[-1].content.split("User question, written in ", 1)[1].split(":\n", 1)[1].split("\n", 1)[0]
         if question not in self.replies:
             raise RuntimeError("down")
         return AIMessage(self.replies[question])
@@ -73,10 +73,10 @@ def test_questions_go_to_the_writer_with_their_documents_as_reports_and_not_twic
         "answered": 1, "insufficient": 1, "blocked": 1, "failed": 2}
     system, user = writer.calls[0]
     assert system.content == prompts.FINAL_SYSTEM_PROMPT
-    assert "User question:\nQuestion 0?\n" in user.content
+    assert "User question, written in English:\nQuestion 0?\n" in user.content
     entries = user.content.split("Reports:\n", 1)[1].split("\n\n")[:5]
-    assert [(entry.splitlines()[0], entry.splitlines()[-1]) for entry in entries] == [
-        (f"[E{n}] Title: Document {n}", f"Summary: {text}")
+    assert [(entry.splitlines()[1], entry.splitlines()[-1]) for entry in entries] == [
+        (f"Title: Document {n}", f"Summary: {text}")
         for n, text in enumerate(("one", "two", "three", "four", "five"), 1)]
     assert "No full text stored" not in user.content
 

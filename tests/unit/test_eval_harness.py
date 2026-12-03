@@ -158,7 +158,8 @@ def _call(index, name, disposition="executed", **extra):
 
 def test_turn_record_puts_the_spans_in_step_order_and_attaches_retrieval_to_its_own_call():
     brief = "[E1] Report\n\nReports:\nquoted text that repeats the template\n"
-    message = prompt_text.render("final.user", clock="Current time: now", question="Q?", brief=brief)
+    message = prompt_text.render("final.user", clock="Current time: now", language="English", question="Q?",
+                                 brief=brief)
     spans = [
         _span("s3", "step", output={"calls": [_call(0, "browse_news")]}, step=3),
         _span("browse", "tool", "browse_news", "s3", input={"days": 1},

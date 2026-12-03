@@ -82,16 +82,18 @@ def _two_fulltext_registry() -> EvidenceRegistry:
 
 
 ARTICLE_BLOCK = (
-    "[E2] Title: Google’s Genie 4 world model adds audio, more realistic worlds\n"
+    "[E2] Publisher: TechCrunch, media | Published: 2026-11-12 (Thursday)\n"
+    "Title: Google’s Genie 4 world model adds audio, more realistic worlds\n"
     "Chinese title: 谷歌 Genie 4 世界模型新增音频与更真实的场景\n"
-    "Publisher: TechCrunch, media | Date: 2026-11-12 | Topics: ai | Type: release\n"
+    "Topics: ai | Type: release\n"
     "Coverage: 5 reports, 3 publishers, including an official publisher, first 2026-11-11, latest 2026-11-13\n"
     "Summary: 谷歌发布 Genie 4。"
 )
 ARTICLE_BODY = "\nFull text, first 40 of 12034 characters:\n" + "正" * 40
 OTHER_BLOCK = (
-    "[E3] Title: Genie 4 arrives\n"
-    "Publisher: The Verge, media | Date: 2026-11-12 | Topics: ai | Type: news\n"
+    "[E3] Publisher: The Verge, media | Published: 2026-11-12 (Thursday)\n"
+    "Title: Genie 4 arrives\n"
+    "Topics: ai | Type: news\n"
     "Summary: 谷歌发布 Genie 4。"
 )
 OTHER_BODY = "\nFull text, first 40 of 21840 characters:\n" + "文" * 40
@@ -116,14 +118,16 @@ def test_render_omits_optional_lines_and_marks_missing_body() -> None:
     text, dropped = render_for_synthesis(registry, 10_000)
     assert dropped == []
     assert text == (
-        "[E2] Title: Google’s Genie 4 world model adds audio, more realistic worlds\n"
-        "Publisher: TechCrunch, media | Date: 2026-11-12 | Topics: ai, software\n"
+        "[E2] Publisher: TechCrunch, media | Published: 2026-11-12 (Thursday)\n"
+        "Title: Google’s Genie 4 world model adds audio, more realistic worlds\n"
+        "Topics: ai, software\n"
         "Coverage: 5 reports, 3 publishers, first 2026-11-11, latest 2026-11-13\n"
         "Summary: 谷歌发布 Genie 4。\n"
         "No full text stored: the summary is based only on the title and an excerpt.\n"
         "\n"
-        "[E3] Title: Genie 4 arrives\n"
-        "Publisher: The Verge, media | Date: 2026-11-12 | Topics: ai | Type: news\n"
+        "[E3] Publisher: The Verge, media | Published: 2026-11-12 (Thursday)\n"
+        "Title: Genie 4 arrives\n"
+        "Topics: ai | Type: news\n"
         "Summary: 谷歌发布 Genie 4。\n"
         "Full text, 4 characters:\n"
         "正文全文"
@@ -168,19 +172,22 @@ def test_brief_marks_entries_cited_in_a_past_answer_once_told_is_written() -> No
 
     # After the coverage line, or the line before Summary when there is none; history items are marked too.
     assert marked == (
-        "[E1] Title: Google’s Genie 4 world model adds audio, more realistic worlds\n"
+        "[E1] Publisher: TechCrunch, media | Published: 2026-11-12 (Thursday)\n"
+        "Title: Google’s Genie 4 world model adds audio, more realistic worlds\n"
         "Chinese title: 谷歌 Genie 4 世界模型新增音频与更真实的场景\n"
-        "Publisher: TechCrunch, media | Date: 2026-11-12 | Topics: ai | Type: release\n"
+        "Topics: ai | Type: release\n"
         "Coverage: 5 reports, 3 publishers, including an official publisher, first 2026-11-11, latest 2026-11-13\n"
         "Cited in the answer on 2026-11-25\n"
         "Summary: 谷歌发布 Genie 4。\n"
         "\n"
-        "[E2] Title: Genie 4 arrives\n"
-        "Publisher: The Verge, media | Date: 2026-11-12 | Topics: ai | Type: news\n"
+        "[E2] Publisher: The Verge, media | Published: 2026-11-12 (Thursday)\n"
+        "Title: Genie 4 arrives\n"
+        "Topics: ai | Type: news\n"
         "Summary: 谷歌发布 Genie 4。\n"
         "\n"
-        "[E3] Title: Genie 4 arrives\n"
-        "Publisher: The Verge, media | Date: 2026-11-12 | Topics: ai | Type: news\n"
+        "[E3] Publisher: The Verge, media | Published: 2026-11-12 (Thursday)\n"
+        "Title: Genie 4 arrives\n"
+        "Topics: ai | Type: news\n"
         "Cited in the answer on 2026-11-20\n"
         "Summary: 谷歌发布 Genie 4。"
     )

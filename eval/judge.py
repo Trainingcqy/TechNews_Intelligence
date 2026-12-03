@@ -43,7 +43,8 @@ _SENTENCE_RE = re.compile(rf".*?(?:(?:[。！？!?]|\.(?={_CLOSE}{_CITES}(?:\s|$
 _CITE_RE = re.compile(r"\[(\d+)\]")
 _PERIOD_END_RE = re.compile(rf"\.{_CLOSE}{_CITES}$")
 _CHINESE_RE = re.compile(r"[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]")
-_ENTRY_RE = re.compile(r"^\[(E\d+)\] Title: ", re.M)
+# Briefs written before the publisher moved to the id line start their entries with the title.
+_ENTRY_RE = re.compile(r"^\[(E\d+)\] (?:Publisher|Title): ", re.M)
 
 
 def split_statements(text: str) -> list[Statement]:

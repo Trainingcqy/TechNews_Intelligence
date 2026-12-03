@@ -191,8 +191,8 @@ def test_turn_runs_in_the_user_zone(turn, monkeypatch):
     assert '[E2] The Verge · media · 11-11 "Genie 4 hands-on"' in search_text
     assert '[E1] "Genie 4 adds audio" TechCrunch · 2026-11-11 | ' in read_text
     last = r.final.calls[0][-1].content
-    assert last.startswith(prompts.final_clock(now) + "\n\nUser question:\n")
-    assert "Date: 2026-11-11" in last and "first 2026-11-11, latest 2026-11-11" in last
+    assert last.startswith(prompts.final_clock(now) + "\n\nUser question, written in Chinese:\n")
+    assert "Published: 2026-11-11 (Wednesday)" in last and "first 2026-11-11, latest 2026-11-11" in last
     assert r.answer.process.items[1] == replace(READ, meta="TechCrunch 2026-11-11")
     assert r.answer.sources[0].published_at == "2026-11-11"
 
@@ -295,7 +295,7 @@ def test_normal_answer(turn):
     system, *context, last = synthesis
     assert system == SystemMessage(prompts.FINAL_SYSTEM_PROMPT)
     assert context == [HumanMessage("上一个问题"), AIMessage("上一个回答")]
-    assert "\n\nReports:\n[E1] Title: Genie 4 adds audio\n" in last.content
+    assert "\n\nReports:\n[E1] Publisher: " in last.content and "\nTitle: Genie 4 adds audio\n" in last.content
     assert BODY in last.content
     assert last.content.endswith("Write the final answer now. Its first line is the status line.")
 
@@ -689,7 +689,7 @@ def test_follow_check_without_new_reports_beside_evidence_of_this_turn_is_synthe
     assert r.answer.status == "answered"
     assert r.trace.output["route"] == {"decision": "synthesize", "tools_called": True, "citable": 1}
     assert ("\n\nReports:\nFollows without new reports: Genie 4 (since 2026-11-10), 具身智能 (last 14 days)\n\n"
-            "[E1] Title: ") in r.final.calls[0][-1].content
+            "[E1] Publisher: ") in r.final.calls[0][-1].content
 
 
 def test_a_turn_without_check_follows_reads_no_follows(turn, monkeypatch):
@@ -938,7 +938,8 @@ def test_done_in_the_first_step_rewrites_from_the_reports_of_the_last_answer(tur
 
     assert r.answer == _answered()
     assert r.events == [UNDERSTANDING, WRITING]
-    assert "\n\nReports:\n[E1] Title: Genie 4 adds audio\n" in r.final.calls[0][-1].content
+    last = r.final.calls[0][-1].content
+    assert "\n\nReports:\n[E1] Publisher: " in last and "\nTitle: Genie 4 adds audio\n" in last
     assert _spans(r.trace, "step")[0].output == {"calls": [], "reply": "DONE"}
     assert r.trace.output["route"] == {"decision": "synthesize", "tools_called": False, "citable": 1}
 

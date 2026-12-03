@@ -1,7 +1,7 @@
 """Benchmark metrics, the funnel of gold story groups, and the results of the behavior cases.
 
-See dev/docs/评测重设计方案.md sections 5.4, 6.4 and 6.5. Every function reads records only. A metric maps a question
-or case id to one (numerator, denominator) pair per run, the form eval/stats.py takes.
+Every function reads records only. A metric maps a question or case id to one (numerator, denominator) pair per run,
+the form eval/stats.py takes.
 """
 
 from __future__ import annotations

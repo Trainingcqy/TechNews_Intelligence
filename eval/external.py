@@ -1,9 +1,7 @@
-"""The support judgment on data that other people labelled: how far the judge agrees with labels this project had no
-part in.
+"""The support judgment on data that other people labelled.
 
-See dev/docs/评测重设计方案.md section 8.5. A dataset is read from files outside the repository. Each item goes to the
-judge as one first round of support, with its document as the one report that every sentence cites; the calls are
-written to external.jsonl of a run directory.
+A dataset is read from files outside the repository. Each item goes to the judge as one first round of support, with
+its document as the one report that every sentence cites; the calls are written to external.jsonl of a run directory.
 """
 
 from __future__ import annotations

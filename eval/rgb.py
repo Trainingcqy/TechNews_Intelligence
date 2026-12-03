@@ -1,8 +1,8 @@
-"""The writing stage on questions that other people wrote: RGB (Chen et al., AAAI 2024).
+"""The writing stage on the questions of RGB (Chen et al., AAAI 2024).
 
-See dev/docs/评测重设计方案.md section 6.6. A question goes to the writer with five documents of the dataset as its
-reports: the product's brief, system prompt, writer model and citation check, without the search before them. The
-calls are written to rgb.jsonl of a run directory. Nothing here opens a database.
+A question goes to the writer with five documents of the dataset as its reports: the product's brief, system prompt,
+writer model and citation check, without the search before them. The calls are written to rgb.jsonl of a run
+directory. Nothing here opens a database.
 """
 
 from __future__ import annotations

@@ -1,7 +1,7 @@
-"""python -m eval <command>. See dev/docs/评测重设计方案.md section 13.
+"""python -m eval <command>.
 
-run, retrieval, validate and sheets connect to a snapshot database named by --db and refuse any other database; judge,
-calibrate, report and compare read the records of a run directory only; external and rgb read a dataset from files.
+run, retrieval, validate and sheets connect to the snapshot database named by --db and refuse any other; judge,
+calibrate, report and compare read a run directory only; external and rgb read a dataset from files.
 """
 
 from __future__ import annotations

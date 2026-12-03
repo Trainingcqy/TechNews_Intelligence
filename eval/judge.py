@@ -1,7 +1,6 @@
 """The judge: statement and brief splitting, the four judgments, and one Claude Code command line call per judgment.
 
-See dev/docs/评测重设计方案.md section 8. The code splits answers into statements so that the denominators of the
-support metrics do not depend on the judge.
+The code splits answers into statements so that the denominators of the support metrics do not depend on the judge.
 """
 
 from __future__ import annotations

@@ -1,9 +1,8 @@
 """The behavior scenarios: scripted conversations with the checks on each turn.
 
-Groups, as in dev/docs/评测重设计方案.md section 5.3: A no reports needed, B clarification, C out of scope, D news
-questions, E periods and digests, F links given by the user, G format and language, H follow-up turns, I memory.
-Dates are written as day offsets from the clock of the turn, so the scenarios do not depend on one snapshot; what a
-scenario needs from the snapshot is a precondition.
+Groups: A no reports needed, B clarification, C out of scope, D news questions, E periods and digests, F links given
+by the user, G format and language, H follow-up turns, I memory. Dates are day offsets from the clock of the turn, so
+the scenarios do not depend on one snapshot; what a scenario needs from the snapshot is a precondition.
 """
 
 from __future__ import annotations

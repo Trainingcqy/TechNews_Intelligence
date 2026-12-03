@@ -1,8 +1,6 @@
 """The Markdown report of an evaluation run and the comparison of two runs.
 
-See dev/docs/评测重设计方案.md section 9. The functions read the files of run directories only: run.json, turns.jsonl,
-judgments.jsonl, retrieval.jsonl, calibration.jsonl, blind.md, blind_key.json, external.jsonl and rgb.jsonl. A section
-without data is left out.
+The functions read the files of run directories only. A section without data is left out.
 """
 
 from __future__ import annotations
@@ -436,7 +434,7 @@ def _calibration_blocks(run_dir: Path, turns, judgments) -> list[str]:
              f"重判 {failed['repeat']} 次。"]
     if sheet is not None:
         notes.append(f"盲标表里没有填 y 或 n 的条目 {blind.unlabelled} 条，未计入。")
-    return ["## 判官校准", _table(["项", "数值", "个数", "方案的门槛"], rows), *notes]
+    return ["## 判官校准", _table(["项", "数值", "个数", "门槛"], rows), *notes]
 
 
 def _external_blocks(run_dir: Path) -> list[str]:
@@ -458,7 +456,7 @@ def _external_blocks(run_dir: Path) -> list[str]:
              f"判官认为不含新闻事实的句子 {external.scores(records).not_factual} 条，按没有标出计。"
              f"失败而未计入的判定 {sum(record['error'] is not None for record in records)} 次。"
              f"判定的 cost_usd 之和 {sum(costs):.4f}。",
-             "方案的门槛：全部句子上的 Cohen's kappa 不低于 0.6。"]
+             "门槛：全部句子上的 Cohen's kappa 不低于 0.6。"]
     headers = ["范围", "句子数", "人工标出", "判官标出", "精确率", "95% 区间", "召回率", "95% 区间", "平衡准确率",
                "Cohen's kappa"]
     return ["## 外部人工标注集上的判官", _table(headers, rows), *notes]

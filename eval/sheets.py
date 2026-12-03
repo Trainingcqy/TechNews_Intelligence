@@ -1,7 +1,7 @@
 """Label sheets: Markdown files a person fills in, and reading them back.
 
 An entry is a `## <n>. <id>` heading. Under it, a line `name: [value]` is a field; the text after the bracket and
-every line starting with `>` are context. See dev/docs/评测重设计方案.md section 6.2.
+every line starting with `>` are context.
 """
 
 from __future__ import annotations

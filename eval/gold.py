@@ -1,7 +1,7 @@
 """Checks the gold of the benchmark questions against a snapshot before a run.
 
 Wrong gold raises no error, it only makes the metrics wrong: a quote that is not in the body, a story id without a
-retrievable article, a key that the summary already gives away. See dev/docs/评测重设计方案.md sections 6.1 to 6.3.
+retrievable article, a key that the summary already gives away.
 """
 
 from __future__ import annotations

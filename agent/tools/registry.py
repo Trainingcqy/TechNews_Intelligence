@@ -132,7 +132,7 @@ class TurnState:
     user_urls: set[str]  # 当前问题和历史用户消息中出现过的地址，已经过 url_key
     read_count: int = 0
     seen_calls: set[str] = field(default_factory=set)
-    allow_any_library_url: bool = False  # 只有 MCP 入口设为 True，见第 23.8 节
+    allow_any_library_url: bool = False  # True only at the MCP entry
     user_key: str | None = None  # whose follows check_follows reads
     history_reader: Callable[[], list[dict]] | None = None  # the user's past messages; only the web channel has them
 

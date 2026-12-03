@@ -1,8 +1,8 @@
 """Calibration of the support judgment: perturbations it must detect, a repeat of the same judgments, and a sheet
 on which a person labels statements blind.
 
-See dev/docs/评测重设计方案.md section 8.4. Everything reads the records of a run directory; the judge calls are
-written to calibration.jsonl, the blind sheet to blind.md, blind/ and blind_key.json.
+Everything reads the records of a run directory; the judge calls are written to calibration.jsonl, the blind sheet
+to blind.md, blind/ and blind_key.json.
 """
 
 from __future__ import annotations

@@ -1,8 +1,9 @@
-"""Calibration of the support judgment: perturbations it must detect, a repeat of the same judgments, and a sheet
-on which a person labels statements blind.
+"""Calibration of the support judgment: perturbations it must detect, a repeat of the same judgments, a sheet on
+which a person labels statements blind, and a second sheet on which the person reviews the labels that differ from
+the judge's with the judge's reasons at hand.
 
 Everything reads the records of a run directory; the judge calls are written to calibration.jsonl, the blind sheet
-to blind.md, blind/ and blind_key.json.
+to blind.md, blind/ and blind_key.json, the review sheet to blind_review.md.
 """
 
 from __future__ import annotations
@@ -52,6 +53,8 @@ SHEET_FILE = "blind.md"
 KEY_FILE = "blind_key.json"
 REPORTS_DIR = "blind"
 LABEL = "有依据"
+REVIEW_FILE = "blind_review.md"
+REVIEW_LABEL = "同意判官"
 
 _NUMBER_RE = re.compile(r"\d+(?:[.,]\d+)*")
 _CITE_RE = re.compile(r"\[\d+\]")
@@ -355,3 +358,116 @@ def read_blind(run_dir: str | Path) -> BlindScores | None:
     if not sheet.exists() or not key.exists():
         return None
     return blind_scores(sheet.read_text(encoding="utf-8"), json.loads(key.read_text(encoding="utf-8")))
+
+
+# --- the review of the blind sheet ---
+
+REVIEW_HEAD = [
+    "# 盲标复核：标注与判官不一致的条目",
+    "",
+    "盲标表里标注与判官的结论不一致的条目列在下面，各带判官写下的理由和它引的原文。对照报道全文看判官说的那一处是否属实，"
+    f"再填 `{REVIEW_LABEL}: [ ]`：",
+    "",
+    "- y：判官的结论成立。",
+    "- n：判官说的不属实，或者你仍认为原来的标注对；在备注里写出是哪一处。",
+    "- s：判官说的属实，但你认为这点出入不该算作没有依据。",
+    "",
+    "当时标 n 的原因不是找不到依据时，例如认为这句话与问题无关，填 y 并在备注里写当时的原因。"
+    "以 `>` 开头的行是供核对的内容，报道全文的路径相对于这份表。",
+    "",
+]
+_CLASS_LABELS = {"supported": "有依据", "unsupported": "找不到依据", "miscited": "所引的报道里找不到，别的报道里有"}
+
+
+def _differs(label: str, found: str) -> bool:
+    """Whether a label of the blind sheet, y or n, goes against the class the judge gave the statement."""
+    return (label == "n") != (found in FLAGGED)
+
+
+def write_review(run_dir: str | Path) -> Path:
+    """Writes blind_review.md from the filled blind sheet: its entries on which the person and the judge differ, each
+    with what the two rounds of the judge wrote about the statement."""
+    run_dir = Path(run_dir)
+    turns, judgments = _load(run_dir)
+    by_request = {turn["request_id"]: turn for turn in turns}
+    outputs = {(j["request_id"], j["key"]): j["output"] for j in judgments if j["error"] is None}
+    key = json.loads((run_dir / KEY_FILE).read_text(encoding="utf-8"))
+    labels = sheets.parse((run_dir / SHEET_FILE).read_text(encoding="utf-8"))
+    lines = list(REVIEW_HEAD)
+    number = 0
+    for entry_id, entry in key.items():
+        label = labels.get(entry_id, {}).get(LABEL, "").lower()
+        if label not in ("y", "n") or not _differs(label, entry["class"]):
+            continue
+        number += 1
+        turn = by_request[entry["request_id"]]
+        statement = split_statements(turn["text"])[entry["statement"]]
+        first = next(item for item in outputs[turn["request_id"], "support"]["statements"]
+                     if item["index"] == statement.index)
+        second = next((item for item in (outputs.get((turn["request_id"], "recheck")) or {"statements": []})
+                       ["statements"] if item["index"] == statement.index), None)
+        note = labels[entry_id].get("备注", "")
+        lines += [f"## {number}. {entry_id}",
+                  _quoted("你的标注", ("有依据" if label == "y" else "没有依据") + (f"，备注：{note}" if note else "")),
+                  _quoted("判官的结论", _CLASS_LABELS[entry["class"]]),
+                  _quoted("问题", turn["question"]), _quoted("陈述", statement.text)]
+        if statement.header is not None:
+            lines.append(_quoted("表头", statement.header))
+        lines += [_quoted("判官认为所引报道里找不到的内容", part) for part in first["missing"]]
+        if first["evidence"]:
+            lines.append(_quoted("判官在所引报道里对照的原文", first["evidence"]))
+        if second is not None and second["evidence"]:
+            lines.append(_quoted(f"判官第二轮在全部报道里核对的结果，涉及 {'、'.join(second['reports'])}",
+                                 second["evidence"]))
+        lines += [_quoted("所引报道的全文", f"{REPORTS_DIR}/{entry_id}.md"), sheets.field(REVIEW_LABEL),
+                  sheets.field("备注"), ""]
+    path = run_dir / REVIEW_FILE
+    path.write_text("\n".join(lines), encoding="utf-8", newline="\n")
+    return path
+
+
+@dataclass(frozen=True)
+class ReviewScores:
+    """The judge after the person has seen its reasons. Not a blind comparison."""
+
+    answered: int  # entries of the review sheet answered with y, n or s
+    unanswered: int
+    real: tuple[int, int]  # (statements whose fault the person confirms, statements the judge flagged)
+    counted: tuple[int, int]  # (statements the person too counts as unsupported, statements the judge flagged)
+    missed: tuple[int, int]  # (statements the person still finds unsupported, statements the judge supports)
+
+
+def review_scores(sheet: str, review: str, key: Mapping[str, Mapping[str, Any]]) -> ReviewScores:
+    """A label of the blind sheet that agrees with the judge stands. One that differs is replaced by the answer of
+    the review: y takes the judge's side, n keeps the person's, and s grants that the fault the judge names is real
+    but does not count the statement as unsupported. An entry that differs and has no answer is left out."""
+    labels, answers = sheets.parse(sheet), sheets.parse(review)
+    answered = unanswered = real = counted = flagged = missed = supported = 0
+    for entry_id, entry in key.items():
+        label = labels.get(entry_id, {}).get(LABEL, "").lower()
+        if label not in ("y", "n"):
+            continue
+        answer = "y"
+        if _differs(label, entry["class"]):
+            answer = answers.get(entry_id, {}).get(REVIEW_LABEL, "").lower()
+            if answer not in ("y", "n", "s"):
+                unanswered += 1
+                continue
+            answered += 1
+        if entry["class"] in FLAGGED:
+            flagged += 1
+            real += answer in ("y", "s")
+            counted += answer == "y"
+        else:
+            supported += 1
+            missed += answer == "n"
+    return ReviewScores(answered, unanswered, (real, flagged), (counted, flagged), (missed, supported))
+
+
+def read_review(run_dir: str | Path) -> ReviewScores | None:
+    """The scores of the filled review sheet; None when it, the blind sheet or the key is missing."""
+    paths = [Path(run_dir) / name for name in (SHEET_FILE, REVIEW_FILE, KEY_FILE)]
+    if not all(path.exists() for path in paths):
+        return None
+    sheet, review, key = (path.read_text(encoding="utf-8") for path in paths)
+    return review_scores(sheet, review, json.loads(key))

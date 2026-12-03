@@ -429,12 +429,25 @@ def _calibration_blocks(run_dir: Path, turns, judgments) -> list[str]:
         ["盲标：检出无依据陈述的召回率", _ratio(*blind.recall), blind.labelled, "无"],
         ["盲标：Cohen's kappa", _fmt(blind.kappa, plain=True), blind.labelled, "0.6"],
     ]
+    review = calibration.read_review(run_dir)
+    if review is not None:
+        rows += [
+            ["复核：判官标出的陈述里，出入属实的", _ratio(*review.real), review.answered, "无"],
+            ["复核：判官标出的陈述里，标注者也算作没有依据的", _ratio(*review.counted), review.answered, "无"],
+            ["复核：判官判为有依据的陈述里，标注者仍认为没有依据的", _ratio(*review.missed), review.answered, "无"],
+        ]
     failed = calibration.failed_calls(records)
-    notes = ["个数一列：检出率是送判的改动条数，一致率是重判的回答数，盲标是标注了 y 或 n 的陈述数。",
+    notes = ["个数一列：检出率是送判的改动条数，一致率是重判的回答数，盲标是标注了 y 或 n 的陈述数，"
+             "复核是填了 y、n 或 s 的条目数。",
              f"失败而未计入的判定：改动数字 {failed['number']} 次，改动引用 {failed['citation']} 次，"
              f"重判 {failed['repeat']} 次。"]
     if sheet is not None:
         notes.append(f"盲标表里没有填 y 或 n 的条目 {blind.unlabelled} 条，未计入。")
+    if review is not None:
+        notes.append("复核：盲标与判官不一致的条目连同判官写下的理由交给标注者，标注者填 y、n 或 s。"
+                     "y 是判官的结论成立，n 是判官说的不属实或维持原来的标注，s 是判官说的属实、但这点出入不该算作没有依据。"
+                     "盲标时已与判官一致的条目按 y 计。出入属实指 y 或 s，标注者也算作没有依据指 y，仍认为没有依据指 n。"
+                     f"复核不是盲标，标注者看到了判官的理由。复核表里没有填的条目 {review.unanswered} 条，未计入。")
     return ["## 判官校准", _table(["项", "数值", "个数", "门槛"], rows), *notes]
 
 

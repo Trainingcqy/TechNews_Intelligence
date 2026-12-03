@@ -3,7 +3,7 @@ import re
 from collections import Counter
 
 import eval.judge as judge
-from eval import calibration
+from eval import calibration, report
 from eval.calibration import (
     agreement,
     blind_scores,
@@ -12,9 +12,12 @@ from eval.calibration import (
     detection,
     perturb_run,
     read_blind,
+    read_review,
     repeat_run,
     repeat_turns,
+    review_scores,
     sample_perturbations,
+    write_review,
     write_sheet,
 )
 from eval.judge import Reply, Statement, cited_reports, split_statements
@@ -158,14 +161,14 @@ def test_detection_and_agreement():
     assert calibration.failed_calls(repeated)["repeat"] == 2
 
 
-def _fill(sheet, labels):
+def _fill(sheet, labels, field="有依据"):
     lines, current = [], None
     for line in sheet.splitlines():
         heading = re.match(r"## \d+\. (\S+)$", line)
         if heading:
             current = heading[1]
-        if line == "有依据: [ ]" and current in labels:
-            line = f"有依据: [{labels[current]}]"
+        if line == f"{field}: [ ]" and current in labels:
+            line = f"{field}: [{labels[current]}]"
         lines.append(line)
     return "\n".join(lines)
 
@@ -214,6 +217,83 @@ def test_blind_scores():
     assert (found.precision, found.recall) == ((2, 3), (2, 2))
     assert found.kappa == cohen_kappa(
         [(True, True), (True, False), (False, False), (False, False), (True, True), (False, False)])
+
+
+def test_review_sheet_lists_the_entries_that_differ_with_the_reasons_of_the_judge(tmp_path):
+    turns = [_turn(0), _turn(1)]
+    first = {"statements": [
+        {"index": 0, "factual": True, "supported": True, "missing": [], "evidence": "Alpha sold 120 units."},
+        {"index": 1, "factual": True, "supported": False, "missing": ["the count of 40", "the unit"],
+         "evidence": "Beta sold 4 units."},
+        {"index": 2, "factual": True, "supported": False, "missing": ["the growth"], "evidence": ""},
+        {"index": 3, "factual": True, "supported": True, "missing": [], "evidence": "Alpha sold 120 units."}]}
+    second = {"statements": [{"index": 1, "found": False, "reports": ["E2"], "evidence": "No report gives 40."},
+                             {"index": 2, "found": True, "reports": ["E3", "E1"], "evidence": "Gamma grew 75 percent."}]}
+    # The second round records the parts the first one left open.
+    open_parts = {"statements": [{"index": 1, "missing": ["the count of 40", "the unit"]},
+                                 {"index": 2, "missing": ["the growth"]}]}
+    _write(tmp_path / "turns.jsonl", turns)
+    _write(tmp_path / "judgments.jsonl", [record for turn in turns for record in (
+        _record(turn, "support", first), {**_record(turn, "recheck", second), "input": open_parts})])
+    sheet = write_sheet(tmp_path).read_text(encoding="utf-8")
+    key = json.loads((tmp_path / "blind_key.json").read_text(encoding="utf-8"))
+    # The entries of the second answer get no label, and an entry without a label is not reviewed.
+    entry = {entry["statement"]: entry_id for entry_id, entry in key.items() if entry["request_id"] == "r0"}
+    assert len(key) == 8
+    assert {key[entry[i]]["class"] for i in (1, 2)} == {"unsupported", "miscited"}
+    # The person found the flagged statements supported and the first one, which the judge supports, not.
+    labels = {entry[0]: "n", entry[1]: "y", entry[2]: "Y", entry[3]: "y"}
+    (tmp_path / "blind.md").write_text(_fill(sheet, labels), encoding="utf-8")
+    assert read_review(tmp_path) is None
+
+    review = write_review(tmp_path).read_text(encoding="utf-8")
+
+    listed = re.findall(r"^## \d+\. (\S+)$", review, re.M)
+    assert sorted(listed) == sorted(entry[i] for i in (0, 1, 2))
+    assert [int(n) for n in re.findall(r"^## (\d+)\. ", review, re.M)] == [1, 2, 3]
+    blocks = {name: review.split(f". {name}\n")[1].split("\n\n")[0].splitlines() for name in listed}
+    assert blocks[entry[1]] == [
+        "> 你的标注：有依据", "> 判官的结论：找不到依据", "> 问题：问题", "> 陈述：乙卖出 40 台。[2]",
+        "> 判官认为所引报道里找不到的内容：the count of 40", "> 判官认为所引报道里找不到的内容：the unit",
+        "> 判官在所引报道里对照的原文：Beta sold 4 units.",
+        "> 判官第二轮在全部报道里核对的结果，涉及 E2：No report gives 40.",
+        f"> 所引报道的全文：blind/{entry[1]}.md", "同意判官: [ ]", "备注: [ ]"]
+    assert blocks[entry[2]][1:3] + blocks[entry[2]][4:6] == [
+        "> 判官的结论：所引的报道里找不到，别的报道里有", "> 问题：问题", "> 判官认为所引报道里找不到的内容：the growth",
+        "> 判官第二轮在全部报道里核对的结果，涉及 E3、E1：Gamma grew 75 percent."]
+    assert blocks[entry[0]][:2] + blocks[entry[0]][4:5] == [
+        "> 你的标注：没有依据", "> 判官的结论：有依据", "> 判官在所引报道里对照的原文：Alpha sold 120 units."]
+
+    answers = {entry[0]: "y", entry[1]: "s", entry[2]: "y"}
+    (tmp_path / "blind_review.md").write_text(_fill(review, answers, "同意判官"), encoding="utf-8")
+    found = read_review(tmp_path)
+    assert (found.answered, found.real, found.counted, found.missed) == (3, (2, 2), (1, 2), (0, 2))
+    section = "\n".join(report._calibration_blocks(tmp_path, turns, list(read_jsonl(tmp_path / "judgments.jsonl"))))
+    assert "| 复核：判官标出的陈述里，出入属实的 | 100.0%，2 / 2 | 3 |" in section
+    assert "| 复核：判官标出的陈述里，标注者也算作没有依据的 | 50.0%，1 / 2 | 3 |" in section
+    assert "| 复核：判官判为有依据的陈述里，标注者仍认为没有依据的 | 0.0%，0 / 2 | 3 |" in section
+
+
+def test_review_scores():
+    classes = ["unsupported", "miscited", "unsupported", "unsupported", "miscited", "supported", "supported",
+               "supported", "supported", "unsupported", "supported"]
+    key = {f"s{i}": {"class": c} for i, c in enumerate(classes, 1)}
+    # s1 and s8 agree with the judge blind; s9 has no label; the others differ from the judge.
+    blind = ["n", "y", "y", "y", "y", "n", "n", "y", "", "y", "n"]
+    sheet = "\n".join(f"## {i}. s{i}\n有依据: [{v}]" for i, v in enumerate(blind, 1))
+    # s2 takes the judge's side, s3 grants the fault without counting it, s4 keeps the label, s5 is not answered;
+    # s6 withdraws the n it gave a statement the judge supports, s7 keeps it, and the s of s11 names no fault to keep
+    # it for; the answer of s8 is not asked for.
+    answers = {2: "Y", 3: "s", 4: "n", 5: "", 6: "y", 7: "n", 8: "n", 10: "?", 11: "s"}
+    review = "\n".join(f"## {n}. s{i}\n同意判官: [{v}]" for n, (i, v) in enumerate(answers.items(), 1))
+
+    found = review_scores(sheet, review, key)
+
+    assert (found.answered, found.unanswered) == (6, 2)
+    # Flagged by the judge and counted: s1, s2, s3, s4.
+    assert (found.real, found.counted) == ((3, 4), (2, 4))
+    # Supported by the judge and counted: s6, s7, s8, s11.
+    assert found.missed == (1, 4)
 
 
 class FakeJudge:

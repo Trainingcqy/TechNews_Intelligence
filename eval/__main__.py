@@ -173,12 +173,13 @@ def _calibrate(args: argparse.Namespace) -> int:
     from eval import calibration
 
     run_dir = _existing(args.run)
-    if args.step == "sheet":
-        sheet = run_dir / calibration.SHEET_FILE
-        if sheet.exists():
+    if args.step in ("sheet", "review"):
+        name, write = ((calibration.SHEET_FILE, calibration.write_sheet) if args.step == "sheet" else
+                       (calibration.REVIEW_FILE, calibration.write_review))
+        if (run_dir / name).exists():
             # The sheet on disk may hold what a person filled in.
-            raise SystemExit(f"not written, {sheet} exists")
-        print(calibration.write_sheet(run_dir))
+            raise SystemExit(f"not written, {run_dir / name} exists")
+        print(write(run_dir))
         return 0
     run = calibration.perturb_run if args.step == "perturb" else calibration.repeat_run
     counts = run(run_dir, model=args.model, effort=args.effort, workers=args.workers)
@@ -291,8 +292,9 @@ def main(argv: list[str] | None = None) -> int:
 
     calibrate = commands.add_parser("calibrate", help="calibrate the support judgment on the records of a run")
     calibrate.add_argument("run")
-    calibrate.add_argument("step", choices=("perturb", "repeat", "sheet"),
-                           help="perturb and repeat call the judge; sheet writes the blind sheet")
+    calibrate.add_argument("step", choices=("perturb", "repeat", "sheet", "review"),
+                           help="perturb and repeat call the judge; sheet writes the blind sheet, review the sheet of "
+                                "its entries that differ from the judge")
     calibrate.set_defaults(handler=_calibrate)
 
     external = commands.add_parser("external", help="send a dataset labelled by other people to the judge")

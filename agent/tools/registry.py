@@ -67,7 +67,7 @@ class _StoryArgs(BaseModel):
 class SearchNewsArgs(_StoryArgs):
     tool = "search_news"
     query: str
-    sort: Literal["relevance", "importance", "time"] = "relevance"
+    sort: Literal["relevance", "importance"] = "relevance"
     limit: int = Field(default=8, ge=1, le=20)
 
     @field_validator("query")

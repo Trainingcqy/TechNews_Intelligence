@@ -206,8 +206,6 @@ def search_stories(
             match_score=candidate["match_score"] if candidate else None,
             outside_window=outside_window,
         ))
-    if query and sort == "time":
-        hits.sort(key=lambda hit: hit.lead.published_at, reverse=True)
     # Browsed stories match the query literally, however weak the first candidate is.
     weak_match = bool(candidates) and not browsed and candidates[0]["match_score"] < WEAK_MATCH_THRESHOLD
     return SearchResult(hits=hits, weak_match=weak_match, browsed=browsed)

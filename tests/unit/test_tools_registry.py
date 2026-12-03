@@ -227,13 +227,13 @@ def test_search_and_browse_pass_their_arguments_to_search_stories(monkeypatch):
     with using_clock(NOW):
         search.run_search_news(SearchNewsArgs(query="Genie 4", days=3, start_date="2026-11-01",
                                               end_date="2026-11-02", topic="ai", kind="release",
-                                              publisher_kind="media", sort="time", limit=5))
+                                              publisher_kind="media", sort="importance", limit=5))
         search.run_browse_news(BrowseNewsArgs())
         search.run_browse_news(BrowseNewsArgs(kind="research", sort="time"))
 
     assert calls == [
         {"query": "Genie 4", "days": 3, "start_date": date(2026, 11, 1), "end_date": date(2026, 11, 2),
-         "topic": "ai", "kinds": ("release",), "publisher_kind": "media", "sort": "time", "limit": 5},
+         "topic": "ai", "kinds": ("release",), "publisher_kind": "media", "sort": "importance", "limit": 5},
         {"query": None, "days": 14, "start_date": date(2026, 11, 15), "end_date": None, "topic": None, "kinds": None,
          "publisher_kind": None, "sort": "importance", "limit": 20},
         {"query": None, "days": 14, "start_date": date(2026, 11, 15), "end_date": None, "topic": None,
@@ -266,10 +266,10 @@ def _commit(name: str, args, hits: list[StoryHit]) -> ToolOutcome:
 def test_search_and_browse_texts_name_their_tool():
     hit = StoryHit(lead=ARTICLE, stats=STATS, related=(), match_score=None)
     found = _commit("search_news", SearchNewsArgs(query="Genie 4", kind="release", start_date="2026-11-01",
-                                                  sort="time"), [hit])
+                                                  sort="importance"), [hit])
     assert (found.name, found.ok) == ("search_news", True)
     assert found.gather_text.startswith(
-        'search_news results, query="Genie 4", kind=release, 2026-11-01 to today, by time: 1 story\n'
+        'search_news results, query="Genie 4", kind=release, 2026-11-01 to today, by importance: 1 story\n'
         "[E1] Genie 4 adds audio\n")
     browsed = _commit("browse_news", BrowseNewsArgs(topic="ai", days=7), [hit])
     assert (browsed.name, browsed.ok) == ("browse_news", True)

@@ -213,8 +213,7 @@ def fixed_query_metrics(records: Sequence[RetrievalRecord], questions: Mapping[s
             add("pool_recall", qid, sum(_found(groups, (p["story_id"] for p in record["pool"]))), len(groups))
             add("rerank_recall", qid, sum(_found(groups, _reranked_stories(record))), len(groups))
             add("recall@20", qid, sum(_found(groups, stories[:20])), len(groups))
-            if category in ("fact", "entity"):
-                add("recall@8", qid, sum(_found(groups, stories[:8])), len(groups))
+            add("recall@8", qid, sum(_found(groups, stories[:8])), len(groups))
             if category == "fact":
                 gold = set().union(*groups)
                 rank = next((i for i, story_id in enumerate(stories[:20], 1) if story_id in gold), None)
@@ -323,12 +322,7 @@ def miss_categories(turns: Sequence[TurnRecord], questions: Mapping[str, Questio
 
 def attribution(records: Sequence[RetrievalRecord], turns: Sequence[TurnRecord],
                 questions: Mapping[str, Question]) -> dict[str, int]:
-    # A time-sorted search is cut to its limit before it is sorted, so its first 8 are not the result of limit=8:
-    # an event question counts the whole list, as recall@20 does.
-    reference = {
-        r["qid"]: set(r["stories"] if (questions.get(r["qid"]) or {}).get("category") == "event" else r["stories"][:8])
-        for r in records if r["config"] == "product" and r["error"] is None
-    }
+    reference = {r["qid"]: set(r["stories"][:8]) for r in records if r["config"] == "product" and r["error"] is None}
     counts = dict.fromkeys(ATTRIBUTION_KEYS, 0)
     for turn, groups, searches in _runs(turns, questions):
         top = reference.get(turn["case"])

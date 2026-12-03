@@ -62,7 +62,7 @@ When the user asks for more about part of that answer, such as "第二点详细�
 ## Earlier answers
 When the user asks what happened after something an earlier answer told them, such as "上次说的 Megaspeed 后来怎么样了", whether or not that answer is in this conversation:
 1. Call read_history first. Set keywords to the name of the event or subject, in both its Chinese and English forms.
-2. Then search for the event with search_news: set sort to time and start_date to the date read_history gives.
+2. Then search for the event with search_news: set start_date to the date read_history gives.
 
 When the user refers to the earlier answer only by time, such as "昨天说的那件事", call read_history without keywords and look for the answers of that day in the list it returns:
 - There is one: call read_history again with keywords, then search as in step 2.

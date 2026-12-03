@@ -81,7 +81,7 @@ def _wrapped_names():
 
 SEARCH_QUESTIONS = {
     "f1": {"category": "fact", "search": {"query": "OpenAI"}},
-    "f2": {"category": "fact", "search": {"query": "Nvidia", "sort": "time", "days": 3}},
+    "f2": {"category": "fact", "search": {"query": "Nvidia", "sort": "importance", "days": 3}},
     "p1": {"category": "period"},
 }
 
@@ -98,7 +98,7 @@ def test_product_run_records_stages_under_snapshot_clock(fake, tmp_path):
     assert first["reranked"] == [2, 1]
     assert first["stories"] == [12, 11]
     assert first["error"] is None
-    assert second["args"] == {"query": "Nvidia", "sort": "time", "days": 3, "start_date": None, "end_date": None}
+    assert second["args"] == {"query": "Nvidia", "sort": "importance", "days": 3, "start_date": None, "end_date": None}
     calls = fake.calls
     assert [c["query"] for c in calls] == ["OpenAI", "Nvidia"]
     assert all(c["semantic"] and c["mode"] is None and c["limit"] == 20 for c in calls)
@@ -230,7 +230,7 @@ def test_fixed_query_metrics():
     assert m["recall@20"] == {"f1": [(1, 1)], "f2": [(1, 1)], "f3": [(0, 1)], "e1": [(2, 2)], "e2": [(0, 1)],
                               "e3": [(0, 1)], "v1": [(2, 3)]}
     assert m["recall@8"] == {"f1": [(1, 1)], "f2": [(0, 1)], "f3": [(0, 1)], "e1": [(1, 2)], "e2": [(0, 1)],
-                             "e3": [(0, 1)]}
+                             "e3": [(0, 1)], "v1": [(1, 3)]}
     assert m["mrr"] == {"f1": [(pytest.approx(1 / 3), 1)], "f2": [(pytest.approx(1 / 9), 1)], "f3": [(0, 1)]}
     assert m["precision@8"] == {"e1": [(1, 8)], "e2": [(0, 1)]}
     # e1: mention at rank 1, subject at rank 2; ideal 2, 2, 1, 1 over ranks 1-4.
@@ -312,11 +312,3 @@ def test_attribution():
     ]
     turns = TURNS + [T("f1", [S(1, 0, [10])], rep=2)]
     assert attribution(records, turns, QUESTIONS) == {"both": 3, "reference_only": 2, "agent_only": 1, "neither": 3}
-
-
-def test_attribution_counts_the_whole_list_of_an_event_search():
-    questions = {"v": {"category": "event", "groups": [[41]]}, "f": {"category": "fact", "groups": [[41]]}}
-    ninth = list(range(200, 208)) + [41]
-    records = [rec("v", ninth), rec("f", ninth)]
-    turns = [T("v", [S(1, 0, [])]), T("f", [S(1, 0, [])])]
-    assert attribution(records, turns, questions) == {"both": 0, "reference_only": 1, "agent_only": 0, "neither": 1}

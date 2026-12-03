@@ -35,7 +35,7 @@ VALID = {
     "fact-02": {"id": "fact-02", "category": "fact", "question": "芯片出口新规哪天生效?", "groups": [[20]],
                 "article_id": 200, "body_only": True,
                 "facts": [{"text": "takes effect on March 3", "quote": "take effect on March 3", "keys": ["march 3"]}],
-                "search": {"query": "chip export rules", "sort": "time", "start_date": "2026-11-01"}},
+                "search": {"query": "chip export rules", "start_date": "2026-11-01"}},
     "entity-01": {"id": "entity-01", "category": "entity", "question": "OpenAI 最近怎么样?", "groups": [[10]],
                   "labels": {"10": "subject", "40": "mention", "50": "unrelated"},
                   "window": {"start": "2026-11-17", "end": "2026-11-30"}, "search": {"query": "OpenAI", "days": 14}},

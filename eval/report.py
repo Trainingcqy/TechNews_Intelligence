@@ -89,7 +89,8 @@ ATTRIBUTION_ROWS = (
 )
 RGB_LANGUAGES = {"en": "英文", "zh": "中文"}
 # By the share of the five documents that do not hold the answer: what the documents are, and the rate reported.
-RGB_SETTINGS = {0.8: ("5 篇里 1 篇含答案", "答对率"), 1.0: ("5 篇都不含答案", "拒答率")}
+# Per setting: the documents, the rate, and the rule that decides without the judge.
+RGB_SETTINGS = {0.8: ("5 篇里 1 篇含答案", "答对率", "子串规则"), 1.0: ("5 篇都不含答案", "拒答率", "状态")}
 RGB_STATUSES = ("answered", "insufficient", "blocked")
 ESTIMATE_HEADERS = ["数值", "分子与分母", "95% 区间", "题数"]
 DIFF_HEADERS = ["差值", "95% 区间", "配对的题数", "区间是否不含 0"]
@@ -465,18 +466,35 @@ def _rgb_blocks(run_dir: Path) -> list[str]:
     records = external.current_records(read_jsonl(run_dir / rgb.RECORDS_FILE))
     if not records:
         return []
+    judgments = list(read_jsonl(run_dir / rgb.JUDGMENTS_FILE))
+    verdicts = rgb.verdicts(records, judgments)
     statuses = Counter((record["lang"], record["noise"], record["status"]) for record in records)
+    # The replies the rules leave open, by what the judge said of them: True, False, or None while it has not.
+    asked = Counter((record["lang"], record["noise"], verdicts.get(record["id"])) for record in records
+                    if rgb.open_question(record) is not None)
+    by_rule, with_judge = rgb.scores(records), rgb.scores(records, verdicts)
     rates, counts = [], []
-    for (lang, noise), found in sorted(rgb.scores(records).items()):
-        documents, rate = RGB_SETTINGS[noise]
-        rates.append([RGB_LANGUAGES[lang], documents, rate, *_estimate_cells(found)])
-        counts.append([RGB_LANGUAGES[lang], documents, *(statuses[lang, noise, status] for status in RGB_STATUSES)])
-    notes = ["题目和文档出自 RGB 的修订版数据，每题 5 篇文档作为报道交给撰写阶段，不经过检索。"
-             "答对指状态为 answered，且按 RGB 评测脚本的规则，标准答案的每一部分都作为子串出现在回答里："
-             "不分大小写，中文回答先去掉空格。拒答指状态为 insufficient；状态为 blocked 的回答不计入拒答。",
-             f"失败而未计入的调用 {sum(record['error'] is not None for record in records)} 次。"]
-    return ["## 外部题目上的撰写阶段", _table(["语言", "文档", "指标", *ESTIMATE_HEADERS], rates),
-            _table(["语言", "文档", *RGB_STATUSES], counts), *notes]
+    for lang, noise in sorted(by_rule):
+        documents, rate, rule = RGB_SETTINGS[noise]
+        rates.append([RGB_LANGUAGES[lang], documents, rate, rule, *_estimate_cells(by_rule[lang, noise])])
+        if verdicts:
+            rates.append([RGB_LANGUAGES[lang], documents, rate, f"{rule}加判官",
+                          *_estimate_cells(with_judge[lang, noise])])
+        counts.append([RGB_LANGUAGES[lang], documents, *(statuses[lang, noise, status] for status in RGB_STATUSES),
+                       sum(asked[lang, noise, said] for said in (True, False, None)), asked[lang, noise, True],
+                       asked[lang, noise, False]])
+    costs = [judgment["cost_usd"] for judgment in judgments if judgment["cost_usd"] is not None]
+    notes = ["题目和文档出自 RGB 的修订版数据，每题 5 篇文档作为报道交给撰写阶段，不经过检索。",
+             "答对率的子串规则：状态为 answered，且按 RGB 评测脚本的规则，标准答案的每一部分都作为子串出现在回答里，"
+             "不分大小写，中文回答先去掉空格。这条规则找不到用另一种语言或另一种写法给出的答案，"
+             "所以状态为 answered 而规则没有找到答案的回答交给判官，判官认为回答给出了标准答案的也算答对。",
+             "拒答率的状态：状态为 insufficient。状态为 answered 的回答全部交给判官，判官认为回答没有给出答案的也算拒答，"
+             "只说报道没有给出答案、再转述相关内容的回答属于这一种。状态为 blocked 的回答不计入拒答。",
+             f"交给判官而还没有判定的回答 {sum(n for (_, _, said), n in asked.items() if said is None)} 条，按规则计。"
+             f"失败而未计入的调用 {sum(record['error'] is not None for record in records)} 次。"
+             + (f"判定的 cost_usd 之和 {sum(costs):.4f}。" if costs else "")]
+    return ["## 外部题目上的撰写阶段", _table(["语言", "文档", "指标", "判定", *ESTIMATE_HEADERS], rates),
+            _table(["语言", "文档", *RGB_STATUSES, "交给判官", "判官：给出", "判官：没有给出"], counts), *notes]
 
 
 def _status_blocks(turns, everything: Sequence[dict]) -> list[str]:

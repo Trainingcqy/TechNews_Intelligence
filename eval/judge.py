@@ -334,6 +334,10 @@ def facts_input(question: Mapping[str, Any]) -> dict[str, list[str]]:
             "forbidden": list(question.get("forbidden") or [])}
 
 
+def rubric_material(reply: str, question: str) -> str:
+    return f"Reply:\n\n{reply}\n\nQuestion: {question}"
+
+
 def support_rounds(turn: TurnRecord, done: Mapping[tuple[str, str], Mapping[str, Any]],
                    judge: Callable[[str, Request], dict | None]) -> None:
     """Both rounds of the support judgment of a turn. `judge` takes the key, support or recheck, and the request,
@@ -430,8 +434,7 @@ def judge_run(run_dir: str | Path, *, questions: Mapping[str, dict] | None = Non
               {name: list(range(len(items))) for name, items in judged.items()})
 
     def rubric(turn: TurnRecord, name: str, question: str) -> None:
-        judge("rubric", turn, f"rubric:{name}", {"question": question},
-              f"Reply:\n\n{turn['text']}\n\nQuestion: {question}")
+        judge("rubric", turn, f"rubric:{name}", {"question": question}, rubric_material(turn["text"], question))
 
     tasks: list[Callable[[], None]] = []
     for turn in turns:

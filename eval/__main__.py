@@ -157,8 +157,14 @@ def _judge(args: argparse.Namespace) -> int:
     from eval import judge
 
     run_dir = _existing(args.run)
-    counts = judge.judge_run(run_dir, model=args.model, effort=args.effort, workers=args.workers,
-                             only=_prefixes(args.only), **_loaded(_suite(run_dir)))
+    if json.loads((run_dir / "run.json").read_text(encoding="utf-8")).get("dataset") == "rgb":
+        from eval import rgb
+
+        counts = rgb.judge_records(run_dir, model=args.model, effort=args.effort, workers=args.workers,
+                                   only=_prefixes(args.only))
+    else:
+        counts = judge.judge_run(run_dir, model=args.model, effort=args.effort, workers=args.workers,
+                                 only=_prefixes(args.only), **_loaded(_suite(run_dir)))
     print(f"{run_dir.name}: {counts}")
     return 1 if counts["failed"] else 0
 
@@ -278,7 +284,7 @@ def main(argv: list[str] | None = None) -> int:
     sheets.add_argument("--read", action="store_true", help="print what was filled in or changed in the sheets")
     sheets.set_defaults(handler=_sheets)
 
-    judge = commands.add_parser("judge", help="send the turns of a run to the judge")
+    judge = commands.add_parser("judge", help="send a run to the judge: its turns, or the open replies of an rgb run")
     judge.add_argument("run")
     judge.add_argument("--only", help="case ids or id prefixes, separated by commas")
     judge.set_defaults(handler=_judge)

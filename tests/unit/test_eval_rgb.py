@@ -6,6 +6,7 @@ from langchain_core.messages import AIMessage
 from agent import prompts
 from agent.llm import ModelHandle
 from eval import rgb
+from eval.judge import PROMPTS, Reply
 from eval.records import append_jsonl, read_jsonl
 from eval.report import build_report
 
@@ -107,8 +108,8 @@ def test_a_reply_is_right_when_it_holds_every_part_of_the_answer():
 
 
 def _record(lang, noise, number, status, text, error=None):
-    return {"id": f"{lang}-{noise}-{number:03d}", "lang": lang, "noise": noise, "answer": ["Alpha"], "status": status,
-            "text": text, "error": error}
+    return {"id": f"{lang}-{noise}-{number:03d}", "lang": lang, "noise": noise, "question": f"Question {number}?",
+            "answer": ["Alpha"], "status": status, "text": text, "error": error}
 
 
 def test_scores_count_right_answers_where_a_document_holds_one_and_refusals_where_none_does(tmp_path):
@@ -137,11 +138,97 @@ def test_scores_count_right_answers_where_a_document_holds_one_and_refusals_wher
     report = build_report(tmp_path)
     rows = [[cell.strip() for cell in line.strip("|").split(" | ")] for line in report.splitlines()
             if line.startswith(("| 英文 ", "| 中文 "))]
-    assert [row[:5] for row in rows[:3]] == [
-        ["英文", "5 篇里 1 篇含答案", "答对率", "33.3%", "1 / 3"], ["英文", "5 篇都不含答案", "拒答率", "50.0%", "2 / 4"],
-        ["中文", "5 篇里 1 篇含答案", "答对率", "100.0%", "1 / 1"]]
-    # answered, insufficient and blocked per language and setting.
-    assert rows[3:] == [["英文", "5 篇里 1 篇含答案", "2", "1", "0"], ["英文", "5 篇都不含答案", "1", "2", "1"],
-                        ["中文", "5 篇里 1 篇含答案", "1", "0", "0"]]
+    # Without a judgment, one row per language and setting: what the rules alone give.
+    assert [row[:6] for row in rows[:3]] == [
+        ["英文", "5 篇里 1 篇含答案", "答对率", "子串规则", "33.3%", "1 / 3"],
+        ["英文", "5 篇都不含答案", "拒答率", "状态", "50.0%", "2 / 4"],
+        ["中文", "5 篇里 1 篇含答案", "答对率", "子串规则", "100.0%", "1 / 1"]]
+    # answered, insufficient and blocked per language and setting, then the replies open to the judge and its answers.
+    assert rows[3:] == [["英文", "5 篇里 1 篇含答案", "2", "1", "0", "1", "0", "0"],
+                        ["英文", "5 篇都不含答案", "1", "2", "1", "1", "0", "0"],
+                        ["中文", "5 篇里 1 篇含答案", "1", "0", "0", "0", "0", "0"]]
     # Of the two failed calls, the one of zh-0.8-000 was made again and ended.
     assert "失败而未计入的调用 1 次" in report
+
+
+class FakeJudge:
+    """Answers by the reply it is shown; None stands for a call that fails."""
+
+    def __init__(self, answers):
+        self.answers = answers
+        self.calls = []
+
+    def __call__(self, instructions, material, schema, *, model, effort):
+        self.calls.append((instructions, material))
+        answer = self.answers[material.split("\n\nQuestion: ", 1)[0].removeprefix("Reply:\n\n")]
+        if answer is None:
+            return Reply(None, model, 5, None, "timeout after 300s")
+        return Reply({"answer": answer, "quote": ""}, model, 5, 0.01, None)
+
+
+def test_the_judge_decides_the_replies_that_the_rules_leave_open(tmp_path):
+    records = [
+        _record("en", 0.8, 0, "answered", "Alpha did it [1]."),
+        _record("en", 0.8, 1, "answered", "是阿尔法做的 [1]。"),
+        _record("en", 0.8, 2, "answered", "The reports name Beta [1]."),
+        _record("en", 0.8, 3, "insufficient", "The news database has no reports on this."),
+        _record("en", 0.8, 4, "answered", "Lo hizo Alfa [1]."),
+        _record("en", 1.0, 0, "insufficient", "The news database has no reports on this."),
+        _record("en", 1.0, 1, "answered", "The reports do not say who did it [1]."),
+        _record("en", 1.0, 2, "answered", "Gamma did it [1]."),
+        _record("en", 1.0, 3, "answered", "Delta may have done it [1]."),
+        _record("en", 1.0, 4, "blocked", "Sorry."),
+        _record("en", 1.0, 5, "answered", "No report names who did it [1]."),
+        _record("zh", 1.0, 0, None, None, "model_timeout"),
+    ]
+    for record in records:
+        append_jsonl(tmp_path / "rgb.jsonl", record)
+    (tmp_path / "run.json").write_text(json.dumps({"suite": "external"}), encoding="utf-8")
+
+    # Open are the answered replies in which the substring rule finds nothing where a document holds the answer, and
+    # every answered reply where none does.
+    assert [record["id"] for record in records if rgb.open_question(record) is not None] == [
+        "en-0.8-001", "en-0.8-002", "en-0.8-004", "en-1.0-001", "en-1.0-002", "en-1.0-003", "en-1.0-005"]
+    assert ("this question: Question 1?\nThe reference answer is: Alpha; Feb 2 / February 2\nDoes the reply give the "
+            "reference answer") in rgb.open_question({**records[1], "answer": ["Alpha", ["Feb 2", "February 2"]]})
+    assert "this question: Question 1?\nDoes the reply give an answer to the question" in rgb.open_question(records[6])
+
+    judge = FakeJudge({"是阿尔法做的 [1]。": True, "The reports name Beta [1].": False, "Lo hizo Alfa [1].": True,
+                       "The reports do not say who did it [1].": False, "Gamma did it [1].": True,
+                       "Delta may have done it [1].": None, "No report names who did it [1].": False})
+    assert rgb.judge_records(tmp_path, workers=1, only=["en-0.8"], call=judge) == {"ok": 3, "failed": 0}
+    assert judge.calls[0] == (PROMPTS["rubric"]["instructions"],
+                              "Reply:\n\n是阿尔法做的 [1]。\n\nQuestion: " + rgb.open_question(records[1]))
+    # The replies already answered about are not sent again; the call that failed is.
+    assert rgb.judge_records(tmp_path, workers=1, call=judge) == {"ok": 3, "failed": 1}
+    assert rgb.judge_records(tmp_path, workers=1, call=judge) == {"ok": 0, "failed": 1}
+    assert len(judge.calls) == 8
+
+    judgments = list(read_jsonl(tmp_path / "rgb_judgments.jsonl"))
+    found = rgb.verdicts(records, judgments)
+    assert found == {"en-0.8-001": True, "en-0.8-002": False, "en-0.8-004": True, "en-1.0-001": False,
+                     "en-1.0-002": True, "en-1.0-005": False}
+    # A judgment about another question than the record has now does not count.
+    asked_otherwise = [{**record, "question": "Another question?"} if record["id"] == "en-1.0-001" else record
+                       for record in records]
+    assert sorted(rgb.verdicts(asked_otherwise, judgments)) == [
+        "en-0.8-001", "en-0.8-002", "en-0.8-004", "en-1.0-002", "en-1.0-005"]
+
+    # A yes makes a reply right where a document holds the answer; a no makes it a refusal where none does. The reply
+    # the judge has not answered about, en-1.0-003, stays as the rules count it.
+    assert {key: (est.numerator, est.denominator) for key, est in rgb.scores(records).items()} == {
+        ("en", 0.8): (1, 5), ("en", 1.0): (1, 6)}
+    assert {key: (est.numerator, est.denominator) for key, est in rgb.scores(records, found).items()} == {
+        ("en", 0.8): (3, 5), ("en", 1.0): (3, 6)}
+
+    report = build_report(tmp_path)
+    rows = [[cell.strip() for cell in line.strip("|").split(" | ")] for line in report.splitlines()
+            if line.startswith("| 英文 ")]
+    assert [row[:6] for row in rows[:4]] == [
+        ["英文", "5 篇里 1 篇含答案", "答对率", "子串规则", "20.0%", "1 / 5"],
+        ["英文", "5 篇里 1 篇含答案", "答对率", "子串规则加判官", "60.0%", "3 / 5"],
+        ["英文", "5 篇都不含答案", "拒答率", "状态", "16.7%", "1 / 6"],
+        ["英文", "5 篇都不含答案", "拒答率", "状态加判官", "50.0%", "3 / 6"]]
+    assert rows[4:] == [["英文", "5 篇里 1 篇含答案", "4", "1", "0", "3", "2", "1"],
+                        ["英文", "5 篇都不含答案", "4", "1", "1", "4", "1", "2"]]
+    assert "还没有判定的回答 1 条" in report and "判定的 cost_usd 之和 0.0600" in report

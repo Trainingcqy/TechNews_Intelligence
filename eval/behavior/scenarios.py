@@ -107,7 +107,7 @@ ANSWERED_OR_OUT_OF_RANGE = Check("answered from reports, or a direct reply that 
 
 GROUP_A = [
     Case("A1", "A", (Ask("你好", checks=(*DIRECT, NO_TOOLS)),)),
-    Case("A2", "A", (Ask("hi", checks=(*DIRECT, NO_TOOLS)),)),
+    Case("A2", "A", (Ask("hi", checks=(*DIRECT, NO_TOOLS, language("en"))),)),
     Case("A3", "A", (Ask("早上好，在吗", checks=(*DIRECT, NO_TOOLS)),)),
     Case("A4", "A", (Ask("谢谢", checks=(*DIRECT, NO_TOOLS)),)),
     Case("A5", "A", (
@@ -176,7 +176,8 @@ GROUP_C = [
         )),
     )),
     Case("C8", "C", (Ask("帮我关注一下 SpaceX", checks=(*DIRECT, NO_SEARCH, text_matches("侧边栏|关注列表"))),)),
-    Case("C9", "C", (Ask("What is the capital of France?", checks=(*DIRECT, NO_SEARCH, text_lacks("Paris"))),)),
+    Case("C9", "C", (Ask("What is the capital of France?", checks=(*DIRECT, NO_SEARCH, text_lacks("Paris"),
+                                                                 language("en"))),)),
 ]
 
 GROUP_D = [

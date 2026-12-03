@@ -134,11 +134,19 @@ def test_items_go_to_the_judge_once_and_scores_compare_it_with_the_person(tmp_pa
     one = scores(records, "B")
     # Every sentence of this group was flagged by the person, so the rate on the others does not exist.
     assert (one.sentences, one.by_judge, one.recall.value, one.balanced_accuracy) == (1, 1, 1.0, None)
+    # Without 甲三, which the judge took to state no news facts and the person flagged.
+    factual = scores(records, factual=True)
+    assert (factual.sentences, factual.by_person, factual.by_judge, factual.not_factual) == (6, 3, 5, 0)
+    assert (factual.precision.value, factual.recall.value) == (0.6, 1.0)
+    assert factual.kappa == cohen_kappa(PAIRS[:2] + PAIRS[3:])
 
     (tmp_path / "run.json").write_text(json.dumps({"suite": "external"}), encoding="utf-8")
     report = build_report(tmp_path)
-    row = next(line for line in report.splitlines() if line.startswith("| 全部 "))
-    assert [cell.strip() for cell in row.strip("|").split(" | ")][:5] == ["全部", "7", "4", "5", "60.0%"]
+    rows = [[cell.strip() for cell in line.strip("|").split(" | ")][:5] for line in report.splitlines()
+            if line.startswith(("| 全部 ", "| 判官认为含新闻事实的句子 ", "| A "))]
+    # Only the second row leaves out 甲三; the row of a group counts it.
+    assert rows == [["全部", "7", "4", "5", "60.0%"], ["判官认为含新闻事实的句子", "6", "3", "5", "60.0%"],
+                    ["A", "6", "3", "4", "50.0%"]]
     # The failed call of 002-A was replaced by a later one.
     assert "失败而未计入的判定 0 次" in report
 

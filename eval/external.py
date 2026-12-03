@@ -169,8 +169,9 @@ class Scores:
     kappa: float | None
 
 
-def scores(records: Iterable[Mapping[str, Any]], group: str | None = None) -> Scores:
-    """Over the records without error, of one group or of all."""
+def scores(records: Iterable[Mapping[str, Any]], group: str | None = None, *, factual: bool = False) -> Scores:
+    """Over the records without error, of one group or of all; with `factual`, only over the sentences the judge took
+    to state news facts."""
     pairs: list[tuple[bool, bool]] = []
     precision: dict[str, list[tuple[float, float]]] = {}
     recall: dict[str, list[tuple[float, float]]] = {}
@@ -179,9 +180,10 @@ def scores(records: Iterable[Mapping[str, Any]], group: str | None = None) -> Sc
         if record["error"] is not None or (group is not None and record["group"] != group):
             continue
         judged = {item["index"]: item for item in record["output"]["statements"]}
-        found = [(judged[i]["factual"] and not judged[i]["supported"], not consistent)
-                 for i, consistent in enumerate(record["labels"])]
-        not_factual += sum(not judged[i]["factual"] for i in range(len(found)))
+        kept = [(judged[i], consistent) for i, consistent in enumerate(record["labels"])
+                if judged[i]["factual"] or not factual]
+        found = [(item["factual"] and not item["supported"], not consistent) for item, consistent in kept]
+        not_factual += sum(not item["factual"] for item, _ in kept)
         both = sum(judge and person for judge, person in found)
         precision.setdefault(record["unit"], []).append((both, sum(judge for judge, _ in found)))
         recall.setdefault(record["unit"], []).append((both, sum(person for _, person in found)))

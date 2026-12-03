@@ -314,15 +314,13 @@ def write_run_meta(run_dir: Path, *, suite: str, snapshot: Snapshot, reps: int, 
     path = Path(run_dir) / "run.json"
     if path.exists():
         return
-    configs = [PROJECT_ROOT / "config" / "models.toml", *sorted((PROJECT_ROOT / "config" / "prompts").glob("*.toml"))]
     meta = {
         "suite": suite,
         **code_state(),
         "snapshot": snapshot.name,
         "taken_at": snapshot.taken_at.isoformat(),
         "timezone": DEFAULT_ZONE.key,
-        "config_sha256": {file.relative_to(PROJECT_ROOT).as_posix(): hashlib.sha256(file.read_bytes()).hexdigest()
-                          for file in configs},
+        "config_sha256": config_hashes(),
         "reps": reps,
         "workers": workers,
         "defect": defect,
@@ -330,6 +328,13 @@ def write_run_meta(run_dir: Path, *, suite: str, snapshot: Snapshot, reps: int, 
     }
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+
+
+def config_hashes() -> dict[str, str]:
+    """The SHA-256 of the model settings and of each prompt file, to tell later which models and prompts a run used."""
+    configs = [PROJECT_ROOT / "config" / "models.toml", *sorted((PROJECT_ROOT / "config" / "prompts").glob("*.toml"))]
+    return {file.relative_to(PROJECT_ROOT).as_posix(): hashlib.sha256(file.read_bytes()).hexdigest()
+            for file in configs}
 
 
 def code_state() -> dict[str, Any]:

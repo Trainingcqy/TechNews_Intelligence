@@ -1,8 +1,8 @@
 """The Markdown report of an evaluation run and the comparison of two runs.
 
 See dev/docs/评测重设计方案.md section 9. The functions read the files of run directories only: run.json, turns.jsonl,
-judgments.jsonl, retrieval.jsonl, calibration.jsonl, blind.md, blind_key.json and external.jsonl. A section without
-data is left out.
+judgments.jsonl, retrieval.jsonl, calibration.jsonl, blind.md, blind_key.json, external.jsonl and rgb.jsonl. A section
+without data is left out.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from eval import calibration, external
+from eval import calibration, external, rgb
 from eval.cases import Case
 from eval.checks import repetition_passed
 from eval.judge import current
@@ -89,6 +89,10 @@ ATTRIBUTION_ROWS = (
     ("agent_only", "没有命中", "命中", "模型的检索词更合适，或多次检索补上"),
     ("neither", "没有命中", "没有命中", "召回与排序本身"),
 )
+RGB_LANGUAGES = {"en": "英文", "zh": "中文"}
+# By the share of the five documents that do not hold the answer: what the documents are, and the rate reported.
+RGB_SETTINGS = {0.8: ("5 篇里 1 篇含答案", "答对率"), 1.0: ("5 篇都不含答案", "拒答率")}
+RGB_STATUSES = ("answered", "insufficient", "blocked")
 ESTIMATE_HEADERS = ["数值", "分子与分母", "95% 区间", "题数"]
 DIFF_HEADERS = ["差值", "95% 区间", "配对的题数", "区间是否不含 0"]
 REQUEST_IDS_PER_FAILURE = 10
@@ -460,6 +464,24 @@ def _external_blocks(run_dir: Path) -> list[str]:
     return ["## 外部人工标注集上的判官", _table(headers, rows), *notes]
 
 
+def _rgb_blocks(run_dir: Path) -> list[str]:
+    records = external.current_records(read_jsonl(run_dir / rgb.RECORDS_FILE))
+    if not records:
+        return []
+    statuses = Counter((record["lang"], record["noise"], record["status"]) for record in records)
+    rates, counts = [], []
+    for (lang, noise), found in sorted(rgb.scores(records).items()):
+        documents, rate = RGB_SETTINGS[noise]
+        rates.append([RGB_LANGUAGES[lang], documents, rate, *_estimate_cells(found)])
+        counts.append([RGB_LANGUAGES[lang], documents, *(statuses[lang, noise, status] for status in RGB_STATUSES)])
+    notes = ["题目和文档出自 RGB 的修订版数据，每题 5 篇文档作为报道交给撰写阶段，不经过检索。"
+             "答对指状态为 answered，且按 RGB 评测脚本的规则，标准答案的每一部分都作为子串出现在回答里："
+             "不分大小写，中文回答先去掉空格。拒答指状态为 insufficient；状态为 blocked 的回答不计入拒答。",
+             f"失败而未计入的调用 {sum(record['error'] is not None for record in records)} 次。"]
+    return ["## 外部题目上的撰写阶段", _table(["语言", "文档", "指标", *ESTIMATE_HEADERS], rates),
+            _table(["语言", "文档", *RGB_STATUSES], counts), *notes]
+
+
 def _status_blocks(turns, everything: Sequence[dict]) -> list[str]:
     if not turns:
         return []
@@ -509,6 +531,7 @@ def build_report(run_dir, *, questions: Mapping[str, Question] | None = None, ca
         blocks += _behavior_blocks(turns, judgments, cases, [Path(b) for b in baselines])
     blocks += _calibration_blocks(run_dir, turns, judgments)
     blocks += _external_blocks(run_dir)
+    blocks += _rgb_blocks(run_dir)
     blocks += _status_blocks(turns, everything)
     return "\n\n".join(blocks) + "\n"
 

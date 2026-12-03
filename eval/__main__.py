@@ -1,7 +1,7 @@
 """python -m eval <command>. See dev/docs/评测重设计方案.md section 13.
 
 run, retrieval, validate and sheets connect to a snapshot database named by --db and refuse any other database; judge,
-calibrate, report and compare read the records of a run directory only; external reads a dataset from files.
+calibrate, report and compare read the records of a run directory only; external and rgb read a dataset from files.
 """
 
 from __future__ import annotations
@@ -180,22 +180,47 @@ def _calibrate(args: argparse.Namespace) -> int:
     return 1 if counts["failed"] else 0
 
 
-def _external(args: argparse.Namespace) -> int:
+def _dataset_run(args: argparse.Namespace, dataset: str, conditions: dict) -> Path:
+    """The directory of a run on a dataset read from files; run.json is written unless a continued run has it."""
     from eval import external, harness
 
-    items = external.LOADERS[args.dataset](args.data)
-    run_dir = _run_dir("external", args.name, args.tag or args.dataset.replace("_", "-"))
+    run_dir = _run_dir("external", args.name, args.tag or dataset.replace("_", "-"))
     meta = run_dir / "run.json"
     if not meta.exists():
         run_dir.mkdir(parents=True, exist_ok=True)
-        conditions = {"suite": "external", **harness.code_state(), "dataset": args.dataset,
-                      "files_sha256": external.file_hashes(args.data), "model": args.model, "effort": args.effort,
+        conditions = {"suite": "external", **harness.code_state(), "dataset": dataset,
+                      "files_sha256": external.file_hashes(args.data), **conditions,
                       "started_at": datetime.now(timezone.utc).isoformat()}
         meta.write_text(json.dumps(conditions, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    return run_dir
+
+
+def _external(args: argparse.Namespace) -> int:
+    from eval import external
+
+    items = external.LOADERS[args.dataset](args.data)
+    run_dir = _dataset_run(args, args.dataset, {"model": args.model, "effort": args.effort})
     counts = external.judge_items(items, run_dir / external.RECORDS_FILE, model=args.model, effort=args.effort,
                                   workers=args.workers, only=_prefixes(args.only))
     print(f"{run_dir.name}: {counts}")
     return 1 if counts["failed"] else 0
+
+
+def _rgb(args: argparse.Namespace) -> int:
+    from agent.llm import build_role_model
+    from common import script_env
+    from eval import harness, rgb
+
+    # The writer's key is in .env. The database that file names is not opened: the writing stage uses none.
+    script_env.load_env()
+    items = rgb.load(args.data)
+    model = build_role_model("final")
+    run_dir = _dataset_run(args, "rgb", {"config_sha256": harness.config_hashes(), "model": model.model,
+                                         "clock": rgb.CLOCK.isoformat()})
+    counts = rgb.run_items(items, run_dir / rgb.RECORDS_FILE, model=model, workers=args.workers,
+                           only=_prefixes(args.only))
+    print(f"{run_dir.name}: {dict(sorted(counts.items()))}")
+    return 1 if counts.get("failed") else 0
 
 
 def _report(args: argparse.Namespace) -> int:
@@ -266,11 +291,17 @@ def main(argv: list[str] | None = None) -> int:
 
     external = commands.add_parser("external", help="send a dataset labelled by other people to the judge")
     external.add_argument("dataset", choices=("fact_cls",))
-    external.add_argument("--data", required=True, help="the folder of the dataset files")
-    external.add_argument("--only", help="item ids or id prefixes, separated by commas")
-    external.add_argument("--name", help="continue the run of this name")
-    external.add_argument("--tag", help="suffix of the name of a new run")
     external.set_defaults(handler=_external)
+
+    rgb = commands.add_parser("rgb", help="send the questions of RGB with its documents to the writer")
+    rgb.add_argument("--workers", type=int, default=4)
+    rgb.set_defaults(handler=_rgb)
+
+    for command in (external, rgb):
+        command.add_argument("--data", required=True, help="the folder of the dataset files")
+        command.add_argument("--only", help="item ids or id prefixes, separated by commas")
+        command.add_argument("--name", help="continue the run of this name")
+        command.add_argument("--tag", help="suffix of the name of a new run")
 
     for command in (judge, calibrate, external):
         command.add_argument("--model", default="claude-sonnet-5-5")

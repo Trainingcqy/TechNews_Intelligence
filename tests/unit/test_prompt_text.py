@@ -64,6 +64,7 @@ def test_the_synthesis_prompt_and_the_evidence_block_use_the_same_wording():
         ('"Follow:"', "Follow: OpenAI, since 2026-11-01; Google, last 14 days"),
         ('"Follows without new reports:"', "Follows without new reports: Anthropic (last 14 days)"),
         ('publisher role is "official"', ", official |"),
+        ("the one on the first line of the report", "[E1] Publisher: OpenAI, official | "),
     ]:
         assert quoted in FINAL_SYSTEM_PROMPT
         assert shown in block

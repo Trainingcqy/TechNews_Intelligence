@@ -192,7 +192,7 @@ def test_turn_runs_in_the_user_zone(turn, monkeypatch):
     assert '[E1] "Genie 4 adds audio" TechCrunch · 2026-11-11 | ' in read_text
     last = r.final.calls[0][-1].content
     assert last.startswith(prompts.final_clock(now) + "\n\nUser question, written in Chinese:\n")
-    assert "Published: 2026-11-11 (Wednesday)" in last and "first 2026-11-11, latest 2026-11-11" in last
+    assert "Date: 2026-11-11" in last and "first 2026-11-11, latest 2026-11-11" in last
     assert r.answer.process.items[1] == replace(READ, meta="TechCrunch 2026-11-11")
     assert r.answer.sources[0].published_at == "2026-11-11"
 

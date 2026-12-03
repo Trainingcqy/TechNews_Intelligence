@@ -290,7 +290,7 @@ def test_the_brief_names_the_follow_of_each_lead_and_leads_with_the_follows_with
     assert brief == (
         "Follows without new reports: OpenAI (since 2026-11-26), 具身智能 (last 14 days)\n"
         "\n"
-        "[E1] Publisher: TechCrunch, media | Published: 2026-11-24 (Tuesday)\n"
+        "[E1] Publisher: TechCrunch, media | Date: 2026-11-24\n"
         "Title: Nvidia unveils Rubin\n"
         "Topics: chips | Type: release\n"
         "Coverage: 1 report, 1 publisher, first 2026-11-24, latest 2026-11-24\n"
@@ -298,7 +298,7 @@ def test_the_brief_names_the_follow_of_each_lead_and_leads_with_the_follows_with
         "Cited in the answer on 2026-11-20\n"
         "Summary: Nvidia announced Rubin.\n"
         "\n"
-        "[E2] Publisher: TechCrunch, media | Published: 2026-11-24 (Tuesday)\n"
+        "[E2] Publisher: TechCrunch, media | Date: 2026-11-24\n"
         "Title: Rubin ships\n"
         "Topics: chips | Type: release\n"
         "Coverage: 1 report, 1 publisher, first 2026-11-24, latest 2026-11-24\n"

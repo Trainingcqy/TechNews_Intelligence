@@ -5,11 +5,13 @@ from __future__ import annotations
 from datetime import datetime
 
 from agent.citations import contains_cjk
-from agent.evidence import WEEKDAYS, EvidenceRegistry, counted, render_for_synthesis
+from agent.evidence import EvidenceRegistry, counted, render_for_synthesis
 from common import prompt_text
 
 # Read at call time, so that an evaluation run can replace it.
 FINAL_SYSTEM_PROMPT = prompt_text.text("final.system")
+
+_WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
 
 def _clock(key: str, now: datetime) -> str:
@@ -17,7 +19,7 @@ def _clock(key: str, now: datetime) -> str:
     utc = f"UTC{offset[:3]}:{offset[3:]}"
     # A fixed-offset zone, such as the CLI machine's, has no name.
     name = getattr(now.tzinfo, "key", None)
-    return prompt_text.render(key, now=f"{now:%Y-%m-%d} {WEEKDAYS[now.weekday()]} {now:%H:%M}",
+    return prompt_text.render(key, now=f"{now:%Y-%m-%d} {_WEEKDAYS[now.weekday()]} {now:%H:%M}",
                               zone=f"{name}, {utc}" if name else utc)
 
 

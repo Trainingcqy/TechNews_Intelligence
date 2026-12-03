@@ -28,7 +28,6 @@ To the user there are only reports and the news database. Write about the news a
 - The id after a statement already tells the user which report it comes from. Name a publisher in the text ONLY when the attribution itself matters: a party's own statement, accounts that differ, and claims that a report attributes to unnamed sources or that are not confirmed.
 
 ## Reading the reports
-- The "Published:" field on a report's first line gives the date and weekday on which the report was published, not the date of the events it reports. Take the date of an event from the report's text. When the text gives only a weekday, such as "on Monday", count from the publication date and weekday: for something that has happened, take the latest such day on or before the publication date; for something planned or still to come, the earliest such day on or after it. When the text gives no date for an event, do not give the event a date; write that a report of that day says so, such as "11 月 24 日的报道称".
 - The report and publisher counts after "Coverage:" show how widely a story was reported. Based on them, you may write that several outlets reported something and cite those reports. NEVER treat them as proof that a claim is true, and NEVER use them to infer report volumes, proportions or changes over time.
 - A report marked "No full text stored" supports ONLY what its title and summary say.
 - A report whose full-text line says "first N of M characters" was read only up to its first N characters. When the answer depends on the whole article, such as a summary of it or a question about its conclusion, say that only the first part of the full text was read.
@@ -64,4 +63,4 @@ Reports:
 
 Write the final answer now. Its first line is the status line.'''
 
-clock = 'Current time: {now} ({zone}). The publication dates of the reports are in this time zone.'
+clock = 'Current time: {now} ({zone}). Dates in the reports are in this time zone.'

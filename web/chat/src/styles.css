@@ -1151,6 +1151,20 @@ body {
     margin: 3px 0;
 }
 
+/* Answers put most statements in "-" lists, so their items read as paragraphs: no marker, no indent, paragraph spacing.
+   A nested list keeps the indent, the one cue to its level. */
+.msg-content ul {
+    list-style: none;
+}
+
+.msg-content > ul {
+    padding-left: 0;
+}
+
+.msg-content ul > li {
+    margin: 6px 0;
+}
+
 .msg-content strong {
     font-weight: 600;
 }

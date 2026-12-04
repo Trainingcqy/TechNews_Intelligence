@@ -67,11 +67,11 @@
 <text x="270" y="531" text-anchor="middle" font-size="15" fill="#c9d1d9">Auth · rate limit · quota</text>
 <text x="286" y="576" font-size="16" fill="#e6edf3"><tspan font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace" font-size="15" fill="#79c0ff">run_turn</tspan></text>
 <text x="450" y="654" font-size="16" fill="#e6edf3"><tspan>Plan tool calls</tspan></text>
-<text x="450" y="700" font-size="16" fill="#e6edf3"><tspan font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace" font-size="15" fill="#79c0ff">search_news</tspan><tspan>,</tspan><tspan font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace" font-size="15" fill="#79c0ff" dx="5">read_articles</tspan></text>
-<text x="418" y="746" text-anchor="end" font-size="16" fill="#e6edf3"><tspan>Progress, evidence</tspan></text>
+<text x="450" y="700" font-size="16" fill="#e6edf3"><tspan>Search, browse, read</tspan></text>
+<text x="418" y="746" text-anchor="end" font-size="16" fill="#e6edf3"><tspan>Progress</tspan></text>
 <text x="254" y="746" text-anchor="end" font-size="16" fill="#e6edf3"><tspan>SSE</tspan></text>
 <text x="25" y="627" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace" font-size="14" fill="#c9d1d9">loop</text>
-<text x="80" y="628" font-size="14" fill="#8b949e">up to 3 steps</text>
+<text x="80" y="628" font-size="14" fill="#8b949e">up to 5 steps</text>
 <text x="450" y="826" font-size="16" fill="#e6edf3"><tspan>Write answer from evidence</tspan></text>
 <text x="501" y="890" font-size="16" fill="#e6edf3"><tspan>Validate citations</tspan></text>
 <text x="450" y="932" font-size="16" fill="#e6edf3"><tspan>Write trace</tspan></text>
@@ -95,7 +95,7 @@
 <text x="956" y="46" text-anchor="middle" font-size="17" font-weight="600" fill="#f0f6fc">Ingest</text>
 <text x="956" y="66" text-anchor="middle" font-size="13" fill="#8b949e">ingest/</text>
 <text x="1116" y="46" text-anchor="middle" font-size="17" font-weight="600" fill="#f0f6fc">Sources</text>
-<text x="1116" y="66" text-anchor="middle" font-size="13" fill="#8b949e">Feeds · Sitemaps · HN</text>
+<text x="1116" y="66" text-anchor="middle" font-size="13" fill="#8b949e">Feeds · Sitemaps</text>
 <text x="94" y="1348" text-anchor="middle" font-size="17" font-weight="600" fill="#f0f6fc">User</text>
 <text x="94" y="1368" text-anchor="middle" font-size="13" fill="#8b949e">Web · Telegram · CLI</text>
 <text x="270" y="1348" text-anchor="middle" font-size="17" font-weight="600" fill="#f0f6fc">App</text>
@@ -109,5 +109,5 @@
 <text x="956" y="1348" text-anchor="middle" font-size="17" font-weight="600" fill="#f0f6fc">Ingest</text>
 <text x="956" y="1368" text-anchor="middle" font-size="13" fill="#8b949e">ingest/</text>
 <text x="1116" y="1348" text-anchor="middle" font-size="17" font-weight="600" fill="#f0f6fc">Sources</text>
-<text x="1116" y="1368" text-anchor="middle" font-size="13" fill="#8b949e">Feeds · Sitemaps · HN</text>
+<text x="1116" y="1368" text-anchor="middle" font-size="13" fill="#8b949e">Feeds · Sitemaps</text>
 </svg>

@@ -1,229 +1,271 @@
-# 开发与运维
+# Development and Operations
 
-本文档描述环境变量、本地开发、部署和采集运维。系统设计见[系统架构](ARCHITECTURE.md)。
+This document covers environment variables, local development, deployment, and ingestion operations. For the system design, see [Architecture](ARCHITECTURE.md).
 
-## 环境变量
+## Environment variables
 
-本机和服务器都使用仓库根目录的 `.env`，模板为 `.env.example`，两边的变量名相同：
+Local machines and the server both use `.env` at the repository root, with the same variable names, copied from the template:
 
 ```bash
 cp .env.example .env
 ```
 
-`app/` 的四个入口 `api`、`trace_api`、`bot`、`cli`，以及 `python -m ingest`、评测脚本和冒烟脚本，经 `common/script_env.py` 的 `load_env()` 读取它，shell 中已设置的变量优先于文件；冒烟脚本和只读数据库的统计脚本可用 `--env-file` 指定其他文件。服务器上，compose 自动读取同目录的 `.env`，把各服务 `environment` 中列出的变量传入容器，容器内没有 `.env` 文件。`scripts/db/` 的脚本也读这个文件。
+The entry points in `app/` and `python -m ingest` read `.env` through `load_env()`, and variables already set in the shell take precedence over the file. The `python -m eval` commands that connect to the database or call the synthesis model read it as well, and `--db` takes precedence over `DB_NAME`. Smoke scripts can name another file with `--env-file`. The scripts in `scripts/db/` read `DB_USER` and `DB_NAME` from it, also preferring values from the shell.
 
-模板只列必须由部署者填写的变量：密钥，以及随部署环境变化、没有通用默认值的账号、地址和路径。只在服务器使用的变量在模板中是注释掉的。
+Containers on the server have no `.env` file. Compose reads `.env` in its own directory and passes the variables listed under each service's `environment` into the container.
 
-| 变量 | 用途 | 传给 |
+The template lists secrets, plus the accounts, addresses, and paths that vary by deployment and have no general default. Variables used only on the server are commented out in the template.
+
+| Variable | Purpose | Passed to |
 | --- | --- | --- |
-| `DB_USER`, `DB_PASS` | 数据库账号，同时是 postgres 容器的 `POSTGRES_USER`、`POSTGRES_PASSWORD`。`DB_NAME` 不填时为 `DB`。本机的 `DB_HOST`、`DB_PORT` 默认为 `127.0.0.1`、`5555`，即经 SSH 隧道连接 | postgres、ingest、bot、api、trace |
-| `DEEPSEEK_API_KEY` | 取证模型与采集分析 | ingest、bot、api |
-| `JINA_API_KEY` | 向量、重排与 Reader | ingest、bot、api |
-| `VERTEX_PROJECT`, `GOOGLE_APPLICATION_CREDENTIALS` | 综合模型。后者是服务账号 JSON 的宿主机路径，compose 把它只读挂载到容器内的 `/run/secrets/gcp-sa.json`，容器内的同名变量固定为这个路径 | bot、api |
-| `HTTP_PROXY`, `HTTPS_PROXY` | 不能直连 DeepSeek、Google、Jina 时填写 | ingest、bot、api |
-| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ADMIN_IDS` | 服务器。后者是允许执行 `/settings`、`/quota` 的用户 ID，逗号分隔 | bot |
-| `CORS_ORIGINS`, `API_BASE_URL`, `APPROVE_LINK_SECRET` | 服务器。前端的跨域来源、审批链接使用的公开 API 地址、审批链接的签名密钥 | api |
-| `SMTP_USER`, `SMTP_PASS`, `ADMIN_EMAIL` | 服务器。ingest 的告警和 api 的额度审批邮件发到 `ADMIN_EMAIL`，发信服务器为代码默认的 `smtp.gmail.com:587` | ingest、api |
-| `TRACE_DASHBOARD_TOKEN` | 服务器。Trace Console 的访问 token，本机运行 Trace Console 时同样需要 | trace |
+| `DB_USER`, `DB_PASS` | Database account, also used as `POSTGRES_USER` and `POSTGRES_PASSWORD` of the postgres container | postgres, ingest, bot, api, trace |
+| `DEEPSEEK_API_KEY` | Key for the `deepseek` provider, which gathering, synthesis, follow rewriting, and ingestion analysis all select | ingest, bot, api |
+| `JINA_API_KEY` | Embeddings, reranking, and Reader | ingest, bot, api |
+| `VERTEX_PROJECT`, `GOOGLE_APPLICATION_CREDENTIALS` | Used with the `vertex` provider, which no role in `config/models.toml` selects; the latter is the host path of the service account JSON | bot, api |
+| `HTTP_PROXY`, `HTTPS_PROXY` | Set when DeepSeek, Google, or Jina cannot be reached directly | ingest, bot, api |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ADMIN_IDS` | Server. The latter is the comma-separated IDs of users allowed to run `/settings` and `/quota` | bot |
+| `CORS_ORIGINS`, `API_BASE_URL`, `APPROVE_LINK_SECRET` | Server. Frontend CORS origins, the public API address in approval links, and the approval link signing key | api |
+| `SMTP_USER`, `SMTP_PASS`, `ADMIN_EMAIL` | Server. Sending account and admin email; the mail server defaults to `smtp.gmail.com:587`. api sends access token and quota emails, and ingest sends alerts; when unset, these are only logged, and users never receive their tokens | ingest, api |
+| `TRACE_DASHBOARD_TOKEN` | Server. Access token for Trace Console, also needed when running Trace Console locally | trace |
 
-端口变量不填时取 compose 中的默认值：`DB_PORT` 为 `5432`，`API_PORT` 为 `8000`，`TRACE_DASHBOARD_PORT` 为 `8010`。`DB_PORT` 是 postgres 发布到宿主机的端口，绑定在 `127.0.0.1`；本机不填这个变量。
+`DB_NAME` defaults to `DB`. Leave `DB_PORT` unset locally: `DB_HOST` and `DB_PORT` then default to `127.0.0.1` and `5555`, which connects through the SSH tunnel.
 
-生成 `APPROVE_LINK_SECRET`、`TRACE_DASHBOARD_TOKEN` 这类随机值：
+Unset port variables take their defaults from compose: `DB_PORT` is `5432`, `API_PORT` is `8000`, and `TRACE_DASHBOARD_PORT` is `8010`. `DB_PORT` is the host port that postgres is published on, bound to `127.0.0.1`.
+
+Inside containers, `GOOGLE_APPLICATION_CREDENTIALS` is fixed at `/run/secrets/gcp-sa.json`. Compose mounts the service account JSON from the host there, read-only. When the host path is empty, the compose file fails to load, and every `docker compose` command fails.
+
+To generate random values such as `APPROVE_LINK_SECRET` and `TRACE_DASHBOARD_TOKEN`:
 
 ```bash
 python -c "import secrets; print(secrets.token_urlsafe(32))"
 ```
 
-### 可调参数
+### Tunable parameters
 
-可调参数的默认值写在代码里，就是生产取值，不写进模板。本机修改时在 `.env` 中加一行；服务器修改时在 `docker-compose.yml` 对应服务的 `environment` 中加一行。
+Tunable parameters are not in the template, and the defaults in code are the production values. To change one, add a line to `.env` locally, or to the service's `environment` in `docker-compose.yml` on the server. Models and prompts are not set by environment variables; see below.
 
-| 变量 | 默认 | 含义 |
+| Variable | Default | Meaning |
 | --- | --- | --- |
-| `AGENT_GATHER_PROVIDER`, `AGENT_GATHER_MODEL` | `deepseek`, `deepseek-flash` | 取证模型，须支持工具调用。 |
-| `AGENT_FINAL_PROVIDER`, `AGENT_FINAL_MODEL` | `vertex`, `gemini-3.1-pro-preview` | 综合模型；评测的判官也用它。 |
-| `AGENT_MAX_STEPS`, `AGENT_HISTORY_TURNS`, `AGENT_TEMPERATURE` | `3`, `4`, `0.1` | 取证循环的最大步数，取值 1 到 6；带入上下文的历史轮数；两个模型的温度。 |
-| `INGEST_ANALYZE_PROVIDER`, `INGEST_ANALYZE_MODEL` | `deepseek`, `deepseek-flash` | 采集分析模型。 |
-| `INGEST_<字段名大写>` | 见下文 | `IngestConfig` 的任一字段，例如 `INGEST_FETCH_WORKERS`。 |
-| `VERTEX_LOCATION` | `global` | Vertex 区域。 |
-| `DEEPSEEK_BASE_URL`, `DEEPSEEK_TIMEOUT_SEC` | `https://api.deepseek.com`, `120` | OpenAI 兼容接口的地址与超时秒数。 |
-| `GEMINI_API_KEY` | 无 | 某个用途的供应商选 `gemini_api` 时需要。 |
-| `NEWS_RERANK_MODE` | `llm_rerank` | 设为 `none` 关闭重排。 |
-| `JINA_RERANK_MODEL`, `JINA_RERANK_TIMEOUT_SEC` | `jina-reranker-v3`, `15` | 重排模型与超时秒数。 |
-| `RETRIEVAL_POINTS_BOOST`, `RETRIEVAL_FRESHNESS_BOOST`, `RETRIEVAL_TRGM_THRESHOLD` | 关, `0`, `0.42` | 检索排序的热度加权、新鲜度加权，以及精确召回的 pg_trgm 相似度阈值。 |
-| `LANGSMITH_TRACING`, `LANGSMITH_API_KEY`, `LANGSMITH_PROJECT`, `LANGSMITH_ENDPOINT` | 关 | LangSmith 外部观测；`LANGSMITH_API_KEY` 由 `langsmith` 库读取。 |
-| `BOT_SESSION_MAX_CHATS`, `BOT_SESSION_TTL_SEC`, `BOT_RATE_TRACK_MAX_CHATS`, `BOT_RATE_WINDOW_SEC`, `BOT_RATE_LIMIT`, `BOT_AUTO_DELETE_SEC`, `BOT_SEND_RETRY_ATTEMPTS`, `BOT_SEND_RETRY_BASE_SEC` | 见 `app/bot.py` | Telegram Bot 的会话缓存、限流、消息自动删除和发送重试。 |
-| `API_RATE_LIMIT`, `API_RATE_TRACK_MAX_IPS`, `APPROVE_LINK_TTL_SEC`, `SMTP_HOST`, `SMTP_PORT` | 见 `app/rate_limit.py`、`app/security.py`、`common/mail.py` | 接口限流、审批链接有效期、发信服务器。 |
+| `AGENT_MAX_STEPS`, `AGENT_HISTORY_TURNS` | `5`, `4` | Maximum steps of the gather loop, 1 to 6, with an error outside that range; history turns brought into the context. |
+| `INGEST_<FIELD_NAME>` | See the next table | Any field of `IngestConfig`, such as `INGEST_FETCH_WORKERS`. |
+| `VERTEX_LOCATION` | `global` | Vertex region. |
+| `DEEPSEEK_BASE_URL`, `DEEPSEEK_TIMEOUT_SEC` | `https://api.deepseek.com`, `120` | Address and timeout in seconds of the OpenAI-compatible API. |
+| `GEMINI_API_KEY` | None | Required with the `gemini_api` provider. |
+| `NEWS_RERANK_MODE` | Unset, reranking on | `none` turns reranking off; any other value acts as unset. |
+| `LANGSMITH_TRACING`, `LANGSMITH_API_KEY`, `LANGSMITH_PROJECT`, `LANGSMITH_ENDPOINT` | Off | LangSmith external observability, read by the `langsmith` library. |
+| `BOT_SESSION_MAX_CHATS`, `BOT_SESSION_TTL_SEC`, `BOT_RATE_TRACK_MAX_CHATS`, `BOT_RATE_WINDOW_SEC`, `BOT_RATE_LIMIT`, `BOT_AUTO_DELETE_SEC`, `BOT_SEND_RETRY_ATTEMPTS`, `BOT_SEND_RETRY_BASE_SEC` | See `app/bot.py` | Session cache, rate limiting, message auto-deletion, and send retries of the Telegram bot. |
+| `API_RATE_LIMIT`, `API_RATE_TRACK_MAX_IPS`, `APPROVE_LINK_TTL_SEC`, `SMTP_HOST`, `SMTP_PORT` | See `app/rate_limit.py`, `app/security.py`, `common/mail.py` | API rate limiting, approval link lifetime, and mail server. |
 
-模型变量的规则：
+The environment variable for an `IngestConfig` field is `INGEST_` plus the field name in uppercase, and the backoff table is written as comma-separated minutes:
 
-- 每个用途只认自己的 `<用途>_PROVIDER` 和 `<用途>_MODEL`；没有给模型名时，取 `common/llm_provider.py` 中 `DEFAULT_MODELS` 的供应商默认值。
-- 供应商只认三个名字：`gemini_api` 调 Google AI Studio 上的 Gemini，`vertex` 调 Vertex AI 上的 Gemini，`deepseek` 调 OpenAI 兼容接口。`DEEPSEEK_BASE_URL` 指向其他兼容服务时同样可用，但所有选 `deepseek` 的用途共用一个地址和 key。
-- 采集分析只适配 OpenAI 兼容的客户端：失败分类按 openai 的异常类型，`max_tokens` 只发给 `ChatOpenAI`。`response_format` 对 `vertex` 和 `gemini_api` 的效果未验证，供应商换成这两个时把 `INGEST_ANALYZE_JSON_MODE` 设为 `false`。
-- 向量模型 `jina-embeddings-v3` 写死在 `ingest/embed.py` 与 `agent/retrieval/embeddings.py`，两处必须一致。
-
-`IngestConfig` 的字段，环境变量为 `INGEST_` 加字段名大写，退避表写成逗号分隔的分钟数：
-
-| 字段 | 默认 | 含义 |
+| Field | Default | Meaning |
 | --- | --- | --- |
-| `discover_workers`, `fetch_workers`, `analyze_workers` | `8`, `3`, `4` | 各阶段的线程数。 |
-| `fetch_limit`, `analyze_limit`, `discuss_limit` | `60`, `60`, `20` | 每轮处理的上限。 |
-| `embed_batch_size` | `32` | embed 每批篇数。 |
-| `discover_timeout`, `reader_timeout`, `embed_timeout` | `30`, `60`, `30` | 请求超时，秒。discover 的全部请求和 discuss 的回访请求用 `discover_timeout`。 |
-| `fetch_max_attempts`, `analyze_max_attempts`, `embed_max_attempts` | `5`, `3`, `5` | 各阶段的最大尝试次数。 |
-| `backoff_minutes` | `10,60,360,1440` | 失败后等待的分钟数，超出表长时取最后一项。 |
-| `analyze_body_chars` | `30000` | 送入分析的正文字符数上限。 |
-| `analyze_provider`, `analyze_model` | `deepseek`, `deepseek-flash` | 同 `INGEST_ANALYZE_PROVIDER`、`INGEST_ANALYZE_MODEL`。 |
-| `analyze_json_mode` | `true` | 请求 `response_format: json_object`。解析与校验在两种模式下相同。 |
+| `discover_workers`, `fetch_workers`, `analyze_workers` | `8`, `3`, `4` | Threads per stage. |
+| `fetch_limit`, `analyze_limit` | `60`, `60` | Maximum processed per round. |
+| `embed_batch_size` | `32` | Articles per embed batch. |
+| `discover_timeout`, `reader_timeout`, `embed_timeout` | `30`, `60`, `30` | Request timeouts in seconds; all discover requests use `discover_timeout`. |
+| `fetch_max_attempts`, `analyze_max_attempts`, `embed_max_attempts` | `5`, `3`, `5` | Maximum attempts per stage. |
+| `backoff_minutes` | `5,30,180,720` | Minutes to wait after a failure; beyond the length of the table, the last value applies. |
+| `analyze_body_chars` | `30000` | Maximum body characters sent to analysis. |
 
-## 本地开发
+### Models and prompts
 
-Python 版本为 3.12，与镜像和 CI 一致。安装依赖：
+Providers, model names, and temperatures are in `config/models.toml`, and prompts are in `config/prompts/*.toml`; neither has environment variables. After a change, a deployment builds it into the server's image, and local processes must be restarted: both directories ship with the image, and a process caches them after the first read.
+
+| Role | Provider and model | Parameters | Purpose |
+| --- | --- | --- | --- |
+| `gather` | `deepseek`, `deepseek-flash` | Temperature 0.1 | Gather model; must support tool calling. |
+| `final` | `deepseek`, `deepseek-flash` | Temperature 0.1 | Synthesis model. |
+| `follow` | `deepseek`, `deepseek-flash` | Temperature 0 | Rewrites non-ASCII follows as English queries. |
+| `analyze` | `deepseek`, `deepseek-flash` | Temperature 0, `max_tokens` 30,000, `json_mode` `true` | Ingestion analysis. |
+| `embedding` | `jina-embeddings-v3` | None | Embeddings of articles and queries. |
+| `rerank` | `jina-reranker-v3` | None | Search reranking. |
+
+Rules for model settings:
+
+- Providers come from `[providers.<name>]`: currently `gemini_api`, `vertex`, and `deepseek`. The first two call Gemini on Google AI Studio and on Vertex AI, and `deepseek` calls an OpenAI-compatible API.
+- `DEEPSEEK_BASE_URL` can point to another compatible service, but all roles that select `deepseek` share one address and key.
+- When the `model` of a role section is an empty string, the provider's `default_model` is used. A key that a role section does not accept is an error on read.
+- When ingestion analysis switches to `vertex` or `gemini_api`, set `json_mode` in `[analyze]` to `false`. The effect of `response_format` on these two providers is unverified. Ingestion analysis is adapted only to OpenAI-compatible clients: failures are classified by openai exception types, and `max_tokens` is sent only to `ChatOpenAI`.
+- The embedding model comes from `[embedding]`, and `ingest/embed.py` and `agent/retrieval/embeddings.py` read the same value.
+
+## Local development
+
+Python is 3.12, as in the image and CI, and the install command is the same:
 
 ```bash
 pip install -r requirements.txt -c constraints.txt
 ```
 
-`requirements.txt` 声明直接依赖的版本范围，`constraints.txt` 固定全部依赖的精确版本，镜像和 CI 用同一条命令安装。改动 `requirements.txt` 后，在 Python 3.12 的全新虚拟环境中安装它，测试全部通过后用 `pip freeze` 重新生成 `constraints.txt`。
+`requirements.txt` declares version ranges for direct dependencies, and `constraints.txt` pins the exact versions of all dependencies. After changing the former, install into a fresh Python 3.12 virtual environment, pass the tests, and regenerate the latter with `pip freeze`.
 
-本机连接 `.env` 中配置的数据库，默认经 SSH 隧道连接服务器上的数据库，例如 `ssh -N -L 5555:127.0.0.1:5432 <用户>@<服务器>`。经隧道时，本机直接运行的命令读写的是服务器上的数据：
+By default, a local machine connects to the database on the server through an SSH tunnel, such as `ssh -N -L 5555:127.0.0.1:5432 <user>@<server>`, so local commands read and write the server's data. Commands that write to the database:
 
-- `python -m ingest` 的 `run`、`loop`、`relabel`、`requeue`、`sync-sources` 写入采集数据。
-- `eval/tracking/run_tracking.py` 写入评测用的关注项。
-- CLI 和调用 `run_turn` 的评测脚本写入 Trace。
+- `run`, `loop`, `requeue`, and `sync-sources` of `python -m ingest` write ingestion data.
+- `python -m app.cli` writes traces.
+- The `python -m eval` commands that connect to the database run only on the snapshot database named by `--db` and never write the production database; see [Evaluation snapshot databases](#evaluation-snapshot-databases).
 
-`scripts/db/` 下的脚本经 docker compose 执行，作用于所在机器上的 compose 服务。
+Without a server, connect to a local postgres container. With `DB_PORT=5432` in `.env`, compose publishes the container on that port, and local commands connect to it; to create the tables, see [Schema](#schema).
 
-各入口：
+The scripts in `scripts/db/` run through docker compose and act on the compose services of the machine they run on.
+
+Entry points:
 
 ```bash
 uvicorn app.api:app --host 0.0.0.0 --port 8000         # Web API
-uvicorn app.trace_api:app --host 0.0.0.0 --port 8010   # Trace Console 后端
-python -m app.bot                                      # Telegram Bot
-python -m app.cli                                      # 命令行对话
-python -m agent.mcp.stdio_server                       # MCP stdio 服务
-python -m ingest run                                   # 采集一轮，命令见「采集运维」
+uvicorn app.trace_api:app --host 0.0.0.0 --port 8010   # Trace Console backend
+python -m app.bot                                      # Telegram bot
+python -m app.cli                                      # Command-line chat
+python -m agent.mcp.stdio_server                       # MCP stdio server
+python -m ingest run                                   # One ingestion round; see Ingestion operations
 ```
 
-`python -m ingest run` 和 `loop` 还会调用 Reader、模型和向量接口。同一个数据库上只有一个采集进程处理文章，已有进程运行时 `run` 退出。
+Only one ingestion process handles articles on a database, and `run` exits when one is already running. `run` and `loop` also call Reader, the models, and the embedding API.
 
-冒烟脚本调用真实模型，由使用者运行并查看输出：
+Smoke scripts call real models; run them yourself and check the output:
 
 ```bash
-python scripts/smoke/smoke_agent.py      # 取证模型与综合模型各一次调用，不连数据库
+python scripts/smoke/smoke_agent.py      # One call each to the gather and synthesis models, no database
 ```
 
-两个前端都是 Vue 3 + Vite 工程，Node 版本为 24，与 Trace 镜像和 Pages 构建一致。在各自目录 `npm install` 后用 `npm run dev` 开发、`npm run build` 构建：
+Both frontends are Vue 3 + Vite projects on Node 24, matching the Trace image and the Pages build. After `npm install` in each directory, use `npm run dev` for development and `npm run build` to build:
 
-| 目录 | 开发服务器端口 | 请求转发 |
+| Directory | Dev server port | Proxy |
 | --- | --- | --- |
-| `web/chat/` | `5174` | `/api/*` 去掉前缀后转发到 Web API，即 `http://127.0.0.1:8000` |
-| `web/trace/` | `5173` | `/trace-api/*` 转发到 Trace Console 后端，即 `http://127.0.0.1:8010` |
+| `web/chat/` | `5174` | `/api/*` is forwarded without the prefix to the Web API at `http://127.0.0.1:8000` |
+| `web/trace/` | `5173` | `/trace-api/*` is forwarded to the Trace Console backend at `http://127.0.0.1:8010` |
 
-网页对话前端的构建产物直接请求 `https://agentapi.trainingcqy.com`，由 Cloudflare Pages 发布，见「自动部署」。Trace Console 的构建产物和 `/trace-api/*` 接口在生产环境由 `trace` 容器提供。
+In production, the `trace` container serves both the Trace Console build and the `/trace-api/*` endpoints; for publishing the web chat frontend, see [Automated deployment](#automated-deployment).
 
-### 测试与 CI
+### Tests and CI
 
 ```bash
 pytest tests -q
 python scripts/encoding_guard.py --root . --report reports/encoding_guard/local.json
 ```
 
-测试不读取开发者的 `.env`：`tests/conftest.py` 把 `common.script_env.load_env` 替换为空操作。采集解析层的录制样本在 `tests/fixtures/ingest/`。
+Tests do not read the developer's `.env`, and any database connection fails. `tests/conftest.py` replaces `common.script_env.load_env` with a no-op, and `psycopg2.connect` and the connection pool with functions that raise. Recorded samples for the ingestion parsing layer are in `tests/fixtures/ingest/`.
 
-CI 工作流 `.github/workflows/ci.yml` 在 Python 3.12 上安装依赖，运行编码检查和 `pytest tests -v`，并上传编码检查报告；编码检查失败不阻断。
+The CI workflow `.github/workflows/ci.yml` runs the encoding check and `pytest tests -v` on Python 3.12. The encoding check uploads a report, and its failure does not block the workflow.
 
-### 代码组织
+### Code organization
 
-- 业务入口在 `app/`。
-- Agent 编排、工具和检索在 `agent/`，模块间的依赖边界见[系统架构](ARCHITECTURE.md)的「运行边界」。
-- 采集管线在 `ingest/`：解析和判定逻辑是不访问网络与数据库的纯函数，HTTP 请求经 `ingest/http.py`，模型调用在 `ingest/analyze.py`，SQL 集中在 `ingest/store.py`。
-- 采集、Agent、入口共用的模块在 `common/`。
-- `news` schema 的结构变更写入 `sql/news.sql`，其余表的结构变更写入 `sql/public.sql`。
-- 部署和数据库运维脚本放入 `scripts/`，评测逻辑放入 `eval/`，测试放入 `tests/unit/`。
-- 运行产物不纳入版本控制，包括 `reports/`、缓存、构建产物和虚拟环境。
+- Application entry points are in `app/`.
+- Agent orchestration, tools, and retrieval are in `agent/`; for the dependency boundaries between modules, see [Orchestration](ARCHITECTURE.md#orchestration).
+- The ingestion pipeline is in `ingest/`. Parsing and decision logic are pure functions that access neither the network nor the database. HTTP requests go through `ingest/http.py`, model calls are in `ingest/analyze.py`, and SQL is collected in `ingest/store.py`.
+- Modules shared by ingestion, the agent, and the entry points are in `common/`.
+- `config/models.toml` and `config/prompts/*.toml` are read by `common/model_settings.py` and `common/prompt_text.py` respectively.
+- Schema changes to `news` go in `sql/news.sql`, and those to the other tables in `sql/public.sql`.
+- Deployment and database operation scripts go in `scripts/`, evaluation logic in `eval/`, and tests in `tests/unit/`.
+- Run artifacts are not version-controlled: `reports/`, `eval/runs/`, caches, build output, and virtual environments.
 
-## 部署
+## Deployment
 
-Compose 文件是仓库根目录的 `docker-compose.yml`，项目名用 `name: deployment` 固定，PostgreSQL 的数据卷 `deployment_pg_data` 因此不随目录名变化。本文档中的 `docker compose` 命令都在仓库根目录执行。
+The `docker compose` commands in this document all run at the repository root, and the Compose file is `docker-compose.yml` there. The project name is fixed by `name: deployment`, so the PostgreSQL volume `deployment_pg_data` does not change with the directory name.
 
-| 服务 | 容器 | 端口 | 职责 |
+| Service | Container | Port | Role |
 | --- | --- | ---: | --- |
-| `postgres` | `tech_news_db` | `5432` | PostgreSQL + pgvector。 |
-| `ingest` | `tech_news_ingest` | 无 | 采集管线，命令 `python -m ingest loop`。 |
-| `api` | `tech_news_api` | `8000` | Web API。 |
-| `trace` | `tech_news_trace` | `8010` | Trace Console。 |
-| `bot` | `tech_news_bot` | 无 | Telegram Bot。 |
+| `postgres` | `tech_news_db` | `5432` | PostgreSQL + pgvector. |
+| `ingest` | `tech_news_ingest` | None | Ingestion pipeline, running `python -m ingest loop`. |
+| `api` | `tech_news_api` | `8000` | Web API. |
+| `trace` | `tech_news_trace` | `8010` | Trace Console. |
+| `bot` | `tech_news_bot` | None | Telegram bot. |
 
-所有服务都配置了 `restart: always`。查看状态与日志：
+The web chat frontend is not in Compose. Cloudflare Pages publishes it; see [Automated deployment](#automated-deployment).
+
+All services have `restart: always`. To check status and logs:
 
 ```bash
 docker compose ps
 docker compose logs -f ingest
 ```
 
-### 自动部署
+When the database connection pool is full, requests fail instead of queuing. Each Python process holds its own pool. The limits are 30 for `api` and `bot`, 5 for `trace`, and for `ingest` the largest of the discover, fetch, and analyze thread counts plus 1.
 
-`main` 分支推送后，GitHub Actions 按 `.github/workflows/deploy.yml` 经 SSH 在服务器上部署：拉取代码，拉取并启动 `postgres`，执行 `bash scripts/db/apply_schema.sh`，构建 `bot`、`api`、`trace`、`ingest`，执行 `docker compose up -d --remove-orphans`，清理镜像，最后检查各服务的状态。PostgreSQL 镜像摘要变化时用 `REINDEX SCHEMA CONCURRENTLY` 重建 `news` 与 `public` 两个 schema 的索引。自动部署不执行 seed。
+`api` runs as a single uvicorn process with no `--workers` in its command, because the stop endpoint looks up conversations in an in-process table of running turns.
 
-`up -d` 会重新启动已手动停止的 `ingest`，服务器重启时 `restart: always` 同样会启动它。需要在 `ingest` 停止的状态下操作时，例如冻结评测用的数据快照，期间不要推送 `main`，也不要重启服务器。
+### Automated deployment
 
-网页对话前端 `web/chat/` 由 Cloudflare Pages 从 `main` 分支构建并发布，域名为 `agent.trainingcqy.com`。Pages 项目的构建设置：根目录 `web/chat`，构建命令 `npm run build`，输出目录 `dist`；Node 版本取 `web/chat/.node-version`。
+After a push to `main`, `deploy.yml` connects to the server over SSH, pulls the code, updates the schema, and builds and restarts the services; when the PostgreSQL image changes, it also rebuilds the indexes.
 
-### 表结构
+While `ingest` needs to stay stopped, do not push to `main` or restart the server. The `up -d` of a deployment restarts a manually stopped `ingest`, and `restart: always` starts it when the server reboots.
 
-`bash scripts/db/apply_schema.sh` 依次执行 `sql/public.sql`、`sql/news.sql`，可重复执行，由自动部署调用。
+Cloudflare Pages builds the web chat frontend `web/chat/` from `main` and publishes it at `agent.trainingcqy.com`. The API address that the build requests is hardcoded in `web/chat/src/api.js`; change it to your own address when you deploy it yourself. Build settings of the Pages project: root directory `web/chat`, build command `npm run build`, output directory `dist`. The Node version comes from `web/chat/.node-version`.
+
+### Schema
+
+`bash scripts/db/apply_schema.sh` runs `sql/public.sql` and then `sql/news.sql`, and can be run repeatedly. Automated deployment calls it.
+
+### Evaluation snapshot databases
+
+The evaluation runs on snapshot databases. To create one on the server:
+
+```bash
+bash scripts/db/snapshot_eval.sh <name>
+```
+
+The name must match `^eval_[a-z0-9_]+$` and be at most 63 characters long.
+
+The script creates the database `<name>` in the same PostgreSQL instance and restores into it the `news` schema of the database configured in `.env`. `sql/public.sql` is also run on the new database, which gets `public.eval_snapshot` to mark it as an evaluation snapshot. The dump file is written to `${BACKUP_DIR:-~/backups}/<name>.dump`.
+
+- The script does not stop `ingest`.
+- The script exits when a database or dump file of the same name already exists.
+- When a step after the dump fails, the script keeps the database and dump file it created and prints how to clean them up.
+
+Evaluation commands never write the production database. The `python -m eval` commands name the snapshot database with `--db`. `run`, `retrieval`, `validate`, and `sheets` exit when connected to a database without the `public.eval_snapshot` table, which the production database does not have. `run` writes traces and follows to the snapshot database. For evaluation methods and commands, see [Evaluation](EVALUATION.md).
 
 ### Cloudflare Tunnel
 
-两个域名经 Tunnel 指向宿主机端口，API 和 Trace 服务只绑定宿主机本地地址：
+Two domains point to host ports through the Tunnel, and the API and Trace services bind only to the host's local address:
 
-| 域名 | Origin |
+| Domain | Origin |
 | --- | --- |
 | `agentapi.trainingcqy.com` | `http://localhost:8000` |
 | `trace.trainingcqy.com` | `http://localhost:8010` |
 
 ### Trace Console
 
-浏览器访问 `trace.trainingcqy.com` 或本地 `http://localhost:8010`，输入 `TRACE_DASHBOARD_TOKEN` 后进入面板。面板内容见[系统架构](ARCHITECTURE.md)的「观测」。
+Open `trace.trainingcqy.com`, or `http://localhost:8010` locally, in a browser and enter `TRACE_DASHBOARD_TOKEN`. For what the dashboard shows, see [Observability](ARCHITECTURE.md#observability).
 
-## 采集运维
+## Ingestion operations
 
-`ingest` 容器常驻运行 `python -m ingest loop`，每轮结束后等待 300 秒。各阶段与状态机见[系统架构](ARCHITECTURE.md)的「采集」。命令：
+The `ingest` container runs `python -m ingest loop` continuously and waits 300 seconds after each round. For stages and the state machine, see [Ingestion](ARCHITECTURE.md#ingestion). Commands:
 
-| 命令 | 作用 |
+| Command | Effect |
 | --- | --- |
-| `python -m ingest sync-sources` | 把 `sources.toml` 同步到数据库 |
-| `python -m ingest run [--stage <名称>] [--channel <键>]` | 执行一轮，不执行 monitor；`--channel` 只限定 discover 轮询的渠道 |
-| `python -m ingest loop [--interval 300]` | 常驻运行 |
-| `python -m ingest status` | 渠道最近一次成功轮询、`ready` 以外各状态的积压数、近 24 小时的失败分组 |
-| `python -m ingest requeue --status failed [--error-kind <类型>]` | 把 `failed` 的文章恢复到失败前的阶段 |
-| `python -m ingest monitor [--dry-run]` | 计算契约指标并发告警；`--dry-run` 只记日志 |
-| `python -m ingest relabel [--limit N] [--keys-file <文件>]` | 对已有摘要的文章重新标注领域与类型 |
+| `python -m ingest sync-sources` | Syncs `sources.toml` to the database |
+| `python -m ingest run [--stage <name>] [--channel <key>]` | Runs one round without monitor; `--stage` is `discover`, `fetch`, `analyze`, `embed`, or `link`, and `--channel` limits only the channels that discover polls |
+| `python -m ingest loop [--interval 300]` | Runs continuously, with monitor once at the end of the first round after 9:00 Beijing time each day |
+| `python -m ingest status` | Each channel's last successful poll, the backlog in each state other than `ready`, and the failures of the last 24 hours, grouped |
+| `python -m ingest requeue --status failed [--error-kind <kind>]` | Returns `failed` articles to the stage before the failure |
+| `python -m ingest monitor [--dry-run]` | Computes contract metrics and sends alerts; `--dry-run` only logs |
 
-服务器上在容器内执行，例如：
+On the server, run them inside the container, for example:
 
 ```bash
 docker compose run --rm ingest python -m ingest status
 docker compose run --rm ingest python -m ingest requeue --status failed --error-kind reader_http
 ```
 
-`run` 与 `loop` 共用一个 PostgreSQL advisory lock，常驻容器在运行时手动执行 `run` 会打印"已有采集进程在运行"并以退出码 1 结束；`--channel` 指定的渠道不存在或未启用时以退出码 2 结束。其余命令不取锁。
+While the long-running container is up, a manual `run` prints that an ingestion process is already running and exits with code 1. The reason is that `run` and `loop` share one PostgreSQL advisory lock; the other commands take no lock. When the channel given by `--channel` does not exist or is disabled, `run` exits with code 2.
 
-告警邮件发往 `ADMIN_EMAIL`：渠道连续失败 3 次时发一封；`monitor` 的指标越限时发一封，列出越限项和当日全部指标。SMTP 未配置或收件人为空时只记日志。
+Alert emails go to `ADMIN_EMAIL`: one when a channel fails 3 times in a row, and one when a `monitor` metric is out of bounds, listing the metrics out of bounds and all metrics of the day. When SMTP is not configured or the recipient is empty, alerts are only logged.
 
-### 重新标注
+### Source maintenance
 
-`relabel` 对已有摘要、且标签来自旧分类映射或尚未记录词表版本的文章重新标注领域与类型，`--keys-file` 把范围限定为文件中列出的 `url_key`，`--limit` 限定篇数。
+Publishers and channels are defined in `ingest/sources.toml`, the single source of truth. The file ships with the image, and a change enters the image through a deployment or `docker compose build ingest`. Then `docker compose run --rm ingest python -m ingest sync-sources` syncs it to the database.
 
-### 来源维护
-
-发布方和渠道定义在 `ingest/sources.toml`，它是唯一真源。
-
-- 增加渠道：在文件中加一段 `[[channel]]`，渠道引用的发布方须是文件中已登记的发布方。
-- 停用渠道：保留该段并写 `enabled = false`，或从文件中删除该段，同步后库内对应行的 `enabled` 置为假；行和已有的发现记录保留。
-- `hosts` 的每一项是域名，或域名加路径前缀；文件中登记项重复、渠道键重复、渠道引用不存在的发布方时读取报错。
-- 同步只写定义列：发布方的 `kind` 与登记项，渠道的名称、类型、入口、用途、发布方、语言、`enabled` 和 `config`。轮询间隔 `poll_minutes` 默认 60 分钟，它和运行状态列不受同步影响；某个渠道需要不同的轮询间隔时直接修改库内的 `poll_minutes`。
-- 渠道级参数在 `config` 中：`body_from_feed`、`lookback_days`、`url_pattern`、`max_path_segments`、`discussion_after_hours`、`discussion_min_comments`。
-
-`sources.toml` 随镜像发布。修改后经部署或 `docker compose build ingest` 进入镜像，再执行 `docker compose run --rm ingest python -m ingest sync-sources`。
+- To add a channel, add a `[[channel]]` section; the publisher it references must already be registered in the file.
+- To disable a channel, write `enabled = false` or delete its section. After a sync, the row's `enabled` is set to false, and the row and its existing sightings are kept.
+- Each entry of `hosts` is a domain, or a domain plus a path prefix.
+- Reading fails on duplicate entries, duplicate channel keys, a channel that references a nonexistent publisher, an `exclude_url` that is not a valid regular expression, or a `feed_timezone` that is not a valid time zone name.
+- When a channel needs a different poll interval, change its `poll_minutes` in the database directly, 60 minutes by default. A sync writes only the definition columns and does not overwrite `poll_minutes` or the running-state columns.
+- Channel-level parameters are in `config`:
+  - `lookback_days`: entries whose publication time or sitemap `lastmod` is older than this many days are not stored; 3 by default.
+  - `exclude_url`: entries whose URL matches this regular expression, case-insensitively, are not stored.
+  - `max_path_segments`: entries whose URL path has more segments than this are not stored.
+  - `url_pattern`: required for sitemap channels; only entries whose path contains this substring are taken.
+  - `lastmod_optional`: sitemap entries without `lastmod` are kept.
+  - `feed_timezone`: times in the feed are read as local time in this zone, ignoring the offset in the value.
+  - `body_from_feed`: a body of at least 1,500 characters carried by the feed is stored as the full text, without Reader.
+  - `excerpt_only`: a paywalled source; only the feed summary is stored, and Reader is not called.

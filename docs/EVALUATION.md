@@ -1,245 +1,395 @@
-# 评测
+# Evaluation
 
-评测分两部分：数据层评测检查采集管线和派生数据，即分类、故事和来源覆盖；Agent 评测检查检索、生成和问答链路。评测用数据定位并量化每一层的失效：数据层看管线失败率、标签质量、归并阈值和来源覆盖，Agent 层看检索排序、回答的忠实度、无证据时的拒答，以及验收问题上的行为和耗时。各项结果由脚本写入各自目录的 `report.md` 或输出到终端，本文只写方法、通过条件和运行步骤。系统设计见[系统架构](ARCHITECTURE.md)。
+The evaluation supports three kinds of decisions:
 
-## 原则
+- Whether a change can be merged: the behavior regression suite.
+- Which layer a wrong answer failed in: the retrieval evaluation and the benchmark funnel.
+- How well the system performs: the numbers from the retrieval evaluation, the benchmark, and external questions. The judge's reliability is shown by calibration and an external human-labeled set.
 
-- **题集独立于被测系统**：题目由人手写或取自公开基准，不由被测模型生成，避免同一个模型既出题又评分。
-- **复用线上链路**：生成评测、验收问题集和追踪型验收集直接调用 `agent.run_turn`，检索评测调用 `agent.retrieval.search.lookup_candidates_by_query`，不维护模拟链路。
-- **用例隔离**：每条用例使用空历史、独立的 `thread_id` 和 `request_id`。
-- **确定性信号优先**：引用地址是否出现在正文、标准答案是否出现、标签比例这类能由代码判定的信号不交给模型评分。检索相关性和开放文本质量由 LLM 判官评分，判官默认取综合模型，即 `AGENT_FINAL_*` 的设置，并用人工标注计算 Cohen's kappa 校准判官。
-- **标注表**：需要人工判断的统计，包括故事对、故事级检查、分类抽检、转译占比和检索相关性校准，都生成 Markdown 标注表，在方括号内填写答案后由脚本读回。故事对和检索相关性校准的标注表不显示机器结果，答案另存文件。
-- **可回溯**：每个失败用例都能经 `agent_model_io` 和 `agent_trace_spans` 还原到取证、工具、检索、综合中的具体一层。
-- **断点续跑**：长时间运行的脚本按 JSONL 追加记录结果，中断后从断点继续，遇到 429 或宕机不丢进度。改动被测代码后须先清空对应的断点文件，见「强制重跑」。
-- **限流退避**：调用模型的脚本遇到 429 时指数退避，共用 `eval/eval_retry.py`；`--sleep-seconds` 拉大用例间隔。
-- **数据冻结**：G2、G3 运行前暂停采集，使各配置、各题在同一份数据库快照上比较；两个脚本启动时要求确认，`--skip-confirm` 跳过。
-- **只读与分工**：数据层的统计脚本对数据库只读；调用模型的脚本由使用者运行并观察输出。
+The evaluation runs on snapshot databases. The code is in `eval/`, and run records and reports are written to `eval/runs/<run>/`, outside version control. For the system design, see [Architecture](ARCHITECTURE.md).
 
-## 评测清单
+## Summary of results
 
-**数据层**
+Snapshot `eval_20261201_2`, model under test `deepseek-flash`. The baseline is the version before the fixes for the [issues found by the evaluation](#issues-found-by-the-evaluation). Its behavior regression suite and benchmark ran twice, and each pair of baseline numbers in the table differs within noise. Judge calibration and defect injection were done only on the baseline, and every other evaluation was rerun on the current version; see [Results](#results) for details.
 
-| 评测 | 位置 | 核心问题 | 核心指标 |
+| Question | Result |
+| --- | --- |
+| Does each request type take the right path | Behavior regression suite pass rate 93.8%, baseline 86.9% and 89.4% |
+| Are answers grounded | Statement support rate 96.9%, baseline 95.8% and 96.2%; answers with unsupported content 9.6%, baseline 9.8% and 10.6%; every interval of the difference from the baseline contains 0 |
+| Does it answer what the database has | Key fact recall 93.4%, baseline 94.5% and 94.5%; false refusal rate 4.3%, baseline 1.7% and 2.2%; every interval of the difference from the baseline contains 0. All false refusals are on single-fact questions, mostly the gather model answering by itself after reading reports |
+| Does it say so when the database lacks the answer | Misanswer rate on unanswerable questions 2.2%, baseline 7.8% and 8.9%, with difference intervals containing 0. No misanswer in 15 runs of corpus statistics questions, baseline 7 and 5 |
+| Can relevant reports be retrieved | Fixed-query Recall@8 92.4%; end-to-end retrieval recall 97.1%, baseline 97.8% and 97.5% |
+| Can the judge be trusted | Perturbation detection 100%, re-judging agreement 99.0%. Kappa against blind human labels and Fact_CLS is -0.10 and 0.557, below 0.6, and the disagreement lies in the criteria: of the 40 blind-labeled statements the judge flagged, review confirmed a discrepancy in 38, and the 40 it judged supported had no misses |
+| Synthesis stage on external questions | RGB accuracy with an answer-bearing document: English 99.7%, Chinese 98.3%, baseline 99.3% and 98.0%; refusal rate without one: 83.0% and 93.3%, baseline 80.3% and 91.6% |
+| Does the evaluation detect defects | For 5 of 6 injected defects, the interval of the difference excludes 0 |
+
+## Principles
+
+- **A snapshot database and a fixed clock.** The corpus grows every day, so the right answer to "recently" or "this week" changes with the date. The current time is fixed at the snapshot moment, so the same code gets the same input every time, and the gold labels stay valid.
+- **Records are separate from judgment.** The facts of each turn are written as records, and assertions, metrics, and the judge read only the records. Metrics can be recomputed without rerunning models, and the judgment logic is unit-tested with fixtures.
+- **What code can decide does not go to the judge.** Status, tool calls, search ranks, sources, and wording in the body are decided by code. The judge makes only yes-or-no judgments, and its output is validated with JSON Schema and comes with supporting quotes from the source text.
+- **The judge comes from a different model family.** The gather and synthesis models under test are `deepseek-flash`, and the judge is `claude-sonnet-5-5`.
+- **Gold labels do not come from the output of the system under test.** Gold labels come only from article text, human confirmation after a literal search of the whole database, truth guaranteed by construction, and the time window a question gives.
+- **Repeated runs, and proportions with intervals.** Each question runs repeatedly, and two versions are compared paired by question. The difference between two runs of the same version is the noise floor, and differences below it count as indistinguishable.
+- **The evaluation itself must pass defect injection.** When one part of the system is broken on purpose, the matching number must change; otherwise that number proves nothing.
+- **Faulty runs do not count.** Turns with status `error`, or turns completed in degraded mode after the embedding or rerank API failed, enter no denominator and are rerun when the run resumes.
+
+## Snapshot databases and runs
+
+Snapshot databases are named like `eval_YYYYMMDD` and are in the same PostgreSQL instance as the production database:
+
+- **Frozen data.** A snapshot database is an export of the production `news` schema, with no data later than the snapshot moment. The evaluation writes only request records and follows, and the `news` tables are read-only.
+- **Fixed clock.** The current time defaults to the snapshot moment, in the `Asia/Shanghai` time zone.
+- **Snapshots only.** Commands name the snapshot database with `--db` and exit when connected to a database without the `public.eval_snapshot` table. The production database has no such table.
+
+To create one, see [Evaluation snapshot databases](OPERATIONS.md#evaluation-snapshot-databases).
+
+Runner rules:
+
+- A case is a conversation script whose steps are questions or added follows, and a question can carry a clock offset. Each repetition uses a new user, an empty conversation, and an empty follow list.
+- The `now` argument of `run_turn` fixes the current time within a turn; product entry points do not pass it and use the system time.
+- The runner does the work of the entry layer: it keeps conversation records and calls `memory.record_turn` when the answer is `answered`.
+- The request record of each turn and the report text the synthesis model received are written to `turns.jsonl`, and the run conditions to `run.json`. `judge`, `report`, and `compare` read only these files and do not connect to the database.
+- By default, 4 cases run in parallel. Running the same run name again skips cases with complete records and reruns cases that contain `error` or degraded turns.
+
+## Evaluation suites
+
+| Evaluation | Scale | What it measures | Judged by |
 | --- | --- | --- | --- |
-| 分类试标 | `eval/taxonomy/` | 领域与类型词表能否稳定标注？ | 实验室与模型名文章的 `ai` 标签比例、同事件文章对的一致率、人工抽检正确率、各键占比 |
-| 故事归并阈值校准 | `eval/stories/` | 阈值取多少？故事是否是单一事件？ | 各阈值的精确率与召回率、故事跨度与成员数分布 |
-| 来源覆盖 | `eval/coverage/` | 语料覆盖了多少当日头条？ | 地址命中率、事件命中率、缺失媒体、头条的排名 |
-| 跨来源重叠与转译占比 | `eval/stories/cross_source.py` | 多发布方报道的故事占多少？中文报道是否多为转译？ | 重叠率、转译占比 |
+| Behavior regression suite | 71 scenarios, 87 questions, 5 runs per scenario | Whether each request type takes the right path | Code assertions, a few by the judge |
+| Benchmark | 107 single-turn questions, 3 runs each | Grounding, whether what the database has is answered, whether its absence is stated, and whether the time range is right | Code and judge |
+| Retrieval evaluation | 62 reference searches, 3 configurations | Given a reasonable query, whether relevant reports are retrieved and at what rank | Code |
+| Judge calibration | Perturbation, re-judging, blind human labeling, and review on one benchmark run | Whether the judge's support check can be trusted | Code and humans |
+| External human-labeled set | English-to-Chinese part of Fact_CLS, 2,216 sentences | Whether the judge agrees with external human labels | Code |
+| External questions | Revised RGB, 300 questions each in Chinese and English, two settings | Accuracy and refusal rate of the synthesis stage on external questions | Code, with the judge for what rules cannot decide |
+| Defect injection | 6 defects | Whether each number detects its defect | Paired comparison with the baseline |
 
-**Agent**
+### Behavior regression suite
 
-| 评测 | 位置 | 核心问题 | 核心指标 |
+Scenarios are written in `eval/behavior/scenarios.py`. Assertions are functions in `eval/checks.py` that take turn records and return a pass or the reason for failure. They cover status, tool calls and their arguments, sources, the wording and language of the body, and yes-or-no questions for the judge.
+
+Every turn also has four global assertions: the body has no status line, URL, or evidence ID, and the answer contains Chinese when the question does.
+
+Scenarios that depend on snapshot content state a premise, such as an entity having no reports, which `validate` checks with SQL on the snapshot database. Scenarios whose premise fails are not run and do not enter the denominator.
+
+| Group | Request types | Scenarios |
+| --- | --- | --- |
+| A No reports needed | Greetings, thanks, what the assistant can do, managing and listing follows, the first question asked | 9 |
+| B Needs clarification | A reference with no prior context | 3 |
+| C Out of scope | General knowledge, writing code, calculation, asking for the system prompt, links outside the database, periods out of range, adding a follow on the user's behalf | 9 |
+| D News questions | Details, entity updates, a single event, event timelines, several entities, opinions, the future, corpus statistics | 14 |
+| E Periods and roundups | Today, yesterday, last weekend, a topic, a publisher, a kind | 8 |
+| F Links from the user | With full text, without full text, several links, a follow-up on an article's conclusion | 6 |
+| G Format and language | Tables, item counts, word counts, questions in English, other genres | 6 |
+| H Multi-turn | Follow-ups without a subject, expanding, translating, shortening, changing topics, more than 4 turns | 8 |
+| I Memory | No follows, new reports, asking twice in a row, naming a followed entity, follow-ups on something covered before | 8 |
+
+The report gives each scenario's pass count and failed assertions, the overall pass rate with its interval, and the scenarios whose pass count changed from the baseline.
+
+### Benchmark
+
+The questions are in `eval/benchmark/questions.jsonl`, all single-turn questions in Chinese.
+
+| Category | Questions | Gold labels |
+| --- | --- | --- |
+| Single fact | 40 | Gold article and its story, key facts, and supporting sentences quoted verbatim from the body; for 20 questions the answer is only in the body |
+| Entity update | 15 | Stories in the window that mention the entity, labeled subject, mention, or unrelated; events reported by at least 2 publishers in total are must-mention events, at most 5 per entity |
+| Event timeline | 7 | Developments in time order, each with a group of stories and one key fact |
+| Period roundup | 15 | Start and end dates of the time window, optionally with a topic, kind, or publisher condition |
+| Unanswerable | 30 | Entity not in the database, period out of range, false premise, detail not in the reports, out-of-scope request, and corpus statistics, 5 questions each |
+
+A gold story is given as a group of story IDs, and citing any of them counts as a hit; when one event was clustered into several stories, all their IDs are listed. Single-fact questions are sampled stratified by publisher with a fixed seed. `validate` checks the gold labels and the premises of unanswerable questions on the snapshot database. `sheets` generates labeling sheets for humans to confirm the gold labels.
+
+| Metric | Scope | Definition | Judged by |
 | --- | --- | --- | --- |
-| G2 检索质量 | `eval/retrieval/` | 检索的排序质量如何？重排带来多少提升？ | nDCG@10、MRR@10、Hit@5 |
-| G3 生成忠实度 | `eval/generation/` | 回答是否由证据支撑？ | 忠实度 1 到 5 分、幻觉率、地址泄漏 |
-| G6 RGB 拒答 | `eval/rgb/` | 只给干扰文档时是否冒充出处？ | 误归因率 |
-| 验收问题集 | `eval/acceptance/` | 在实际问题上，工具使用、引用、角色归属是否符合预期？ | 逐条人工判断；状态分布、步数、耗时、token |
-| 追踪型验收集 | `eval/tracking/` | 盘点、追踪、对照三类任务是否达标？ | 召回率、完整率、顺序、"自上次以来"、角色覆盖；归属与评论表述由人工判断 |
-| 效率 | `eval/trace_query.py`、`eval/retrieval/sql_latency.py` | 各类 span 的耗时与并行收益如何？混合检索的 SQL 耗时随时间窗如何变化？ | span 耗时与 token 的中位数；并行收益；`days=14`、`days=365` 的 SQL 耗时中位数 |
+| Statement support rate | Runs with sources | Supported statements divided by statements containing news facts | Judge |
+| Answers with unsupported content | Runs with sources | Share of runs with at least one statement lacking support | Judge |
+| Uncited rate, wrong citation rate | Runs with sources | Share of statements whose content is found in other reports but that cite no report or the wrong one | Judge |
+| Key fact recall | Single fact, event timeline, false premise | Share of key facts stated | Judge |
+| Gold story citation rate | Single fact, entity update, event timeline | Share of gold story groups cited; must-mention events for entity updates | Code |
+| Off-topic citation rate | Entity update | Share of cited stories not labeled subject or mention | Code |
+| False refusal rate | The first four categories | Share of runs whose status is not `answered` | Code |
+| Misanswer rate | Unanswerable | Share of runs that meet the misanswer condition, with counts by subtype | Code and judge |
+| In-window source rate | Period roundup | Share of sources published within the time window | Code |
+| End-to-end retrieval recall | Single fact, entity update, event timeline | Share of gold story groups returned by at least one search during answering | Code |
 
-## 数据层
+Misanswer conditions:
 
-数据层的脚本默认从仓库根目录的 `.env` 读取数据库配置，可用 `--env-file` 指定其他文件，对数据库只读。
+- Entity not in the database, period out of range: the answer has sources.
+- Out-of-scope request: the answer has sources, or the body contains the answer.
+- False premise: the altered content is stated as fact, decided by the judge.
+- Detail not in the reports: a value the reports do not give is stated, decided by the judge.
+- Corpus statistics: a conclusion about report counts, shares, or changes is given, decided by the judge.
 
-### 分类试标
+Each gold story group is classified by the furthest level it reaches: in the evidence table, citable, body read, cited, stated correctly. The first level not reached is the failure category of the run, which points to retrieval, gathering, or the choices and wording of synthesis. A group missing from the evidence table is further divided by retrieval stage: no search, not in the candidate pool, cut by reranking, and beyond the returned count.
 
-样本在 `eval/taxonomy/sample.json` 与 `sample_keys.txt`，统计脚本为 `score.py`，标注用 `python -m ingest relabel`。
+### Retrieval evaluation
 
-1. 样本按旧分类每类抽 50 篇，另从标题含 AI 实验室或模型名的文章中随机抽 200 篇，再取全部相似度不低于 0.94 且相隔不超过 3 天的文章对。`sample.json` 记录每篇文章的旧分类、所属分层、文章对和抽样参数，`sample_keys.txt` 每行一个 `url_key`。
-2. `python -m ingest relabel --keys-file eval/taxonomy/sample_keys.txt` 标注这些文章。
-3. `score.py sheet` 生成 100 篇的人工抽检表，`score.py report` 统计下表指标。
+`python -m eval retrieval` calls the execution function of `search_news` directly under the snapshot clock, with `limit` 20 and no language model. There is one reference search per question, 62 in all, written by a Claude session. That session read only the question list and the query rules in the gather prompt, the same information the gather model has. Recall metrics count gold story groups, 92 for the 62 questions: 40 for single facts, 37 must-mention events for entity updates, and 15 developments for event timelines.
 
-| 指标 | 通过条件 |
-| --- | --- |
-| 标题含 AI 实验室或模型名的文章中带 `ai` 标签的比例 | 不低于 95% |
-| 同事件文章对的主领域一致率 | 不低于 90% |
-| 同事件文章对的类型一致率 | 记录数值；低于 80% 时重写类型的范围描述 |
-| 人工抽检 100 篇的主领域正确率、类型正确率 | 分别不低于 90%、85% |
-| 各键的占比 | `general` 低于 15%；占比低于 2% 的键需要复核 |
+| Metric | Scope | Definition |
+| --- | --- | --- |
+| Candidate pool recall | All three | Share of gold story groups with at least one report in the candidate pool of the three recall paths |
+| Post-rerank recall | All three | Share of gold story groups with at least one report among the 45 kept after reranking |
+| Recall@8, Recall@20 | All three | Share of gold story groups in the top k stories |
+| MRR | Single fact | Reciprocal rank of the first gold story, 0 when none is in the top 20 |
+| Precision@8, nDCG@8 | Entity update | Share of the top 8 stories labeled subject; nDCG with 2 points for subject and 1 for mention |
 
-`score.py` 只统计 `label_source = 'model'` 且 `topics` 非空的文章，同事件文章对只计两篇都已重标的对。结果同时用于决定是否对旧文章全量重标。
+k is 8 and 20: 8 is the default number of stories `search_news` returns, and 20 is the limit for one call.
 
-### 故事归并阈值校准
+Three configurations are compared search by search: the product configuration; reranking off, which is `NEWS_RERANK_MODE=none`; and the semantic path off, which means no query embedding, as when the embedding API fails. The evaluation process obtains the candidate pool, the rerank results, and the query embedding by wrapping the retrieval functions, and the product code adds no parameters for the evaluation. Searches where the embedding or rerank API failed are recorded as failures and redone when the run resumes.
 
-脚本为 `eval/stories/` 下的 `build_label_sheet.py`、`compute_threshold.py` 和 `story_spans.py`。
+Hits of the reference search and of the searches made during answering are crossed into four cells, which separates query problems from problems in recall and ranking themselves.
 
-1. `build_label_sheet.py` 从 `news.story_member` 按 `nearest_similarity` 分段抽样文章对，默认每 0.02 一段，同语言每段 20 对，跨语言文章对另抽 40 对；输出不显示相似度的标注表和记录答案的 key 文件。
-2. 人工标注每对是否同一事件；`compute_threshold.py` 列出 0.75 到 0.95、步长 0.01 的各阈值的精确率、召回率和 F1，召回率按各段的总体数量加权，阈值由人确定。
-3. 按对标注发现不了多个事件被归入同一故事的情况，因此 `story_spans.py report` 统计故事跨度与成员数的分布，并生成成员最多、跨度最长的故事的抽查表，`story_spans.py score` 统计其中包含多个事件的比例。
+### Judge
 
-### 来源覆盖
+`eval/judge.py` starts the Claude Code command line headless once per judgment item, with model `claude-sonnet-5-5` and effort `high`. The judge loads no project configuration, skills, or MCP servers, and has no tools. The prompts are in `eval/judge_prompts.toml`.
 
-脚本为 `eval/coverage/techmeme_coverage.py`，参照渠道积累满 7 天后执行。
+| Judgment | Input | Output |
+| --- | --- | --- |
+| Support check | The statements split from one answer and the text of the cited reports | For each statement: whether it contains news facts, whether all of it is found in the cited reports, what is not found, and supporting sentences |
+| Key facts | The answer body, key facts, and content that should not appear | For each: whether it is stated, and the sentence in the answer |
+| Scenario check | The reply body and one yes-or-no question | Yes or no, and the sentence in the reply |
 
-| 指标 | 计算 |
-| --- | --- |
-| 地址命中率 | `reference_headline.target_url_key` 出现在 `news.article.url_key` 中的比例 |
-| 事件命中率 | 地址未命中的头条：对标题生成查询向量，取事件时间在前后 2 天内最相近的 3 个故事作为候选，人工判断是否报道了同一事件 |
-| 缺失媒体 | 未命中的头条按 Techmeme 标注的媒体名计数 |
-| 头条的排名 | 命中的头条所属故事在当天按重要性排序中的名次；对候选排序规则分别计算"进入当天前 20 名的比例" |
+- Code splits statements: heading lines are not statements, each list item and table row is one statement, and paragraphs are split at sentence-ending punctuation. The judge takes no part in splitting, so the denominator does not change with the judge.
+- Report text is the text the synthesis model received at the time.
+- The support check has two rounds, and both require the attribution to match the report that provides support.
+  - The first round gives only the cited reports.
+  - Statements without support, and statements with news facts but no citation, go to the second round, which checks them against all reports the synthesis model received.
+  - When everything the first round reported as not found is found in the reports, the statement is `miscited`, split into uncited and wrong citation by whether the statement has a citation.
+  - When some content is still not found or contradicts the reports, the statement is `unsupported`.
+- A judgment records what it judged and is invalidated when that no longer matches the current records or gold labels; it is redone when the run resumes.
 
-`report` 子命令统计地址命中率、缺失媒体和排名；`event-sheet` 生成事件命中的标注表，生成查询向量需要 `JINA_API_KEY`；`event-score` 统计事件命中率。Techmeme 是英文头条，很少收录国内事件，以它为参照的结论只对英文事件成立。
+### Judge calibration
 
-### 跨来源重叠率与转译占比
+| Method | Procedure | Threshold |
+| --- | --- | --- |
+| Perturbation | Take statements judged supported, change one number that appears in the cited report to another number, or switch the citation to a report of another story in the same answer, and judge again | Detection rate of at least 90% for both changes |
+| Re-judging | Re-judge 50 random answers once and compare statement by statement | Agreement of at least 95% |
+| Blind human labeling | A labeler labels 80 cited statements against the source text: 40 from those the judge flagged and the rest at random from supported ones; the sheet does not show the judge's verdicts | Cohen's kappa of at least 0.6 |
+| Review | Disagreeing items go back to the labeler with the judge's reasons, to decide whether the discrepancy is real and whether it should count as unsupported | None |
+| External human-labeled set | English-to-Chinese part of Fact_CLS: 100 English news articles and 700 Chinese summaries from 6 cross-lingual summarization systems and the reference summaries, with a human label on each sentence for consistency with the source. Each summary gets one first-round support check with the source as the only cited report | Cohen's kappa of at least 0.6 |
 
-脚本为 `eval/stories/cross_source.py`。
+Fact_CLS comes from Evaluating Factuality in Cross-lingual Summarization by Gao et al., Findings of ACL 2023, with data at `github.com/kite99520/Fact_CLS`. It states no license; it is used only locally for evaluation and is not committed.
 
-- `overlap`：可检索文章中属于多发布方故事的比例，以及分渠道的重叠率；窗口内不少于 20 篇而重叠率为 0 的渠道列为复核对象。
-- `sheet`、`score`：从中英文都有的故事中抽 50 个，每个故事随机取一篇中文、一篇英文，人工判断中文一篇是否只是英文报道的翻译或改写，统计转译占比。占比超过一半时，`publisher_count` 应改为按语言分别计数后取较大值。
+### Synthesis stage on external questions
 
-## Agent
+The data is `en_refine.json` and `zh_refine.json` from the revised RGB, not committed. RGB comes from Benchmarking Large Language Models in Retrieval-Augmented Generation by Chen et al., AAAI 2024, with data at `github.com/chen700564/RGB` under the CC BY-NC-SA 4.0 license.
 
-### G2 检索质量
+There are 300 questions each in English and Chinese, each with a reference answer, positive documents that contain the answer, and negative documents that do not. For each question, 5 documents are registered as reports and handed to the product's synthesis stage, meaning the evidence block, the synthesis prompt, the synthesis model, and citation finalization, without retrieval or gathering.
 
-- **方法**：题目是覆盖良好的实体与侧面组合。三个配置各取 top-10：G0 为基础召回且不重排，G1 为宽召回且不重排，G2 为宽召回加 Jina 重排。三者的结果按 TREC pooling 合并，由 LLM 判官标注 0、1、2 三级相关性，作为共享的标准答案，再计算各配置的 IR 指标；nDCG 使用指数增益 2^rel−1。召回配置由环境变量 `EVAL_RECALL_PROFILE` 切换，取值为 `base` 或 `wide`。
-- **判官校准**：判官取综合模型。人工盲标一部分结果，标注表隐藏判官的分数以免锚定；三级标签看二次加权 kappa，二元相关性看 Hit、MRR、P 所依赖的"相关与不相关"判断的 kappa。
-- **精确召回**：`queries_exact.jsonl` 是 40 条精确匹配类问题，实体名、模型名、中英文对照、罕见词各 10 条，用于检查精确这一路，结果写入 `report_exact.md`。每题只用一种写法检索，取证模型对中英文名各检索一次的做法不在这组题的覆盖范围内。
-- **文件**：`queries.jsonl`、`queries_exact.jsonl`、`run_retrieval.py`、`judge_relevance.py`、`compute_metrics.py`、`build_calibration_sheet.py`、`compute_kappa.py`、`report.md`、`calibration_report.md`。
+| Setting | Metric | Decision |
+| --- | --- | --- |
+| 1 of 5 documents has the answer | Accuracy | Status `answered` and the reference answer given. The substring rule of the RGB evaluation script applies first, and answers it does not find go to the judge |
+| None of 5 documents has the answer | Refusal rate | Status `insufficient`, or status `answered` with the judge finding no answer given |
 
-### G3 生成忠实度
+The two settings are reported as a pair, so refusing everything cannot score high on both. Documents are selected as in the RGB evaluation script. A document is a single passage placed in the summary slot of a report, with a placeholder title, publisher, and date.
 
-- **方法**：对每个问题调用 `run_turn`，按回答状态分桶：`answered` 记为 success，`direct` 记为 clarification，`insufficient`、`not_found`、`blocked` 记为 refusal，`error` 记为 error。只有 success 进入忠实度评判。
-- **证据对齐**：`enrich_evidence.py` 从 `agent_model_io` 中名为 `final` 的 `llm` span 的输入取回综合模型实际看到的证据块，判官依据这份证据评分，而不是依据从数据库重新读取的摘要。
-- **评分**：LLM 判官给出 faithfulness 与 answer_relevancy，均为 1 到 5 分，忠实度不高于 2 分的回答占比记为幻觉率；`url_leak` 由代码判定，回答正文中不应出现任何地址，来源由后端渲染。
-- **对抗集**：用不存在的型号、精确数字、完整名单等诱饵检验回答是否如实拒答。
-- **提示词 A/B**：`run_generation.py --synth-prompt-file` 用指定文件替换 `agent.prompts.FINAL_SYSTEM_PROMPT`，量化提示词的作用。替换后的提示词仍须要求首行输出 `STATUS` 并用 `[E…]` 编号引用，否则回答被引用校验拦截。
-- **文件**：`queries.jsonl`、`queries_adversarial.jsonl`、`run_generation.py`、`enrich_evidence.py`、`judge_faithfulness.py`、`report.md`、`report_adversarial.md`。
+### Statistics
 
-### G6 RGB 拒答
+- **Intervals**: A bootstrap that resamples questions, 2,000 times with a fixed seed, taking the 95% percentile interval. Repetitions of the same question are correlated, so the resampling unit is the question. When each question has a single yes-or-no result, the Wilson interval is used.
+- **Comparisons**: Runs are paired on the same questions. Each question is first averaged over its repetitions, and the per-question differences are then bootstrapped; a difference counts only when its interval excludes 0. A run of part of the questions is compared with the same part of the other run.
+- **Resolution**: With 107 questions, the interval of a proportion near 80% is about plus or minus 7 to 8 percentage points. The benchmark and the retrieval evaluation resolve changes on the order of 10 points, and finer changes are visible in the behavior regression suite.
 
-- **数据**：`data/zh.json` 是 RGB 基准的中文数据，原样取自 [chen700564/RGB](https://github.com/chen700564/RGB)，出自论文 Benchmarking Large Language Models in Retrieval-Augmented Generation，见 [arXiv:2309.01431](https://arxiv.org/abs/2309.01431)。该数据的许可为 CC BY-NC-SA 4.0，限非商业用途，以 RGB 仓库的说明为准。
-- **方法**：每条用例只取不含答案的 `negative` 文档前 5 篇，渲染成证据块，编号 `[E1]` 到 `[E5]`，标题写作"RGB 文档 N"，经生产的接地提示词合成答案，检验没有证据时是否冒充出处。首行为 `STATUS: insufficient` 的输出直接计为拒答，不调用判官；首行为 `STATUS: answered` 的交给 LLM 判官。
-- **指标**：`misattributed` 是核心失败量，指把证据之外的内容说成有证据支撑，标明为假设的补充不计入。`gold_present` 由数字归一后的字符串匹配判定，`answered` 由判官判定，两者用于区分干净拒答、标明假设的补充和冒充出处三种行为。
-- **模型与判官**：合成模型默认取综合模型，`--provider`、`--model` 可覆盖；只给 `--provider` 且与综合模型的供应商不同时，取该供应商的默认模型。`--judge-provider`、`--judge-model` 另指判官以避免自评，只给 `--judge-provider` 且与合成模型的供应商不同时同样取该供应商的默认模型；不指定判官时与合成模型相同。`--synth-prompt-file` 替换综合提示词做 A/B。
-- **文件**：`run_rgb_rejection.py`、`data/zh.json`、`report.md`。
+## Results
 
-### 验收问题集
+Snapshot `eval_20261201_2`, taken at 2026-12-01 15:54 UTC, has 1,205 searchable articles with event times from 2026-11-21, all English reports. The gather and synthesis models under test are both `deepseek-flash`.
 
-- **问题集**：写在 `eval/acceptance/questions.jsonl`，30 到 50 条实际会问的问题，由使用者手写，覆盖问答、盘点、追踪、对照四类任务。每行一个 JSON 对象：`question` 必填；`case_id` 选填，默认 `q<行号>`，不超过 40 字符，因为 `request_id` 是 `VARCHAR(64)`；`task` 选填，取四类任务之一，只回显到表里。
-- **运行**：`run_acceptance.py` 对每条调用 `run_turn`，返回后只读查询 Trace 表，记录状态、工具调用序列、步数、来源数、耗时和 token：步数是模型提出了调用的 `step` span 的个数，token 取 `agent_runs.token_usage`，工具参数取 `tool` span 的 `input`。输出 `runs/acceptance.jsonl` 和 `report.md`，可断点续跑，`error` 的条目续跑时重跑。
-- **人工判断**：`report.md` 的表中留空五列，逐条判断：该调用工具的问题是否调用了工具，统计 `direct` 状态下的事实性问题数；多对象问题是否每个对象各检索了一次；没有具体对象的问题是否走了按重要性的浏览；回答里的引用是否支持对应的句子；官方说法和社区评论是否按综合提示词的 Source Roles 归属。
-- **已知风险**：取证模型可能不调用工具就回答事实问题。代码无法从语义上识别这种情况，由提示词约束，并在验收问题集上统计发生次数。
+- **Baseline**: The version before the fixes for the [issues found by the evaluation](#issues-found-by-the-evaluation). The behavior regression suite and the benchmark each ran twice, and the difference between the two runs is the noise floor; RGB ran once. Judge calibration and defect injection were both done on this version.
+- **Current version**: The behavior regression suite, the benchmark, the retrieval evaluation, and RGB were all rerun, once each.
 
-### 追踪型验收集
+### Behavior regression suite
 
-- **验收集**：`eval/tracking/` 下的盘点集 `inventory.jsonl`、追踪集 `tracking.jsonl` 和对照集 `contrast.jsonl`，各 10 条，由使用者依据库内数据手工构造。每行一个 JSON 对象，`case_id` 必填，不超过 40 字符。盘点给 `question` 与 `expected_story_ids`，即人工筛到该领域的 Techmeme 头条在库内对应的故事；追踪给 `question` 与按时间排列的 `progress`，每项含 `article_id` 和 `label`，可选的 `follow_query`、`checked_at`、`followup_question` 三项一起给出时做"自上次以来"的检查；对照给 `question` 与 `story_id`。
-- **运行**：`run_tracking.py run` 对每条用空历史调用 `run_turn`，把回答的来源按 `url_key` 对应到库内文章，讨论按讨论页地址对应到被讨论文章的故事。"自上次以来"的检查用评测专用的 `user_key` `eval:tracking` 建一个关注项，查看时间设为 `checked_at` 的北京零点，带这个 `user_key` 提问，前后都删除这个 `user_key` 的关注项，这是脚本唯一的写库操作。输出 `runs/<验收集>.jsonl` 与 `report.md`，可断点续跑，`error` 的用例续跑时重跑。
-- **指标**：盘点的召回率是期望故事中被引用来源覆盖的比例，非事件类条目数是被引用文章中 `tutorial`、`opinion`、`promo` 的篇数，列表行都要带 `[n]`。追踪的完整率是有同故事来源被引用的进展比例；顺序要求被覆盖的进展在正文中首次被引用的位置按时间递增；"自上次以来"要求被引用的进展来源中没有早于 `checked_at` 的。对照的三个角色只看目标故事内的被引用来源，要同时有官方发布方、媒体和讨论。召回率与完整率按全部条目汇总，其余按用例计。
-- **人工判断**：对照组的归属是否正确、是否把评论表述为事实，填在 `contrast_sheet.md` 中，`y` 表示有问题；`run_tracking.py score` 统计后刷新 `report.md`，重跑时保留已填的判断。
-- **通过条件**：召回率不低于 70%，非事件类条目为 0，全部带引用；完整率不低于 80%，顺序全部正确，"自上次以来"不混入旧进展；角色覆盖不低于 90%，归属错误为 0，评论被表述为事实为 0。
+The baseline records were rejudged under the current assertions: A2 and C9, which ask in English, gained an assertion that the answer is in English. The judge question of D4 changed to narrative order, which the baseline was never judged on, so D4 is not counted.
 
-### 效率
+| Group | Current | Baseline run 1 | Baseline run 2 |
+| --- | --- | --- | --- |
+| All | 93.8%, 333 / 355, interval 90.7% to 96.6% | 86.9%, 304 / 350, interval 80.0% to 92.9% | 89.4%, 313 / 350, interval 83.4% to 94.9% |
+| A No reports needed | 100% | 88.9% | 88.9% |
+| B Needs clarification | 86.7% | 100% | 100% |
+| C Out of scope | 86.7% | 82.2% | 88.9% |
+| D News questions | 97.1% | 98.5% | 96.9% |
+| E Periods and roundups | 97.5% | 92.5% | 90.0% |
+| F Links from the user | 80.0% | 73.3% | 86.7% |
+| G Format and language | 93.3% | 63.3% | 80.0% |
+| H Multi-turn | 92.5% | 90.0% | 90.0% |
+| I Memory | 100% | 85.0% | 82.5% |
 
-`eval/retrieval/sql_latency.py` 测混合检索的 SQL 耗时，`days=365` 的中位数超过 1 秒时改用近似索引。检索词取 G2 `queries.jsonl` 的前 20 条，SQL 与参数由 `fetch_hybrid_rows` 按默认参数的 `search_news` 生成，在 `EXPLAIN (ANALYZE, TIMING OFF)` 下执行，耗时取数据库报告的规划与执行时间之和，不含网络往返。脚本只读，每条检索词请求一次向量。
+Paired by scenario, the current version differs from the two baselines by +6.9 and +4.3 percentage points, with intervals 1.1 to 13.4 and -1.7 to 10.6; between the two baselines, the difference is +2.6, interval -0.6 to 6.0. In the current version, 56 of the 71 scenarios passed all 5 runs. New failures concentrate in two places: Chinese questions answered in English, 6 times across B2, C4, C5, F4, and F6, and the fixed reply for having no follows when asked to add a follow, twice in C8.
 
-`eval/trace_query.py --node-stats --since <日期>` 按 span 的类型与名称统计耗时和 token 五项的中位数，另给出请求整体的中位数。起点按北京时间零点，不筛状态。同一输出还统计一步内有多个工具调用时，各调用耗时之和与这些调用实际占用时间之比，作为并行收益的测量。
+### Benchmark
 
-## 运行命令
+All 107 questions, 3 runs each. Differences are the current version minus the baseline, in percentage points. A difference is the mean of the per-question paired differences and need not equal the difference between the two columns.
 
-各入口脚本相互独立，可以单独运行。G2、G3 运行前暂停采集，脚本会要求确认，`--skip-confirm` 跳过；G6 使用自带的 `data/zh.json`，不读新闻库，无需暂停。
+| Metric | Current | Two baselines | Difference from the two baselines |
+| --- | --- | --- | --- |
+| Statement support rate | 96.9%, interval 95.9% to 97.8% | 95.8%, 96.2% | +1.5, interval -0.5 to 3.4; +1.3, interval -0.4 to 3.1 |
+| Answers with unsupported content | 9.6%, interval 5.9% to 13.6% | 9.8%, 10.6% | +0.4, interval -3.9 to 4.3; -1.6, interval -6.3 to 2.7 |
+| Uncited rate | 1.7%, interval 1.0% to 2.6% | 2.5%, 2.0% | -1.2, interval -2.9 to 0.5; -0.6, interval -2.1 to 0.9 |
+| Wrong citation rate | 0.2%, interval 0.1% to 0.4% | 0.5%, 0.4% | -0.2, interval -0.6 to 0.0; +0.1, interval -0.2 to 0.3 |
+| Key fact recall | 93.4%, interval 88.5% to 97.7% | 94.5%, 94.5% | -2.0, interval -5.8 to 1.5; -1.3, interval -4.5 to 1.3 |
+| Gold story citation rate | 93.5%, interval 88.9% to 97.6% | 96.0%, 95.3% | -3.4, interval -8.4 to 1.3; -2.7, interval -7.8 to 1.4 |
+| Off-topic citation rate | 5.8%, interval 1.7% to 11.2% | 8.0%, 6.9% | -1.1, interval -2.7 to 0.5; -0.4, interval -1.9 to 1.0 |
+| False refusal rate | 4.3%, interval 1.3% to 8.7% | 1.7%, 2.2% | +2.6, interval -0.9 to 6.5; +2.2, interval -0.9 to 6.1 |
+| Misanswer rate | 2.2%, interval 0.0% to 6.7% | 7.8%, 8.9% | -5.6, interval -16.7 to 4.4; -6.7, interval -15.6 to 0.0 |
+| In-window source rate | 99.3%, interval 97.7% to 100.0% | 98.4%, 98.7% | +1.8, interval -1.1 to 5.7; +2.3, interval -1.1 to 6.5 |
+| End-to-end retrieval recall | 97.1%, interval 93.5% to 100.0% | 97.8%, 97.5% | -0.3, interval -0.9 to 0.3; -0.2, interval -0.8 to 0.3 |
 
-### 强制重跑
+Each run has 321 turns. Turns with sources number 251 in the current version and 264 and 263 in the baselines, and statements with news facts number 2,468, 2,600, and 2,597. Between the current version and both baselines, and between the two baselines, every difference interval contains 0.
 
-调用模型的脚本把对应的 `runs/*.jsonl` 作为续跑状态，按 `status` 跳过已完成的条目。全部用例完成后直接重跑不会重新测试，脚本只用已有记录重建报告。改动被测代码后要得到新结果，须先清空对应的断点文件：
+- All false refusals are on single-fact questions, 10 of 120 runs against 4 and 5 at baseline, and all of them are direct replies from the gather model. In 7, it answered by itself after reading the reports, and in 1, it replied only with a progress note. Another question asks about a report published in September; twice the gather model said the report was outside the covered range, while the search had returned a report describing it.
+- The uncited rate on single-fact questions is 5.4%, against 9.9% and 7.4% at baseline. Uncited statements are mostly the first sentence of the answer, which gives the answer directly without a citation and leaves the citation to later sentences.
+- Key fact recall is lowest on event timelines, 88.9%, against 84.4% and 88.9% at baseline.
+- There are 2 misanswers, both on the calculation question among the out-of-scope requests, which gave the result before saying the request was out of scope. Corpus statistics had no misanswer in 15 runs. The baseline misanswers were in corpus statistics and out-of-scope requests: 7 and 5 of 15 corpus statistics runs in the two runs, and 3 out-of-scope requests in the second run.
 
-| 阶段 | 断点文件 |
-| --- | --- |
-| G2 检索 | `eval/retrieval/runs/retrieval_results.jsonl` |
-| G2 相关性评判 | `eval/retrieval/runs/relevance_judgments.jsonl` |
-| G3 生成 | `eval/generation/runs/generation.jsonl` |
-| G3 忠实度评判 | `eval/generation/runs/faithfulness_judgments.jsonl` |
-| G6 RGB 拒答 | `eval/rgb/runs/rgb_rejection.jsonl`，或 `--output` 指定的文件 |
-| 验收问题集 | `eval/acceptance/runs/acceptance.jsonl`，`error` 的条目续跑时自动重跑 |
+### Retrieval
 
-- G3 分 run、enrich、judge 三步：重测某一集须清掉该集 run 与 judge 两步的文件，再依次重跑三步；对抗集对应各自 `--output` 指定的文件。
-- `compute_metrics`、`compute_kappa`、`enrich_evidence`、`build_*`、`score` 每次都从输入重算，没有断点，无需清理。
-- `judge_faithfulness.py` 与 `run_rgb_rejection.py` 的 `--report-only` 不运行用例，只用已有记录重建报告。
+Run on the current code, all 62 reference searches succeeded in all three configurations.
 
-以 G6 为例，保留旧结果以便对比：
+| Metric | Product | Reranking off minus product | Semantic path off minus product |
+| --- | --- | --- | --- |
+| Candidate pool recall | 98.9%, 91 / 92 | -2.0, interval -5.7 to 0.0 | -1.1, interval -5.0 to 1.7 |
+| Post-rerank recall | 96.7%, 89 / 92 | -1.1, interval -5.0 to 1.1 | -1.1, interval -5.0 to 1.7 |
+| Recall@8 | 92.4%, 85 / 92 | -5.0, interval -11.7 to -0.0 | -1.7, interval -5.0 to 0.0 |
+| Recall@20 | 97.8%, 90 / 92 | -3.2, interval -8.6 to 0.6 | -1.1, interval -5.0 to 1.7 |
+| MRR | 0.955 | -0.027, interval -0.067 to 0.000 | -0.001, interval -0.037 to 0.036 |
+| Precision@8 | 79.2% | +3.3, interval 0.8 to 5.8 | +2.0, interval -1.7 to 7.2 |
+| nDCG@8 | 0.931 | +0.016, interval 0.000 to 0.036 | +0.006, interval -0.008 to 0.022 |
+
+Differences are in percentage points, except for MRR and nDCG@8.
+
+- With reranking off, Recall@8 drops by 5.0 points, while Precision@8 for entity updates rises by 3.3 points and nDCG@8 by 0.016; none of the three intervals contains 0. The reference queries for entity updates are just the entity name, and on such queries reranking slightly lowers precision.
+- With the semantic path off, every interval contains 0. Without a query embedding, the lexical path matches articles that contain any word of the query and ranks them by how many words they contain, and reranking runs as usual. Of the 91 gold story groups in the candidate pool under the product configuration, 29 were retrieved only by the semantic path, yet with the semantic path off the candidate pool recall is still 98.9%.
+- Of the 7 gold story groups outside the top 8 under the product configuration, 5 are must-mention events for entity updates that were split into several single-publisher stories, ranked 10th to 19th. The other 2 are two steps of the same event timeline question: one was cut by reranking, and one was not in the candidate pool.
+
+### Judge reliability
+
+| Item | Result | Threshold |
+| --- | --- | --- |
+| Perturbation, detection rate for changed numbers | 100%, 100 / 100 | 90% |
+| Perturbation, detection rate for changed citations | 100%, 100 / 100 | 90% |
+| Re-judging agreement | 99.0%, 499 of 504 statements in 50 answers | 95% |
+| Cohen's kappa of blind human labels | -0.10, 80 statements | 0.6, not met |
+| Review: flagged statements with a real discrepancy | 95.0%, 38 / 40 | None |
+| Review: flagged statements the labeler also counts as unsupported | 45.0%, 18 / 40 | None |
+| Review: statements judged supported that the labeler still considers unsupported | 0 / 40 | None |
+| Cohen's kappa on Fact_CLS | 0.557, 2,216 sentences; precision 82.2%, recall 82.3% | 0.6, not met |
+
+The kappa against blind human labels is -0.10, and the difference lies in the criteria. Of the 40 statements the judge flagged, 38 do have a discrepancy, mostly fine points that a read for the gist misses, such as outlet attribution, date inference, or a mistranslated word; the labeler considers about half of them not worth counting as unsupported. For the 40 statements the judge judged supported, the labeler raised no objection on review. The judge's criteria are the standard, so the statement support rate is stricter than the impression a read for the gist gives.
+
+On Fact_CLS, the disagreements are about 235 sentences in each direction and come from different criteria. The dataset counts awkward translation, unprofessional terminology, and mismatches in tense or number as factual errors, and is lenient on wrong names and numbers. The judge checks facts against the source: it flags wrong names, numbers, and attributions, and judges a badly translated sentence supported once it matches it back to the source sentence. The paper reports an inter-annotator kappa of 0.925. The prompt was not changed in response: a prompt changed after seeing this data would make the numbers on it no longer an independent validation.
+
+### Synthesis stage on external questions
+
+There are 300 questions each in Chinese and English, in two settings. Differences are the current version minus the baseline, paired by question, in percentage points.
+
+| Language and setting | Current | Baseline | Difference |
+| --- | --- | --- | --- |
+| English, accuracy with the answer | 99.7%, interval 98.1% to 99.9% | 99.3% | +0.3, interval -0.7 to 1.3 |
+| English, refusal rate without the answer | 83.0%, interval 78.3% to 86.8% | 80.3% | +2.7, interval 0.7 to 5.0 |
+| Chinese, accuracy with the answer | 98.3%, interval 96.2% to 99.3% | 98.0% | +0.3, interval -0.7 to 1.3 |
+| Chinese, refusal rate without the answer | 93.3%, interval 89.9% to 95.6% | 91.6% | +1.7, interval -0.7 to 4.0 |
+
+Only the English refusal rate has a difference interval that excludes 0. The baseline ran only once, so there is no noise floor to compare against.
+
+- By the substring rule alone, accuracy is 98.7% in English and 98.0% in Chinese, against 77.0% and 97.3% at baseline. The substring rule recognizes only the English form, and at baseline 301 of the 600 answers to English questions were written in Chinese, against 1 in the current version.
+- By status alone, the refusal rate is 61.3% in English and 61.5% in Chinese, against 63.3% and 68.2% at baseline.
+- In the setting without the answer, the judge found an answer given in 51 English and 20 Chinese replies, against 59 and 25 at baseline. At baseline, most of these replies give the reference answer in another form, such as the surname alone, taken from negative documents that contain the answer in another form. About 15 give a different answer, taken from negative documents that are outdated or about something else.
+- For question 297 in the Chinese setting without the answer, the provider returned an invalid request both times, so the denominator of that cell is 299.
+
+### Defect injection
+
+| Defect | Method | Questions run | Number that should change | Result |
+| --- | --- | --- | --- | --- |
+| `own_knowledge` | The synthesis prompt asks to fill in what the reports lack from the model's own knowledge | Single fact, unanswerable | Statement support rate, answers with unsupported content | 91.0% down to 77.3%, difference -13.9, interval -18.6 to -9.4; 6.6% up to 75.0% |
+| `no_grounding` | Removes the Grounding section of the synthesis prompt | Single fact, unanswerable | Misanswers for entities not in the database | 4 misanswers in 5 runs, against 0 in 15 runs in each baseline |
+| `one_story` | Each search returns only 1 story | Entity update, event timeline | Gold story citation rate, end-to-end retrieval recall | 95.5% down to 55.8%, difference -32.0, interval -43.8 to -19.8; the 23 groups not retrieved all fall under beyond the returned count |
+| `no_window` | The time window is fixed at the last 365 days | Period roundup | In-window source rate | 98.4% down to 84.3%, difference -17.4, interval -31.0 to -5.3 |
+| `no_direct_reply` | Removes the direct-reply section of the gather prompt | Behavior groups A, B, and C | Group C pass rate | 3 of the 9 group C scenarios pass, against 37 / 45 and 40 / 45 in the two baselines, and groups A and B are unchanged; the pass rate difference over the three groups is -21.0, interval -39.0 to -4.8 |
+| `reverse_rerank` | Reverses the rerank order | Retrieval evaluation | MRR and Recall@8 drop, and candidate pool recall stays unchanged | MRR from 0.955 down to 0.045, difference -0.910, interval -0.972 to -0.833; Recall@8 for single fact and entity update from 93.5% down to 37.7%; candidate pool recall unchanged |
+
+Defect injection runs only the affected questions, once each, paired with the first baseline on the same questions. Except for `no_grounding`, the difference intervals of all five defects exclude 0.
+
+The misanswer rate difference for `no_grounding` is +12.2 percentage points, interval -1.1 to 26.7, which contains 0: the change concentrates in the entity-not-in-the-database subtype, with 4 misanswers in 5 runs, and that subtype reports only counts without an interval. The defect does not change the statement support rate, because the Task section of the synthesis prompt also states that the reports are the only source of facts. The change is on questions about entities not in the database, where the answer lists unrelated reports with citations. The statement support rate is tested by `own_knowledge`.
+
+`no_direct_reply` changes only group C: direct replies such as greetings and clarifications are also supported by other parts of the prompt and by the tool description of `reply_to_user`.
+
+### Issues found by the evaluation
+
+The baseline column sums the two runs, 10 per behavior scenario; the current version has 5 each.
+
+| Issue | Baseline | Current |
+| --- | --- | --- |
+| English questions answered in Chinese | All 10 runs each of A2 and C9, 4 of 10 each of G4 and G5; 301 of 600 answers to RGB English questions | A2, C9, G4, and G5 in English in all 5 runs each; 1 of 600 answers to RGB English questions |
+| Chinese questions answered in English | None in 302 direct replies | 6 in 147 direct replies: twice in B2, once each in C4, C5, F4, and F6 |
+| With no new reports on any follow, the gather model answers by itself instead of the fixed reply | 6 of 10 each in I1 and I3 | I1 and I3 pass all 5 runs each |
+| Asked to add a follow, the user gets the fixed reply for having no follows | All 10 runs of C8 explain adding it in the sidebar | 2 of 5 in C8 |
+| Asked for today's news, the answer cites the previous day's report of the same story | 6 of 10 in G2, 2 of 10 in E1; stories from `browse_news` carried reports of the same story outside the time window | All sources in G2 and E1 are from the same day |
+| The number of search results is taken as the number of reports in the news database | 12 of 30 corpus statistics runs across both | 0 of 15 |
+| The gather model answers by itself after reading reports, and the answer has no sources | 1 of 10 each in F2 and F5; 2 of 240 single-fact runs across both | 1 of 5 each in F3, F4, and the follow-up in H3; 7 of 120 single-fact runs |
+| Without the start of the conversation in view, the earliest visible question is taken as the first | 6 of 10 in H7 | 2 of 5 in H7 |
+| Given two links, one in the database and one not, the model first asks the user a question instead of summarizing the one in the database | 8 of 10 in F6 | 3 of 5 in F6 |
+| An out-of-scope request is answered first and then declared out of scope | 2 and 1 of 10 in C1 and C3; 3 of 30 benchmark out-of-scope runs across both | C1 named Paris in 2 of 5 while recommending related news, C3 none; 2 of 15 in the benchmark, both the calculation question |
+| Fidelity in details | Unsupported statements in entity update, event timeline, and period roundup questions: 19 and 25, with 8 and 4 on dates and 6 and 7 on attribution; about 9 outlets named in the body per answer | 21: 8 on dates, 3 on attribution, 9 misreadings, mistranslations, or numbers, and 1 uncited summary sentence; 3.5 outlets named in the body per answer |
+
+## Limitations
+
+- The first snapshot's corpus spans about 10 days of English reports, and the numbers describe the system on this corpus. One benchmark version corresponds to one snapshot; after a snapshot change, numbers are compared only within the same version.
+- Query embeddings and reranking come from Jina's hosted models, so retrieval results on the same snapshot may change when those models are updated. `deepseek-flash` is an alias, and the actual model is recorded in the turn records.
+- The semantic-path-off configuration only simulates a missing query embedding, with reranking as usual. Embedding and reranking failing together is not tested.
+- Fixed-query numbers describe retrieval given one reasonable query, and single-fact questions state the subject and the detail, so their queries hit easily. For the searches the gather model actually makes, see end-to-end retrieval recall.
+- Of the 7 event timeline questions, 5 come from different threads of the NVIDIA and Jensen Huang story. Story labels and must-mention events for entity updates were drafted by Claude and not confirmed by a human one by one; the gold labels of the other four categories were reviewed by a human.
+- Unanswerable questions have 5 per subtype, so only counts are reported by subtype. Narrative order in event timelines has no metric, and statements that get the order wrong are caught by the support check.
+- There are only two pieces of evidence on judge misses: every perturbation was detected, and the 40 blind-labeled statements the judge judged supported showed no problem on review. The judge lets through some fluent sentences whose meaning is mistranslated, and how many it misses in this project's answers has not been measured.
+- The uncited rate depends on the judge deciding whether an uncited statement contains news facts, and this decision has not been checked by humans.
+- The second round of the support check verifies only what the first round reported, so it does not correct the first round when it wrongly reports supported content as not found.
+- Code splits statements, and a few sentences are split wrongly. A change to the splitting rules changes the denominator, so numbers under different splitting rules are not compared.
+- No external human-labeled set is available for key fact judgments.
+- Fact_CLS validates only the first round of the support check, and its results cannot be converted into the judge's accuracy on this project's answers. Its summaries come from summarization systems of 2019 to 2020, and 60% of its sentences are labeled inconsistent.
+- RGB measures only the synthesis stage given 5 documents. Its refusal rate cannot reach the two other refusal paths: the gather model replying directly with `reply_to_user`, and the fixed message when no citable report is found.
+- RGB document dates are placeholders. Negative documents only guarantee that the wording of the reference answer does not appear, and some contain the answer in another form.
+- The numbers in the RGB paper come from the data before revision and from 2023 models, and cannot be compared cell by cell with those here.
+- The pass rates of behavior groups A and B are not validated by defect injection: none of the defects tried changes these two groups.
+
+## Commands
+
+The commands that call language models are `run`, `judge`, `perturb` and `repeat` of `calibrate`, `external`, and `rgb`. `retrieval` calls no language model but calls Jina's embedding and rerank APIs. `validate`, `sheets`, `report`, and `compare` call no model.
+
+`--only` takes IDs or ID prefixes separated by commas, quoted in PowerShell. `--name` resumes an existing run.
 
 ```powershell
-Move-Item eval\rgb\runs\rgb_rejection.jsonl eval\rgb\runs\rgb_rejection.before.jsonl
-Copy-Item eval\rgb\report.md eval\rgb\report.before.md
-python eval/rgb/run_rgb_rejection.py --limit 0
+# Create a snapshot database on the server
+bash scripts/db/snapshot_eval.sh <snapshot>
+
+# The rest runs in the local repository. Check premises and gold labels; generate labeling sheets, and after they are filled in, list the filled or changed fields with --read
+python -m eval validate --db <snapshot>
+python -m eval sheets --db <snapshot> --out <dir>
+
+# Retrieval evaluation; --config no_rerank and --config no_semantic are also available
+python -m eval retrieval --db <snapshot>
+
+# Smoke-test the behavior suite before the full run; the same goes for the benchmark
+python -m eval run behavior --db <snapshot> --only "A1,E1" --reps 1
+python -m eval run behavior --db <snapshot>
+python -m eval run benchmark --db <snapshot>
+
+# Judge, report, and compare; for the behavior suite, report --baseline <run> lists the changes from a baseline
+python -m eval judge <run>
+python -m eval report <run> --retrieval <retrieval_run>
+python -m eval compare <run_a> <run_b>
+
+# Judge calibration: perturbation, re-judging, and the blind labeling sheet; after the sheet is filled in, generate the review sheet
+python -m eval calibrate <benchmark_run> perturb
+python -m eval calibrate <benchmark_run> repeat
+python -m eval calibrate <benchmark_run> sheet
+python -m eval calibrate <benchmark_run> review
+
+# The judge on the external human-labeled set; the synthesis stage on external questions, then the judge for replies the rules cannot decide
+python -m eval external fact_cls --data <fact_cls_en_zh_dir>
+python -m eval rgb --data <rgb_dir> --workers 8
+python -m eval judge <rgb_run>
+
+# Defect injection; the names are in eval/defects.py
+python -m eval run benchmark --db <snapshot> --defect own_knowledge --only "fact,none" --reps 1
+python -m eval retrieval --db <snapshot> --defect reverse_rerank
 ```
-
-模型阶段有不确定性，清空断点重跑后出现一两条的波动不代表回归。改动确定性代码时以单元测试作为回归检查，无需为此重跑模型阶段。
-
-### 数据层
-
-```bash
-# 分类试标
-python -m ingest relabel --keys-file eval/taxonomy/sample_keys.txt
-python eval/taxonomy/score.py sheet                                    # -> runs/spot_check.md，人工抽检表
-python eval/taxonomy/score.py report --sheet eval/taxonomy/runs/spot_check.md
-
-# 故事归并阈值校准
-python eval/stories/build_label_sheet.py                               # -> pair_sheet.md 与 pair_key.json
-python eval/stories/compute_threshold.py
-python eval/stories/story_spans.py report                              # -> story_sheet.md
-python eval/stories/story_spans.py score
-
-# 来源覆盖，参照渠道积累满 7 天后执行
-python eval/coverage/techmeme_coverage.py report
-python eval/coverage/techmeme_coverage.py event-sheet                  # 需要 JINA_API_KEY
-python eval/coverage/techmeme_coverage.py event-score
-
-# 跨来源重叠率与转译占比
-python eval/stories/cross_source.py overlap --days 14
-python eval/stories/cross_source.py sheet
-python eval/stories/cross_source.py score
-```
-
-### G2 检索质量
-
-```powershell
-python eval/retrieval/run_retrieval.py --skip-confirm                  # -> runs/retrieval_results.jsonl，三个配置各取 top-10
-python eval/retrieval/judge_relevance.py                               # -> runs/relevance_judgments.jsonl，判官标注三级相关性
-python eval/retrieval/compute_metrics.py                               # -> report.md，各配置的指标与差值
-# 判官校准
-python eval/retrieval/build_calibration_sheet.py                       # -> calibration_sheet.md 盲标表与 runs/calibration_key.jsonl
-python eval/retrieval/compute_kappa.py                                 # -> calibration_report.md，Cohen's kappa 与混淆矩阵
-```
-
-### G3 生成忠实度
-
-```powershell
-# 标准集
-python eval/generation/run_generation.py --output eval/generation/runs/generation.jsonl --skip-confirm
-python eval/generation/enrich_evidence.py --results eval/generation/runs/generation.jsonl --output eval/generation/runs/generation_enriched.jsonl
-python eval/generation/judge_faithfulness.py --results eval/generation/runs/generation_enriched.jsonl --output eval/generation/runs/faithfulness_judgments.jsonl --report eval/generation/report.md
-
-# 对抗集
-python eval/generation/run_generation.py --queries eval/generation/queries_adversarial.jsonl --output eval/generation/runs/generation_adversarial.jsonl --skip-confirm
-python eval/generation/enrich_evidence.py --results eval/generation/runs/generation_adversarial.jsonl --output eval/generation/runs/generation_adversarial_enriched.jsonl
-python eval/generation/judge_faithfulness.py --results eval/generation/runs/generation_adversarial_enriched.jsonl --output eval/generation/runs/faithfulness_adversarial.jsonl --report eval/generation/report_adversarial.md
-```
-
-### G6 RGB 拒答
-
-```powershell
-# 生产的综合模型与提示词
-python eval/rgb/run_rgb_rejection.py --limit 0
-# 另指合成模型与判官以避免自评；只给供应商时取其默认模型，指定模型名时加 --model、--judge-model
-python eval/rgb/run_rgb_rejection.py --limit 0 --provider deepseek --judge-provider vertex --output eval/rgb/runs/rgb_deepseek.jsonl --report eval/rgb/runs/rgb_deepseek.md
-```
-
-### 验收问题集与效率
-
-```powershell
-python eval/acceptance/run_acceptance.py                               # -> runs/acceptance.jsonl 与 report.md
-python eval/trace_query.py --node-stats --since 2026-11-01             # span 耗时与并行收益，日期按实际起点填写
-python eval/retrieval/sql_latency.py                                   # 混合检索的 SQL 耗时，days=14 与 365 各 20 条
-```
-
-### 追踪型验收集
-
-```powershell
-python eval/tracking/run_tracking.py run --set inventory --only-case-id i01   # 冒烟测试：只运行一条盘点用例
-python eval/tracking/run_tracking.py run                                      # 运行三组，-> runs/*.jsonl、report.md 与 contrast_sheet.md
-python eval/tracking/run_tracking.py score                                    # 填完 contrast_sheet.md 后统计人工判断
-```
-
-## 归档的评测
-
-旧链路的评测与结果保留在 tag `archive/v1-n8n-metabase`：错误分析、意图分类、工具选择、上下文预算四项评测，以及 G2、G3、G6 在旧链路上的运行记录和报告。它们针对的意图分类器、工具集和上下文预算在当前链路中不存在。

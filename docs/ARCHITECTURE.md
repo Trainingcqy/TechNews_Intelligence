@@ -1,316 +1,369 @@
-# 系统架构
+# Architecture
 
-TechNews Intelligence 由采集管线、存储、检索、Agent、交互入口和 Trace 观测组成。采集管线 `ingest/` 持续写入 PostgreSQL；Agent 只读取数据库，回答中的事实来自本轮检索到的库内文章。Web、Telegram Bot 和命令行经 `agent.run_turn` 调用 Agent，MCP stdio 服务直接暴露两个工具。
+TechNews Intelligence consists of an ingestion pipeline, storage, retrieval, an agent, entry points, and Trace observability. The ingestion pipeline `ingest/` writes to PostgreSQL continuously. The agent only reads news data: the gather model calls tools to find reports, and the synthesis model answers from the reports found. The facts in an answer come from reports in the database that were registered as evidence during the turn. The web app, the Telegram bot, and the command line call the agent through `agent.run_turn`. The MCP stdio server exposes three tools directly: `search_news`, `browse_news`, and `read_articles`.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="architecture-dark.svg">
-  <img src="architecture-light.svg" alt="系统架构">
+  <img src="architecture-light.svg" alt="Architecture">
 </picture>
 
-## 设计取舍
+## Design trade-offs
 
-- **代码做确定性计算，模型做判断和表述。** 发现、去重、取正文、故事归并、排序、参数校验和引用校验由代码完成；摘要与分类、选择工具与参数、撰写回答由模型完成。
-- **以故事为分析单位。** 报道同一事件的文章归并为一个故事，检索结果、重要性排序和阅读记录都按故事计。
-- **发布方、渠道、发现记录分开存。** 文章由谁发布、系统从哪个入口发现它、它在该入口的分数和评论数是三件事，各占一张表。
-- **处理状态记在文章表里。** 单进程循环按状态推进各阶段，积压和失败可以直接用 SQL 查询；代价是同一阶段不能由多个进程并发处理。
-- **派生数据可重建。** 故事归并和分类标签可以从原始表重算，派生逻辑写在有单测的 Python 中，不写成数据库触发器。
-- **摘要统一为中文后生成向量。** 中英文报道落在同一向量空间，跨语言归并不需要额外处理；代价是正文细节不进入向量。
-- **向量在时间窗内精确排序，不建近似索引。** 每次检索都带时间窗。IVFFlat 的聚类中心在建索引时固定，数据增长后要定期重建；近似索引的过滤条件在索引扫描之后执行，默认配置下窄过滤时返回的结果少于上限。代价是耗时随时间窗变长而增加，`days=365` 的耗时中位数超过 1 秒时改用近似索引。
-- **中英文名的对应由取证模型处理，不维护别名表。** 模型知道公司和产品的中英文名，新出现的名字不需要登记，精确召回只匹配检索词本身。代价是有通行中文名的对象要检索两次，涉及多个对象的问题更容易用满每步 4 个调用。
-- **LangGraph 只做编排。** 图负责一步内多个工具调用的并行执行、按调用序号登记证据，以及显式的节点与路由。不使用 `create_agent`：取证与综合是两个模型，看到的证据视图不同，综合之后还有代码校验，放进 middleware 后控制流不可见。不使用 checkpointer：没有功能需要跨请求暂停和恢复。
-- **不设任务分类器。** 工具只有两个，取证模型直接选择工具和参数；问答、盘点、追踪、对照四类任务的区别体现在工具参数和综合模型收到的证据上。
-- **链接由代码管理。** 检索结果和证据块只给出证据编号，不给链接；回答的来源列表由代码按编号生成，综合模型输出的地址在引用校验中被删除。取证模型只能经 `urls` 参数读取用户消息中出现过的链接。
-- **上限由代码执行。** 步数、单步调用数、累计读取篇数和重复调用都在代码中限制，不依赖提示词。
-- **记忆只影响检索参数。** 关注项和阅读记录是结构化的键，决定检索什么、从何时起检索、是否标注"此前已提及"，不进入证据；模型没有写记忆的工具。
+Code does deterministic computation, and models do judgment and wording. Deduplication, story clustering, ranking, argument validation, routing, and citation checking are done in code. Summarization and classification, the choice of tools and arguments, and answer writing are done by models.
 
-系统不做开放的联网研究，用户给出的链接不在库内时，工具返回"该链接不在新闻库内"。综合提示词要求回答不对报道篇数、占比和报道量变化下结论：语料是少数订阅来源，不是普查，这类数字没有外部有效性。
+- **Stories as the unit of analysis**: Articles that report the same event are clustered into one story, and search results and importance ranking both count by story.
+- **Publishers, channels, and sightings are stored separately**: Who published an article, which channel it was found through, and when it appeared there are three facts, each with its own table.
+- **Processing state is stored in the article table**: Backlogs and failures can be queried directly with SQL. The cost is that several processes cannot work on the same stage concurrently.
+- **Derived data can be rebuilt**: Story clustering can be recomputed from articles and embeddings. The derivation logic is written in unit-tested Python, not as database triggers.
+- **Embeddings come from summaries, not from body text**: Some bodies are only excerpts and their lengths vary, while summaries have a uniform form, so story clustering uses one similarity threshold for all articles. The cost is that details of the body do not enter the embedding.
+- **Vectors are ranked exactly within the time window, without an approximate index**: Every search has a time window. IVFFlat must be rebuilt periodically as data grows, and with default settings an approximate index returns fewer results than the limit under narrow filters. The cost is that latency grows with the time window; once the median latency at `days=365` exceeds 1 second, an approximate index will be used instead.
+- **Paywalled outlets keep only the feed summary**: The channels of 5 paywalled outlets do not fetch the original pages, and their articles take part in story clustering and publisher counts as usual. The cost is that only the summary of these reports can serve as grounding.
+- **Models map Chinese names to English ones, without an alias table**: The news database holds only English reports, and the model writes Chinese names in English, such as NVIDIA for 英伟达, so new names need no registration. The cost is that no alias table serves as a fallback when the model gets an English name wrong, and exact-match recall matches only the query itself.
+- **LangGraph only orchestrates**: The graph handles parallel execution of the tool calls in a step, evidence registration in call order, and explicit routing. `create_agent` is not used: the two models see evidence differently and code checks the output after synthesis, and putting this into middleware would hide the control flow. No checkpointer is used: no feature needs to pause and resume across requests.
+- **No task classifier**: The gather model chooses directly among 5 tools and `reply_to_user`, and the mapping from question types to tools is written in the gather prompt. Different questions differ in the tool arguments and in the evidence the synthesis model receives.
+- **After a tool call, only `reply_to_user` can reply to the user directly**: The prompt forbids stating news facts in it, and any other text is returned to the model once instead of reaching the user. When the gather model asks both to hand over to synthesis and to reply directly, the turn goes to synthesis: at worst, synthesis yields a grounded answer or a fixed message, while a direct reply could send arbitrary text.
+- **Code manages links**: Search results, read results, and the evidence block give only evidence IDs, code builds the source list from the IDs, and URLs in the synthesis output and in direct replies are removed. The gather model can read only links that appeared in the user's messages.
+- **Code enforces limits, not prompts**: Steps, calls per step, total articles read, and repeated calls are all limited in code.
+- **Memory decides only what to search and what to annotate, and models cannot write it**: Follows decide which subjects to search and from when, earlier answers mark the reports the user has already been told about, and what can be cited is always reports in the database. Models have no tool that writes memory: only users add and remove follows, and the channel layer updates the check time after a successful answer.
+- **No open web research**: When a link the user gives is not in the database, `read_articles` returns that the link is not in the news database, and the gather model explains this through `reply_to_user`. For requests that are not about news, such as general knowledge, calculations, or writing code, the gather prompt requires explaining what the news database can answer instead of doing the task.
+- **Found reports are not used for counting**: A search returns only the top-ranked stories, and the corpus comes from a small set of subscribed sources, not a census. When asked for report counts or shares, the gather model states that they cannot be counted, except for the numbers in the news database overview. The synthesis model may use story statistics to write that several outlets reported something, but not to prove that a fact holds or to infer coverage volume.
 
-## 采集
+## Ingestion
 
-采集管线以单进程循环运行，命令为 `python -m ingest loop`，每轮结束后等待 300 秒。Agent 不依赖它的运行状态，`ingest` 停止时已入库的文章照常可以检索。
+The ingestion pipeline polls channels and processes new articles stage by stage until they are searchable. The agent does not depend on its running state: when `ingest` stops, stored articles remain searchable. The pipeline runs as a single-process loop, `python -m ingest loop`, and waits 300 seconds after each round. A channel is polled again only after `news.channel.poll_minutes` minutes have passed since its last poll, 60 by default.
 
-### 来源
+### Sources
 
-| 角色 | 作用 | 渠道 |
+Channels have three roles, and all sources are in English.
+
+| Role | Purpose | Channels |
 | --- | --- | --- |
-| 官方渠道 | 公司和实验室自己的发布，是事件当事方的一手事实 | 14 个，feed 或站点地图 |
-| 报道媒体 | 对同一批事件的独立报道 | 17 个，英文 10 个、中文 7 个，feed |
-| 社区信号 | HackerNews 首页，指向别处发表的文章，附分数和评论 | 1 个，Algolia 接口 |
-| 参照 | Techmeme 的当日头条，只用于验收来源覆盖和重要性排序，不进语料 | 1 个，feed |
+| Official | Releases from the companies and labs themselves, first-hand facts from the parties to an event | 12: 9 feeds, 3 sitemaps |
+| Media | Independent coverage of the same events | 14 feeds, 5 of them paywalled outlets that keep only the feed summary |
+| Reference | Techmeme's daily headlines, used only to check source coverage and importance ranking, not part of the corpus | 1 feed |
 
-发布方和渠道定义在 `ingest/sources.toml`，`python -m ingest sync-sources` 把它同步到数据库。发布方的 `kind` 取 `official`、`media`、`community`、`personal`、`code_host`、`paper_host`、`social`、`unknown` 之一。文章按地址的域名和路径前缀解析发布方，没有命中的域名自动建立发布方。
+Publishers and channels are defined in `ingest/sources.toml` and synced to the database with `python -m ingest sync-sources`. For channel-level parameters, see [Source maintenance](OPERATIONS.md#source-maintenance). Publishers fall into 8 groups by `kind`, such as `official` and `media`. An article's publisher is resolved from the domain and path prefix of its URL, and a publisher is created automatically for an unmatched domain.
 
-文章按规范地址去重，规范化由 `common/urls.py` 完成：主机名转小写，去掉 `www.`、默认端口和追踪参数，其余参数按名排序，去掉路径末尾的斜杠。事件时间 `event_at` 取发布时间，没有发布时间时取首次发现时间。
+Articles are deduplicated by canonical URL. `common/urls.py` does the canonicalization, for example lowercasing the host name and removing `www.` and tracking parameters. The event time `event_at` is the publication time, or the first-seen time when there is no publication time.
 
-领域与类型是两个封闭词表，定义在 `common/taxonomy.py`。领域 12 个，每篇 1 到 3 个：`ai`、`software`、`chips`、`devices`、`security`、`mobility`、`space_energy`、`internet`、`science`、`business`、`policy`、`general`。类型 9 个，每篇 1 个：`news`、`release`、`research`、`tutorial`、`opinion`、`project`、`discussion`、`promo`、`other`。
+Topics and kinds are two closed vocabularies defined in `common/taxonomy.py`. There are 12 topics, 1 to 3 per article, and `general` can only be used alone. There are 9 kinds, 1 per article.
 
-### 处理阶段
+### Processing stages
 
-一篇文章从出现到可检索经过以下阶段，状态记在 `news.article.status`：
+From discovery to being searchable, an article passes through discover, fetch, analyze, embed, and link in order, with its state in `news.article.status`.
 
 ```
-渠道轮询
-  │  候选：地址、标题、发布时间、渠道内标识、分数、feed 自带的正文或摘录
+channel poll
   ▼
-discover   地址归一 ─▶ 按地址解析发布方 ─▶ 写 article，状态 discovered ─▶ 写 sighting
-  │        同一地址再次出现时只更新 sighting 的分数、评论数、最近出现时间
-  │        feed 自带全文的新文章直接写 article_body，状态 fetched，不经过 fetch
+discover   filter by publication time and URL rules ─▶ canonicalize URL ─▶ resolve publisher ─▶ write article, state discovered ─▶ write sighting
+  │        a URL seen again only updates its sighting
+  │        when the feed carries the full text or the channel is paywalled, a new article goes straight to fetched without fetch
   ▼
-fetch      调用 Jina Reader
-  │        成功：写 article_body，状态 fetched
-  │        重试用尽：正文级别保持 excerpt 或 none，状态仍推进到 fetched
+fetch      call Jina Reader and extract the body, state fetched
   ▼
-analyze    一次模型调用，输出中文标题、摘要、领域标签、文章类型；Pydantic 校验
-  │        成功：状态 analyzed。重试用尽：状态 failed
+analyze    one model call outputs an English summary, topics, and kind, state analyzed; kind promo gives state excluded
   ▼
-embed      对摘要生成 1024 维向量，状态 embedded
+embed      call Jina to embed the summary as a 1024-dimensional vector, state embedded
   ▼
-link       在事件时间前后 3 天内找最近邻，相似度不低于 0.85 且并入后故事跨度不超过 7 天时并入其故事，否则新开故事
-  │        写 story_member，状态 ready。此后文章可被检索
-  ▼
-discuss    HackerNews 发现记录满 24 小时后回访一次，取评论写 discussion，并更新分数与评论数
+link       find the nearest neighbor within 3 days of the event time; join its story when similarity is at least 0.85
+           and the story would span at most 7 days, otherwise start a new story
+           write story_member, state ready; the article is now searchable
 ```
 
-| 阶段 | 处理的状态 | 成功后的状态 | 最大尝试次数 | 重试用尽时 |
+| Stage | Input state | State on success | Max attempts | When retries run out |
 | --- | --- | --- | --- | --- |
-| fetch | `discovered` | `fetched` | 5 | 状态推进到 `fetched`，`body_level` 保持 `excerpt` 或 `none` |
-| analyze | `fetched` | `analyzed` | 3 | 状态置为 `failed` |
-| embed | `analyzed` | `embedded` | 5 | 状态置为 `failed` |
-| link | `embedded` | `ready` | 不限 | 本轮 link 停止，下一轮从出错的那篇重试 |
+| fetch | `discovered` | `fetched` | 5 | Still advances to `fetched`; `body_level` stays `excerpt` or `none` |
+| analyze | `fetched` | `analyzed` | 3 | `failed` |
+| embed | `analyzed` | `embedded` | 5 | `failed` |
+| link | `embedded` | `ready` | Unlimited | link stops for the round, and the next round retries from the failed article |
 
-- 各阶段按首次发现时间升序处理 `next_attempt_at` 已到期的文章，link 按 `event_at` 和 `article_id` 升序。
-- 失败时 `attempts` 加一，`error_kind` 记录失败类型，`next_attempt_at` 按 10 分钟、1 小时、6 小时、24 小时的退避表推后，并向 `stage_failure` 追加一行；成功时 `attempts` 清零、`error_kind` 清空。Reader 的失败只按状态码、`Warning:` 响应头和正文长度判定，不看正文内容。
-- 取不到正文的文章保留，仍参与故事归并和发布方计数，摘要只依据标题和摘录生成。`python -m ingest requeue` 把 `failed` 的文章恢复到失败前的阶段。
-- **discover**：feed 用 `feedparser` 解析，站点地图按路径片段和 `<lastmod>` 过滤，HackerNews 取 Algolia 首页接口；请求带上次保存的 `ETag` 和 `Last-Modified`，渠道连续失败 3 次时向 `ADMIN_EMAIL` 发告警邮件。渠道设了 `body_from_feed` 且 feed 自带的正文不短于 1,500 字符时，新文章直接写入正文；HackerNews 自发帖不经过 Reader，正文不短于 200 字符时直接写入。参照渠道的条目写入 `reference_headline`，不进入后续阶段。
-- **fetch**：写入前去掉图片标记，把 Markdown 链接替换为链接文字，去掉 NUL 字符。
-- **analyze**：输入是标题、发布方和正文的前 30,000 字符，输出经词表校验，校验失败时在同一次尝试内带着错误信息重发一次。
-- **link**：最近邻在时间窗内精确排序，最近邻的编号和相似度无论是否达到阈值都记录。
-- **discuss**：取评论树中有正文的顶层评论，按后代评论数降序取前 30 条，每条截取前 800 字符，以原文存储。
+- Each stage processes only articles whose `next_attempt_at` has passed. link processes them in ascending order of `event_at` and `article_id`, and the other stages in ascending order of first-seen time.
+- On failure, `error_kind` records the failure type and a row is appended to `stage_failure`. Retries back off at 5 minutes, 30 minutes, 3 hours, and 12 hours. `python -m ingest requeue` returns `failed` articles to the stage before the failure.
+- Articles whose body cannot be fetched are kept and still take part in story clustering and publisher counts; their summaries are generated from the title and excerpt alone.
+- An `excluded` article keeps only its row, which stops the same URL from being stored again, and it is not searchable. Articles that analyze classifies as `promo`, and entries with neither a publication time nor `<lastmod>` on a channel's first poll, are recorded as `excluded`.
+- **discover**: Candidates published before the channel's lookback period, 3 days by default, are dropped, and a publication time later than now counts as now. Entries from the reference channel are written to `reference_headline` and do not enter later stages.
+- **Body at discover**: Feed text is stripped of HTML tags and of the footers WordPress appends. On channels with `body_from_feed`, feed text of at least 1,500 characters is used as the full text. Channels with `excerpt_only` use the feed text as the excerpt and do not call Reader. For other new articles, feed text of at least 200 characters is stored as an excerpt until fetch.
+- **fetch**: `ingest/extract.py` extracts the body from the full page Reader returns, excluding navigation, subscription boxes, footers, and author bios after the body. On paywalled pages it extracts only the free part before the paywall notice and records the body level as `excerpt`. When an article has no publication time, it takes the one Reader gives.
+- **fetch failures**: A Reader response that is not 200 or not valid JSON, an origin status code of 400 or above, a warning that mentions captcha, or a body shorter than 200 characters counts as a failure. So does a response for another page whose title shares fewer than half its words with the feed title. When a Reader warning suggests a longer wait or enabling shadow DOM, the same attempt sends the request once more with the matching header.
+- **analyze**: The input is the title, the publisher, and the first 30,000 characters of the body. The prompt requires an English summary of at most 90 words that states only facts the article gives. The output is validated with Pydantic and the vocabularies, and the summary must be 40 to 800 characters; on a validation failure, the same attempt resends once with the error message. The model and its parameters are under `[analyze]` in `config/models.toml`, and the prompt is in `config/prompts/analyze.toml`.
+- **link**: Nearest neighbors are ranked exactly within the time window, and the neighbor's ID and similarity are recorded whether or not they reach the threshold.
 
-### 运行与监控
+### Running and monitoring
 
-- 一轮依次执行 discover、fetch、analyze、embed、link、discuss，`loop` 在北京时间每天 9 点之后的第一轮再执行 monitor。任一阶段抛出异常时记录日志并继续下一阶段，未处理的文章留在原状态。
-- 整轮持有 PostgreSQL advisory lock，同一时刻只有一个进程处理文章。拿不到锁时，手动执行的 `run` 以退出码 1 结束，`loop` 跳过本轮。
-- monitor 计算最近 24 小时的契约指标：领域或类型为空的篇数、摘要含英文双引号的篇数、摘要超长比例、新增可检索文章数、analyze 失败率、正文降级率、连续失败的渠道。其中摘要超长比例、新增可检索文章数、analyze 失败率和正文降级率与此前 14 天的每日中位数比较，基线不足 7 天时不判定。指标越限时向 `ADMIN_EMAIL` 发邮件。
+A round runs discover, fetch, analyze, embed, and link in order, and `loop` also runs monitor once a day to check contract metrics. When a stage raises an exception, it is logged and the next stage runs; unprocessed articles stay in their current state.
 
-### 故事、讨论与重要性
+- A round holds a PostgreSQL advisory lock, so only one process handles articles at a time. When the lock cannot be acquired, a manual `run` exits with code 1, and `loop` skips the round.
+- After 3 consecutive failures of a channel, an alert email goes to `ADMIN_EMAIL`.
+- monitor runs in the first round after 9:00 Beijing time each day. It computes contract metrics over the articles first seen in the last 24 hours and emails `ADMIN_EMAIL` when a metric is out of bounds.
+- The metrics are the number of searchable articles with empty topics or kind, the share of overlong summaries, the number of searchable articles, the analyze failure rate, and the body downgrade rate. The last four are compared with the daily median of the previous 14 days and are not judged while the baseline covers fewer than 7 days.
+- monitor also lists channels with at least 3 consecutive failures and channels with discovery lag. Discovery lag detects channels whose feed time zone is wrong: it is out of bounds when, over the last 7 days, the median time from publication to discovery exceeds the poll interval plus 2 hours, across at least 3 articles.
 
-- **故事**：每篇可检索的文章都属于一个故事，只有一篇报道的文章是只有一个成员的故事。
-- **讨论**：HackerNews 发现记录满 24 小时、评论数不低于 20、且发现不超过 7 天时回访一次。不足 24 小时的条目没有讨论文本，工具只给出分数和评论数。
-- **重要性**：故事的信号从成员文章聚合得到，包括发布方数、是否含官方发布、HackerNews 最高分与评论数、首次与最近时间。无检索词的浏览依次按发布方数、HackerNews 分数、最近时间降序排序。
+### Stories and importance
 
-## 存储
+Every searchable article belongs to a story, and an article with no other report of its event forms a one-member story. A story's importance signals are aggregated from its member articles: the report count, the publisher count, whether it includes an official release, and the first and latest times. Browsing by importance sorts by publisher count and then latest time, both descending.
 
-数据库启用 `vector` 和 `pg_trgm` 扩展。`news` schema 存放采集数据，由 `sql/news.sql` 定义；其余表由 `sql/public.sql` 定义。两个文件都由 `scripts/db/apply_schema.sh` 执行，可以重复执行。
+## Storage
 
-| 表 | 内容 |
+PostgreSQL holds ingested data, user data, and traces, with the `vector` and `pg_trgm` extensions enabled. The `news` schema is defined in `sql/news.sql`, and the other tables in `sql/public.sql`. `scripts/db/apply_schema.sh` runs both files and can be run repeatedly.
+
+| Table | Contents |
 | --- | --- |
-| `news.publisher`、`news.publisher_host`、`news.channel` | 发布方、域名映射、渠道及其运行状态 |
-| `news.article` | 每个规范地址一行：标题、发布时间、中文标题、摘要、领域、类型、正文级别、状态、重试信息；`event_at` 与全文索引列 `search_tsv` 是生成列 |
-| `news.article_body` | 正文，来源为 feed、Reader 或 HackerNews |
-| `news.article_embedding` | 摘要向量，1024 维 |
-| `news.sighting` | 发现记录，按渠道与文章唯一，一篇文章可以出现在多个渠道 |
-| `news.discussion` | HackerNews 讨论文本，一条发现记录至多一条 |
-| `news.story_member` | 文章所属的故事，以及最近邻文章和相似度 |
-| `news.channel_poll`、`news.stage_failure` | 每次轮询的结果；阶段失败记录，只追加 |
-| `news.reference_headline` | 参照渠道的头条 |
-| `access_tokens` | 网页端的访问令牌与额度 |
-| `user_follow`、`user_story_seen` | 用户的关注项与阅读记录 |
-| `conversation_threads`、`conversation_messages` | 对话线程与消息 |
-| `agent_runs`、`agent_trace_spans`、`agent_model_io` | Trace |
+| `news.publisher`, `news.publisher_host`, `news.channel` | Publishers, domain mappings, and channels with their running state |
+| `news.article` | One row per canonical URL: title, times, summary, topics and kind, body level, state, and retry information; `event_at` and the full-text column `search_tsv` are generated columns |
+| `news.article_body` | Body text, from the feed or Reader |
+| `news.article_embedding` | Summary embeddings, 1024 dimensions |
+| `news.sighting` | Sightings, unique per channel and article; one article can appear on several channels |
+| `news.story_member` | The story an article belongs to, with its nearest neighbor and similarity |
+| `news.channel_poll`, `news.stage_failure` | The result of each poll; stage failures, append-only |
+| `news.reference_headline` | Headlines from the reference channel |
+| `access_tokens` | Access tokens and quotas for the web app |
+| `user_follow` | Users' follows and their English queries |
+| `conversation_threads`, `conversation_messages` | Conversation threads and messages |
+| `agent_runs`, `agent_trace_spans`, `agent_model_io` | Traces |
 
-`agent_model_io` 保存完整的模型输入输出，只经 Trace Console 和受控脚本读取。
+`agent_model_io` stores complete model inputs and outputs and is read only through Trace Console and controlled scripts.
 
-## 检索
+## Retrieval
 
-带检索词的检索由 `agent/retrieval/hybrid.py` 在单条 SQL 内完成三路召回：
+Retrieval takes articles within a time window and returns stories. With a query, `agent/retrieval/hybrid.py` runs three recall paths in one SQL statement, then fuses and reranks the results:
 
-- **词法**：`news.article.search_tsv` 上的 Postgres 全文检索，使用 `websearch_to_tsquery` 的 english 与 simple 两种配置，按 `ts_rank_cd` 排序。
-- **语义**：`news.article_embedding` 上的 pgvector 余弦距离，没有查询向量时跳过这一路。
-- **精确**：检索词作为整体，在标题、中文标题和摘要上做字面匹配，覆盖公司名、产品名、型号等专有名词。只含 ASCII 字符的检索词要求匹配处前后不是字母或数字，其余检索词按子串匹配；标题还按 pg_trgm 三元组相似度匹配，覆盖写法与检索词略有差异的标题。
+- **Lexical**: Postgres full-text search on `search_tsv`, ranked by `ts_rank_cd`. The query is parsed by `websearch_to_tsquery` with both the english and simple configurations, and an article must contain every word. When the embedding request fails, an article matches if it contains any word and is ranked first by how many words it contains, so longer queries still return results.
+- **Semantic**: pgvector cosine distance on `news.article_embedding`, with the query embedding generated by Jina. This path is skipped without a query embedding, which is the case when the embedding request fails and in follow checks.
+- **Exact**: The whole query is matched literally against titles and summaries, which covers proper nouns such as company names, product names, and model numbers. A query of ASCII characters only must not have a letter or digit right before or after the match, and other queries match as substrings. Titles are also matched by pg_trgm trigram similarity, which covers titles written slightly differently.
 
-三路各自排名后按带权 RRF 求和，单路得分为 `weight / (60 + rank)`，权重为词法 1.0、语义 1.0、精确 0.7。融合后的候选交给 Jina Reranker 重排，`NEWS_RERANK_MODE=none` 关闭重排，重排失败时保留融合顺序。每次检索都带时间窗。
+The three paths are fused with weighted RRF. A path scores `weight / (60 + rank)`, with weights of 1.0 for lexical, 1.0 for semantic, and 0.7 for exact. Candidates recalled only by the semantic path with similarity below 0.20 are excluded. Each path takes at most 72 articles, and the top 72 after fusion go to Jina Reranker, which reranks them by title, summary, publisher, and URL; the top 45 are kept. When reranking fails, the fused order is kept. `NEWS_RERANK_MODE=none` turns reranking off and takes the top 45 in fused order. Query embedding and rerank requests share one keep-alive HTTP session and are retried at most 2 times when no response arrives or the gateway returns 502, 503, or 504.
 
-结果按故事返回：
+Every search has a time window and filters on `event_at`. `days` counts calendar days in the user's time zone, including today: the window runs from midnight `days - 1` days ago to now. With `start_date`, the window starts at midnight that day, and with `end_date`, it ends at the end of that day. The current time comes from `agent.config.now_utc()`, which `run_turn` can fix at a given moment. A search can also take only articles first seen after a given moment, or exclude given canonical URLs.
 
-- 有检索词时，先对文章召回并重排，再按故事去重，每个故事取排名最高的文章作代表，取满 `limit` 个故事为止。
-- 没有检索词时，在时间窗和 `topic`、`kind`、`publisher_kind` 限定的文章上按 `sort` 指定的重要性或 HackerNews 分数取前 `limit` 个故事，代表文章依次优先官方发布、有全文、HackerNews 分数高、发布时间早。没有指定类型时只看 `news`、`release`、`research` 三类。
-- 每个故事附带统计：报道篇数、发布方数、是否含官方发布、HackerNews 最高分与评论数、首次与最近时间，以及最多 6 篇同故事的其他报道。
-- 最相关结果的匹配度低于 0.30 时，返回给取证模型的文本末尾提示结果可能不切题。
+Results are returned by story:
+
+- **With a query**: Recall and reranking first yield 45 articles, which are deduplicated by story, and each story is represented by its top-ranked article. `sort=relevance` takes the top `limit` stories by the rank of their representatives. `sort=importance` first lists stories that have at least 2 publishers and a member that names the query in its title or comes from an official publisher of the same name. These stories are sorted by publisher count and then latest time, both descending, and relevance fills the remaining slots.
+- **Without a query**: The top `limit` stories are taken from articles within the time window and the `topic`, `kind`, and `publisher_kind` limits. `sort=importance` sorts by publisher count and then latest time, both descending, and `sort=time` sorts by latest time, descending. Publisher count and latest time are computed over all members of a story.
+- Stories taken without a query, and the stories that `sort=importance` lists first, consider only the `news`, `release`, and `research` kinds, or only the given `kind`. When such a story is not among the relevance results, its representative is chosen from the members that meet every condition, preferring official releases, then full text, then earlier publication.
+- Each story carries statistics: the report count, the publisher count, whether it includes an official release, the first and latest times, and up to 6 other reports from the story. The other reports are limited by the same time window, first-seen time, and excluded URLs as the representative, and those outside these limits are given only as a count. The other reports are not limited by `topic`, `kind`, or `publisher_kind`, so official releases are listed together with media coverage. Beyond 6 reports, reports whose publisher kind differs from the representative's are preferred.
+- The match score is the maximum of the semantic similarity, the exact score `s / (1 + s)`, and the lexical score `s / (1 + s)`. When the top result scores below 0.30 and no story is listed by importance, the text returned to the gather model ends with a note that the results may be off topic.
 
 ## Agent
 
-### 编排
+The agent splits a turn into gathering and synthesis: the gather model calls tools to collect evidence, the synthesis model writes the answer from the evidence, and code checks the citations.
 
-Agent 用 LangGraph 的 `StateGraph` 组织一轮问答，代码在 `agent/graph/`。状态由 `TurnGraphState` 传递；证据登记表、模型句柄和事件回调放在 `TurnRuntime` 中，经 `config["configurable"]["runtime"]` 传给节点。
+### Orchestration
+
+The agent organizes a turn with LangGraph's `StateGraph`, in `agent/graph/`. The graph state is `TurnGraphState`. Runtime objects such as the evidence registry and the stop event are kept in `TurnRuntime` and passed to nodes through `config["configurable"]["runtime"]`.
 
 ```mermaid
 flowchart TD
-    start([START]) --> prepare["prepare 准备上下文"]
-    prepare --> gather["gather 取证"]
-    gather -->|有通过校验的调用| run_tool["run_tool × N 并行执行"]
-    gather -->|调用全部被校验拒绝| collect
-    gather -->|没有调用，或步数用尽| route{"route 路由"}
-    run_tool --> collect["collect 登记证据"]
+    start([START]) --> prepare["prepare: build context"]
+    prepare --> gather["gather: collect evidence"]
+    gather -->|some calls pass validation| run_tool["run_tool × N in parallel"]
+    gather -->|all calls rejected| collect
+    gather -->|no tool call, reply_to_user, or steps used up| route{"route"}
+    run_tool --> collect["collect: register evidence"]
     collect --> gather
-    route -->|direct 或 not_found| finish([END])
-    route -->|有可引用证据| synthesize["synthesize 综合"]
-    synthesize --> finalize["finalize 校验引用"]
+    collect -->|fixed reply for follows| route
+    route -->|direct or not_found| finish([END])
+    route -->|citable evidence| synthesize["synthesize"]
+    synthesize --> finalize["finalize: check citations"]
     finalize --> finish
 ```
 
-| 节点 | 并行 | 职责 |
+| Node | Parallel | Responsibility |
 | --- | --- | --- |
-| `prepare` | 否 | 构建线程上下文并登记历史来源，读取用户的关注项，组装取证消息 |
-| `gather` | 否 | 调用取证模型，对返回的每个工具调用执行 `prepare_call`，发出进度事件 |
-| `run_tool` | 是，每个调用一个分支 | 执行 `run_call`，只读取，不写登记表 |
-| `collect` | 否 | 按调用序号执行 `commit_call` 登记证据，查询结果中故事的阅读记录，记录命中关注项的检索，发出证据事件 |
-| `route` | 否 | 按代码规则决定直接回复、未找到或进入综合 |
-| `synthesize` | 否 | 调用综合模型 |
-| `finalize` | 否 | 解析状态、校验并重编号引用、生成来源列表 |
+| `prepare` | No | Builds the thread context, registers earlier sources, and assembles the gather messages |
+| `gather` | No | Calls the gather model, handles DONE and `reply_to_user`, and runs `prepare_call` on the other calls |
+| `run_tool` | Yes, one branch per call | Runs `run_call`; read-only, never writes the registry |
+| `collect` | No | Runs `commit_call` in call order to register evidence, and records the progress entries shown above the answer |
+| `route` | No | Chooses by code rules among a direct reply, not found, the fixed reply for follows, and synthesis |
+| `synthesize` | No | Renders the evidence block and calls the synthesis model |
+| `finalize` | No | Parses the status, checks and renumbers citations, and builds the source list |
 
-执行规则：
+The gather system prompt carries the current time, the news database overview, the number of omitted turns, and where the user manages follows.
 
-- **取证循环**：每步最多处理 4 个工具调用，超出的调用记为被拒绝，照常返回 `ToolMessage`；最多 3 步，由 `AGENT_MAX_STEPS` 设置，取值 1 到 6；一次请求累计读取至多 8 篇。步数用尽时 `gather` 不再调用模型，直接进入 `route`。
-- **并行**：一步内的多个调用由 `Send` 分发到 `run_tool` 分支并行执行。证据只在 `collect` 中按调用序号登记，编号顺序与分支的完成顺序无关；事件只由 `prepare`、`gather`、`collect`、`synthesize` 四个串行节点发出。
-- **路由**：取证模型一次工具都没有调用时，回答为 `direct`，文本取模型的直接回复；调用过工具但登记表中没有可引用证据时，回答为 `not_found`；否则进入综合。调用过工具之后，取证模型的文本回复被忽略，提示词因此要求它在材料足够时只回复 DONE，不附加总结。
-- **综合与收尾**：综合模型看到接地规则、线程上下文、问题和证据块，首行输出 `STATUS: answered` 或 `STATUS: insufficient`，正文用 `[E3]` 形式的编号引用证据。收尾时校验引用并重编号为 `[1]`、`[2]`，生成来源列表；状态为 `answered` 而没有任何有效引用时，回答为 `blocked`。
+Execution rules:
 
-| `Answer.status` | 含义 | 来源 | 计额度 |
+- **Gather loop**: Each step handles at most 5 tool calls; calls beyond that are recorded as rejected and still get a `ToolMessage`. There are at most 5 steps, set by `AGENT_MAX_STEPS` within 1 to 6, and one request reads at most 10 articles in total. The last result of each step ends with the remaining steps and reads. When the steps are used up, `gather` does not call the model and goes straight to `route`.
+- **Parallelism**: The calls in a step are dispatched by `Send` to `run_tool` branches that run in parallel. Within one call, `check_follows` searches the follows in parallel on a thread pool. Evidence is registered only in `collect`, in call order, so the numbering does not depend on the order in which branches finish. Progress lines are emitted only by the three serial nodes `prepare`, `gather`, and `synthesize`.
+- **Ending gathering**: Writing only DONE, with no tool call, hands over to synthesis. Calling `reply_to_user` makes its text the answer, and the other calls in the step do not run. When both appear, or the text of `reply_to_user` is only DONE, the turn is handled as DONE. When the model writes text other than DONE after calling tools and makes no tool call, the text is returned to it with a note and uses up a step. This happens at most once per turn and never on the last step; if the model writes text again, the text is ignored.
+- **Routing**: When `reply_to_user` is called or no tool is called, the answer is `direct`; links, emoji, and evidence IDs are removed from the text, and an empty text is replaced by a fixed greeting. When the model writes only DONE without calling tools, the turn goes to synthesis to rework an earlier answer if the thread context registered citable earlier evidence, and gets the greeting otherwise. After tool calls, the turn goes to synthesis if there is citable evidence, and the answer is `not_found` if there is none. When the turn has no citable evidence and `check_follows` finds that the user has no follows or that none has new reports, the text of `not_found` is the matching fixed reply. The fixed reply for no new reports names each follow and the range searched. When a step calls only `check_follows` and a fixed reply applies, `collect` goes straight to `route`, and the gather model does not answer.
+- **Synthesis and finalization**: The synthesis model sees the grounding and citation rules, the thread context, the current time, the question, and the evidence block. Code determines the language of the question by whether it contains Chinese and states it, and the answer must use that language. The model outputs `STATUS: answered` or `STATUS: insufficient` on the first line and cites evidence in the body with IDs such as `[E3]`. `finalize` checks the citations as described in [Evidence and citations](#evidence-and-citations).
+- **Stopping**: Stopping a turn in the web app sets the stop event, which `gather` and `synthesize` check before calling a model, and `run_turn` ends with `stopped`. A model call already in progress completes, and its result is discarded.
+
+| `Answer.status` | Meaning | Sources | Counts toward quota |
 | --- | --- | --- | --- |
-| `answered` | 依据证据的回答 | 有 | 计 |
-| `insufficient` | 检索到材料但不足以回答，模型如实说明 | 可有可无 | 不计 |
-| `direct` | 没有调用工具的直接回复 | 无 | 不计 |
-| `not_found` | 调用了工具但没有可引用的材料 | 无 | 不计 |
-| `blocked` | 模型给出回答但没有任何有效引用，被拦截 | 无 | 不计 |
-| `error` | 模型调用失败或运行时异常 | 无 | 不计 |
+| `answered` | An answer grounded in evidence | Yes | Yes |
+| `insufficient` | Material was found but is not enough to answer, and the model says so | Optional | No |
+| `direct` | `reply_to_user` was called, or no tool was called | No | No |
+| `not_found` | Tools were called but nothing citable was found, or the fixed reply for follows | No | No |
+| `blocked` | The model answered without any valid citation, and the answer was blocked | No | No |
+| `error` | A model call failed, the synthesis output was empty, or a runtime exception occurred | No | No |
+| `stopped` | The user stopped the turn in the web app | No | No |
 
-取证模型决定调用哪个工具、填什么参数，不撰写最终回答，须支持工具调用；综合模型依据证据块撰写回答，评测的判官默认也用它。默认由 DeepSeek 取证、Vertex AI 上的 Gemini 综合，供应商与模型由 `AGENT_GATHER_*`、`AGENT_FINAL_*` 设置，取值见[开发与运维](OPERATIONS.md)。
+The gather model must support tool calling and does not write answers from reports. The two models, the generation of follow queries, and the analyze stage of ingestion each have a section in `config/models.toml`. All four default to DeepSeek's `deepseek-flash`. Prompts and tool descriptions are written in English in `config/prompts/`; see [Models and prompts](OPERATIONS.md#models-and-prompts).
 
-运行边界：
+Boundaries:
 
-- LangGraph 只出现在 `agent/graph/`。检索、工具、证据登记表、引用校验都是普通模块，可以脱离图单独测试。
-- 工具参数只经 Pydantic 校验，错误文本返回给取证模型，模型可在剩余步数内修正。
-- 经 `urls` 参数读取只能针对用户消息或历史用户消息中出现过的链接；MCP 入口不做这项限制，只校验链接在库内。
+- LangGraph appears only in `agent/graph/`. Retrieval, tools, the evidence registry, and citation checking are plain modules that can be tested without the graph.
+- Tool arguments are validated only by Pydantic, and arguments not defined in the schema are rejected as well. The error text goes back to the gather model, which can correct the call within the remaining steps. Repeated calls are detected on the validated arguments, so writing out a default value does not make a call new.
+- The MCP entry point does not require a link to appear in a user message before reading it; it only checks that the link is in the database.
+- A turn runs at the current moment in the user's time zone: the prompts of both models carry the current date, weekday, time, and time zone, and time windows and dates in results are computed in that zone. The web app passes the browser's IANA time zone and falls back to `Asia/Shanghai`, as Telegram does, when it is invalid or missing; the CLI uses the local UTC offset.
 
-### 工具
+### Tools
 
-| 工具 | 用途 |
+The gather model uses tools to search and read reports, check memory, or reply directly. Tools are defined in `agent/tools/registry.py`, and their descriptions are in `config/prompts/tools.toml`.
+
+| Tool | Purpose |
 | --- | --- |
-| `search_news` | 在新闻库中查找报道，结果按故事归并。有具体对象时填 `query`；没有具体对象时用 `topic`、`kind`、`publisher_kind` 和时间窗限定范围。时间窗用 `days`，或用 `start_date`、`end_date` 指定过去的某一时段。有 `query` 时 `sort` 取 `relevance` 或 `time`，没有时取 `importance` 或 `hn` |
-| `read_articles` | 读取正文。`ids` 填检索结果里的证据编号，文章和 HackerNews 讨论都可以读；`urls` 只能填用户消息中出现过的链接。`max_chars` 默认 4,000 |
+| `search_news` | Finds reports on a specific subject and returns stories, 8 by default |
+| `browse_news` | Browses stories in a time window without a subject, 20 by default |
+| `read_articles` | Reads bodies by evidence ID or by a link the user gave |
+| `read_history` | Reads answers the user received earlier, including in other conversations |
+| `check_follows` | Takes no arguments and searches each follow for new reports since the last check |
+| `reply_to_user` | Performs no action; `text` is the answer, and the turn ends |
 
-盘点、追踪、对照都由取证模型组合这两个工具的参数完成。一次工具调用分三个阶段：
+- `search_news` requires `query`, in English; `sort` is `relevance` or `importance`, `relevance` by default. `browse_news` has no `query`; its `sort` is `importance` or `time`, `importance` by default. Sorting is described in [Retrieval](#retrieval).
+- Both take the time window as `days`, 1 to 365 and 14 by default, or as a past period through `start_date` and `end_date`. `topic`, `kind`, and `publisher_kind` narrow the scope, and `limit` is 1 to 20.
+- In `read_articles`, `ids` takes evidence IDs from search results or earlier answers, and `urls` takes only links that appeared in user messages, at most 5 each. Each article is read up to `max_chars` characters, 40,000 by default and at least 800; a report without a stored body returns its summary.
+- `read_history` and `check_follows` are described in [Context and memory](#context-and-memory).
 
-| 阶段 | 函数 | 所在节点 | 内容 |
+The gather prompt maps question types to tools:
+
+- A specific subject uses `search_news`, called once per subject in the same step when there are several. For how an event unfolded, the time window is widened, and the synthesis model narrates in date order.
+- Without a specific subject, `browse_news` is called once.
+- When details beyond the summary are needed, accounts need comparing, or the user gave a link, `read_articles` reads the body.
+- For follow-ups on an event an earlier answer covered, `read_history` is called first, and the search starts from the date it gives.
+- For new developments across all follows, `check_follows` is called once, followed by DONE.
+
+A tool call has three phases, and only the commit phase writes the registry:
+
+| Phase | Function | Node | Work |
 | --- | --- | --- | --- |
-| 准备 | `prepare_call` | `gather` | 依次检查工具名、是否与之前的调用完全相同、参数、读取额度；不通过时返回 `ok=False` 的结果，文本交给取证模型。额度只够读一部分目标时，截掉的目标作为读取失败项返回 |
-| 执行 | `run_call` | `run_tool`，并行 | 查库、重排、取正文，在 `tool` span 内执行，处理函数抛出的异常转成 `ok=False` 的结果 |
-| 提交 | `commit_call` | `collect` | 登记证据，生成返回给取证模型的文本 |
+| Prepare | `prepare_call` | `gather` | Checks the tool name, arguments, repeated calls, and read quota, and returns an `ok=False` result when a check fails |
+| Run | `run_call` | `run_tool`, in parallel | Queries the database, reranks, and fetches bodies; exceptions become `ok=False` results |
+| Commit | `commit_call` | `collect` | Registers evidence, refunds the quota for bodies not read, and builds the text returned to the gather model |
 
-`search_news` 的参数组合有校验：`relevance` 要求有 `query`，`importance` 和 `hn` 要求没有 `query`；`sort` 为空时，有 `query` 取 `relevance`，没有取 `importance`；`end_date` 不能单独填写，`start_date` 不能晚于 `end_date`。
+When the quota covers only some targets, the targets cut off are returned as failed reads.
 
-### 证据与引用
+### Evidence and citations
 
-`agent/evidence.py` 的 `EvidenceRegistry` 记录本轮出现过的全部材料。一次 `run_turn` 一个实例，跨轮稳定的标识是地址。
+`EvidenceRegistry` in `agent/evidence.py` registers the material that appears in a turn and decides what can be cited. There is one instance per `run_turn`, and the identifier that stays stable across turns is the URL.
 
-- **编号**：按首次登记的顺序分配 `E1`、`E2`。同一份材料按文档类别加 `url_key` 判定，重复登记时复用原编号；HackerNews 自发帖的文章与讨论页地址相同，按类别区分，各有一个编号。
-- **级别只升不降**：`listed` 只列出，`summary` 有摘要，`fulltext` 有正文。只有 `summary` 和 `fulltext` 的证据可以被引用。
-- **写入只发生在串行节点**：登记和升级只由 `prepare` 和 `collect` 执行，并行分支只读。
-- **阅读记录标注**：用户有标识时，`collect` 把本步结果中的故事此前出现在该用户回答里的日期写入 `seen_dates`。带统计行的证据在行末追加"此前已在 MM-DD 的回答中提及"，综合提示词要求这类故事只简要带过，除非有新进展。
+- **IDs**: `E1`, `E2`, and so on are assigned in order of first registration. Identity is decided by `url_key`, and registering the same material again reuses its ID.
+- **Levels only go up**: `listed` is only listed, `summary` has a summary, and `fulltext` has the body. Only `summary` and `fulltext` evidence can be cited.
+- **Earlier evidence**: Evidence registered from the thread context is marked as earlier evidence; once a tool in the turn registers or reads it again, it becomes evidence of the turn.
+- **Writes happen only in serial nodes**: Only `prepare` and `collect` register and upgrade evidence, and parallel branches only read.
+- **Annotations**: After `read_history` or `check_follows` commits, the registry records the reports that earlier answers cited and the date of the latest citation. `check_follows` also records which follow found each representative article and which follows have no new reports. This information appears as annotation lines in later search results and in the evidence block.
 
-`search_news` 的提交按结果顺序登记：每个故事的代表文章以 `summary` 级别登记并附带故事统计，同故事的其他报道和入库的讨论以 `listed` 级别登记。`read_articles` 读到正文后把证据升为 `fulltext`，被读取的讨论和只列出的报道由此成为可引用证据。
+`search_news`, `browse_news`, and `check_follows` register in result order. Representative articles are registered at `summary` with story statistics, and the other reports from the story at `listed`. `read_history` registers the reports cited by matching lines at `summary`. Once `read_articles` reads a body, it raises the evidence to `fulltext`, or to `summary` for a report without a stored body, which makes a listed report citable.
 
-综合模型的证据块包含标题、中文标题、发布方及其角色、时间、领域、类型、故事统计行、摘要，以及正文或评论节选，没有入库正文的文章会标明。证据块超过 60,000 字符时，从最后登记的 `fulltext` 证据开始去掉正文、退回摘要。
+In the synthesis model's evidence block, evidence of the turn comes first and earlier evidence after it. Each entry has the title, the publisher and its role, the date, topics, kind, story statistics, annotation lines, the summary, and the body read. An entry notes when no body is stored, and states how many characters were read when only the first part was. When the evidence block exceeds 120,000 characters, it drops, in order, earlier evidence, reports of the turn whose body was not read, and bodies read in the turn. The first two are dropped starting from the last registered and bodies starting from the last read; a report whose body is dropped keeps its entry with a note. Follows without new reports are listed at the top of the evidence block and do not count toward the character budget.
 
-`agent/citations.py` 解析并校验综合输出：读取首行的 `STATUS`，删除模型自带的数字引用和正文中的原始地址，把 `[E1, E2]` 展开为 `[E1][E2]`，把可引用的编号按首次出现的顺序映射为 `[1]`、`[2]`，删除不在可引用集合中的编号，最后生成来源列表和被引用来源所属的故事编号，后者用于写入阅读记录。
+`agent/citations.py` checks the synthesis output. It keeps only `[E…]` IDs of citable evidence, rewrites them as `[1]`, `[2]`, and so on in order of first appearance, removes numeric citations and URLs the model wrote itself, and builds the source list from the IDs. The status line is removed from the body; a status line on the first line written in Chinese or in a malformed format is removed as well, and an unrecognized status is treated as missing.
 
-| 条件 | 结果 |
+| Condition | Result |
 | --- | --- |
-| 模型输出为空 | `error`，`error_code` 为 `empty_synthesis` |
-| 状态为 `insufficient` | `insufficient`，不要求有引用 |
-| 状态为 `answered` 或缺失，且有至少一个有效引用 | `answered` |
-| 状态为 `answered` 或缺失，且没有有效引用 | `blocked`，`error_code` 为 `no_valid_citation` |
+| Empty model output | `error`, with `error_code` `empty_synthesis` |
+| Status `insufficient` | `insufficient`, no citation required |
+| Status `answered` or missing, with at least one valid citation | `answered` |
+| Status `answered` or missing, without a valid citation | `blocked`, with `error_code` `no_valid_citation` |
 
-未找到、被拦截、出错时的固定文案和寒暄的备用回复按问题是否含中文选择中文或英文。
+Fixed messages and the fallback greeting are in Chinese or English depending on whether the question contains Chinese.
 
-### 上下文与记忆
+### Context and memory
 
-| 类别 | 内容 | 存储 |
+Memory decides what a turn searches and annotates, and comes in three kinds:
+
+| Kind | Contents | Storage |
 | --- | --- | --- |
-| 工作记忆 | 线程内最近几轮对话和上一轮的来源 | 不新增表，`agent/context.py` 在请求内构建 |
-| 情景记忆 | 用户在哪天的回答里看过哪些故事 | `public.user_story_seen` |
-| 语义记忆 | 用户长期关注的对象 | `public.user_follow` |
+| Working memory | The last few turns in the thread, and the reports cited by the latest answer with sources | No separate table; `agent/context.py` builds it within the request |
+| Episodic memory | Answers the user received earlier and the reports they cited | `conversation_messages` of the web app, read through `read_history` and `check_follows` |
+| Semantic memory | Subjects the user follows over time | `user_follow` |
 
-**线程上下文**：历史消息由渠道层持久化，模型消息带回答状态和来源列表。构建时取最后 `AGENT_HISTORY_TURNS` 轮，默认 4 轮，一轮是一条用户消息加紧随其后的一条模型消息。
+**Thread context**: The last `AGENT_HISTORY_TURNS` turns are taken, 4 by default, where a turn is a user message plus the model message right after it. The channel layer persists history messages, and model messages carry the answer status and the source list.
 
-1. 这些轮次中全部来源的地址一次查出，以 `summary` 级别登记到本轮的证据登记表；HackerNews 讨论页的来源不重新登记。历史来源因此可以直接按编号读取，综合阶段也可以引用。
-2. 模型消息去掉来源小节，历史中的 `[n]` 换成本轮登记表中的 `[E…]`，找不到对应来源的标记删除，再截取前 1,500 字符。
-3. 历史用户消息中出现过的地址记入 `user_urls`，供 `read_articles` 校验链接来源。
-4. 数据库查询失败时跳过登记，消息照常返回。
+1. The sources of the latest answer with sources in these turns are registered at `summary` in the turn's registry. A follow-up can read them directly by ID, and the synthesis stage can cite them.
+2. The sources section is removed from model messages, `[n]` in the history is replaced by `[E…]` from the turn's registry, marks of unregistered sources are removed, and the first 6,000 characters are kept.
+3. URLs that appear in the current question and in earlier user messages are recorded in `user_urls`, which `read_articles` uses to check where a link came from.
+4. When the database query fails, registration is skipped with a warning, and the messages are returned as usual.
 
-追问中的指代，例如"第二条详细说说""那家公司后来呢"，由取证模型在填写工具参数时消解。线程上下文只按轮数截断，不做长会话摘要。本轮没有调用工具时回答仍是 `direct`，历史来源只在本轮调用了工具时才进入综合。
+When the history has more turns than are brought in, the gather system prompt states how many were omitted. References in a follow-up, such as "tell me more about the second one", are resolved by the gather model when it fills in tool arguments. The thread context is truncated only by turn count, with no summary of long conversations. When the user asks to translate, shorten, or tabulate an earlier answer, the gather model writes only DONE, and the synthesis model reworks the answer from earlier evidence.
 
-**用户记忆**：Web 的用户标识是 `email:` 加访问令牌对应的邮箱，Telegram 是 `tg:` 加 chat id；CLI 和 MCP 没有用户标识，不启用记忆。每个用户的有效关注项至多 20 个，删除只把 `active` 置为假，同一检索词忽略大小写再次添加时恢复原行。
+**Earlier answers**: Only the web app provides conversation records to `run_turn`: the latest 400 messages across all web conversations of the access token. Each answer with sources forms one earlier answer together with the nearest question before it.
 
-- **写入**：回答为 `answered` 时，渠道层调用 `record_turn`，把被引用来源所属的故事写入 `user_story_seen`，并把本轮命中的关注项的查看时间更新为当前时间。执行成功的 `search_news` 的 `query` 与某个关注项忽略大小写后相等即为命中，零结果的检索同样计入。
-- **读取**：`prepare` 把全部有效关注项渲染进取证提示词，每项列出上次查看的日期和距今天数。只有用户问到关注项本身时，例如"我关注的有什么新进展"，提示词才要求对每个关注项各发一次 `search_news`，`days` 填距上次查看的天数，最少 1，尚未查看过的填 14，最多 30；其他问题不受关注项影响，没有具体对象的问题仍按主题浏览。`collect` 查出本步结果中的故事此前出现在该用户回答里的日期，供证据标注。
-- **失败处理**：记忆查询失败时按没有记忆处理，不让整轮对话失败。
+- With keywords, `read_history` returns the relevant lines from the latest answers that mention them, and the reports these lines cite. It states the latest date among the cited reports and suggests searching for later reports from 2 days before it; the prompt requires keywords to include both the Chinese and the English name. Without keywords, it lists the date, question, and opening of the latest answers.
+- After earlier answers are read, search results and the evidence block annotate the reports those answers cited with the citation date. When the user asks for follow-ups, the synthesis prompt requires one sentence recapping what the user was told, then what the unannotated reports add, by date; when there is nothing new, the answer says so.
+- Telegram and the CLI have no conversation records: `read_history` returns that there are none, and `check_follows` excludes no reports.
 
-## 交互入口
+**Follows**: On the web, the user ID is `email:` plus the email of the access token, and on Telegram it is `tg:` plus the chat ID. The CLI and MCP have no user ID and do not enable follows. Each user has at most 20 active follows. Removing a follow only sets `active` to false, and adding the same query again, ignoring case, restores the row. Adding a follow generates its English query `search_query`: a follow of ASCII characters only is used as is, and any other is converted to ASCII by one model call; if the conversion fails, adding fails.
 
-| 入口 | 实现 | 说明 |
+- **Reading**: Follows are not put into the gather prompt; `check_follows` reads them. When a question names a subject, `search_news` is used even if the user follows it. `check_follows` searches each follow once with its `search_query`, without semantic recall, sorted by importance, with at most 5 stories per follow, and returns the results grouped by follow. A follow checked before takes reports stored within the last 30 days and after the last check, and a follow never checked takes the last 14 days. Both exclude reports that earlier answers cited. In the evidence block, each representative article carries an annotation line naming the follow that found it and the range searched; the synthesis prompt requires one section per follow.
+- **Writing**: When the answer is `answered`, the channel layer calls `record_turn`, which sets `last_checked_at` of the follows to the current time. This covers the follows that `check_follows` searched successfully in the turn, including those without results; a `search_news` search for a subject of the same name does not count. When no follow has new reports, the answer is a fixed reply with status `not_found`, and the check time does not change.
+- **Failures**: When reading follows or conversation records fails, the tool call returns a failure, and its text goes to the gather model. When `check_follows` fails to read conversation records, it excludes no reports the user was told about and logs a warning. A failed search for one follow is marked on that follow only. A failure to write the check time is only logged.
+
+## Entry points
+
+The web app, the Telegram bot, and the CLI call the agent through `agent.run_turn`. The channel layer handles authentication, quotas, persistence, and rendering, and does not parse answer text. The MCP entry point exposes tools directly.
+
+| Entry point | Implementation | Notes |
 | --- | --- | --- |
-| Web/API | `app/api.py`、`web/chat/` | 令牌校验、限流、额度和对话线程；`/chat` 同步返回，`/chat-stream` 以 SSE 推送 `progress`、`evidence` 事件和最终的 `final`；`/follows` 管理关注项 |
-| Trace Console | `app/trace_api.py`、`web/trace/` | 管理员令牌访问的链路追踪面板 |
-| Telegram Bot | `app/bot.py` | 按 chat id 维护会话，`/follow`、`/unfollow`、`/follows` 命令管理关注项 |
-| CLI | `app/cli.py` | 本地命令行，在进程内维护对话历史 |
-| MCP | `agent/mcp/stdio_server.py` | stdio 服务，暴露 `search_news`、`read_articles` 和资源 `news://corpus`；每次调用新建登记表，返回中带证据的地址 |
+| Web/API | `app/api.py`, `app/chat_service.py`, `web/chat/` | Token checks, rate limiting, quotas, conversation threads, and follows |
+| Trace Console | `app/trace_api.py`, `web/trace/` | Tracing dashboard accessed with an admin token |
+| Telegram bot | `app/bot.py` | Keeps sessions in process memory by chat ID; `/follow`, `/unfollow`, and `/follows` manage follows |
+| CLI | `app/cli.py` | Local command line that keeps the conversation history in process |
+| MCP | `agent/mcp/stdio_server.py` | stdio server that exposes three tools and the resource `news://corpus` |
 
-渠道层负责鉴权、额度、持久化和渲染，不解析回答文本。只有 `answered` 计额度，其余状态退还；状态为 `error` 的一轮不写入对话历史。关注项只经 Web 的 `/follows` 接口、网页聊天头部的关注列表和 Telegram 命令增删。
+- `/chat` returns synchronously. `/chat-stream` pushes `start`, progress lines as `progress`, and the final `final` over SSE, or `error` on failure. `/chat-stream/{request_id}/stop` stops the token's streaming request in progress.
+- `/threads` lists conversations, and `/history/{thread_id}` reads or deletes a conversation, keeping its traces on deletion; `/follows` manages follows. When the web app edits the last question, the request carries `replace_last` and replaces the last turn of the conversation.
+- MCP creates a new registry for each call, so evidence IDs are valid only within one call's return value. Returns therefore include evidence URLs, and `read_articles` reads by `urls`.
 
-## 观测
+The web app reserves one unit of quota before a turn starts. Only `answered` is charged, and the other statuses refund it. For streaming requests, the worker thread running the turn settles the quota, also when the page disconnects, and a page that disconnects before receiving `final` is treated as a stop. Turns with status `error` or `stopped` are not written to the conversation history. Follows are added and removed only through the web `/follows` endpoint, the follow list in the web sidebar, and the Telegram commands.
 
-Trace 记录一次 `run_turn` 的过程，代码在 `agent/trace.py`，写入 PostgreSQL 的三张表：
+## Observability
 
-| 表 | 内容 |
+A trace records the execution of one `run_turn` in three PostgreSQL tables. The code is in `agent/trace.py` and `agent/trace_store.py`.
+
+| Table | Contents |
 | --- | --- |
-| `agent_runs` | 每次请求一行：问题、渠道、线程、状态、耗时、token、警告，以及路由、引用校验、回答、证据表 |
-| `agent_trace_spans` | 每个 span 一行：类型、父 span、起止时间、输入、输出、属性、警告、错误与回溯 |
-| `agent_model_io` | 每次模型调用的完整输入消息与原始输出 |
+| `agent_runs` | One row per request: question, channel, thread, status, error, latency, tokens, warnings, and the routing, citation check, answer, and evidence table |
+| `agent_trace_spans` | One row per span: type, parent span, start and end times, input and output, attributes, warnings, errors, and tracebacks |
+| `agent_model_io` | The complete input messages and raw output of each model call |
 
-span 按一轮问答的语义单位组织，请求行是树的根：
+Spans follow the semantic units of a turn, with the request row at the root of the tree:
 
-| 类型 | 含义 |
+| Type | Meaning |
 | --- | --- |
-| `context` | 准备上下文：带入的历史轮数、由历史来源登记的证据、关注项 |
-| `step` | 取证的一步：一次取证模型调用，以及由它引发的工具执行与证据登记；记录模型提出的每个调用及其处置，拒绝时附原因 |
-| `llm` | 一次模型调用，名称为 `gather` 或 `final`：供应商、模型、结束原因、token |
-| `tool` | 一次工具执行，名称为工具名：参数、命中的故事或各篇的读取结果、返回给取证模型的文本 |
-| `embedding`、`retrieval`、`rerank` | 带检索词的 `search_news` 内部的向量化、召回与重排；召回与重排记录候选的文章编号和分数 |
+| `context` | Context preparation: time zone, turns brought in, and evidence registered from earlier sources |
+| `step` | One gather step: a gather model call with the tool runs and evidence registration it triggers; records how each call was handled and why it was rejected, and the text the model wrote when it ended gathering or was returned |
+| `llm` | One model call, named `gather` or `final`; records the model, finish reason, and tokens |
+| `tool` | One tool run, named after the tool; records the arguments, the result, and the text returned to the gather model |
+| `search` | The search for one follow within `check_follows`; records the query, time window, and stories found |
+| `embedding`, `retrieval`, `rerank` | Embedding, recall, and reranking inside `search_news` and follow searches; recall and reranking record candidate article IDs and scores |
 
-- 路由与引用校验没有耗时，记在请求行的输出里。证据表列出本轮登记的每个证据编号，以及它登记、升级于哪一步的哪个调用，证据块中是否带正文，被引用为第几条。
-- 一步跨 `gather`、`run_tool`、`collect` 三个节点。LangGraph 在复制的上下文中执行节点，跨节点的 span 不能经 ContextVar 传递，`step` 由 `TurnRuntime` 持有；同一步的工具调用都以它为父 span。
-- token 按 OpenTelemetry GenAI 语义约定记五项：输入含缓存命中，输出含推理，另记缓存命中数、推理数和总数；请求级按模型汇总。
-- 降级记为警告，例如达到步数上限、调用被拒绝、重排回退、未取得查询向量、证据块去掉了正文、引用校验删除了编号，汇总到请求行。
-- 请求开始时写入状态为 `running` 的请求行，结束时在一个事务内补全请求行并写入 span 与模型输入输出，写入失败只记日志。模型输入输出中疑似凭据的内容按正则替换。
-- MCP 的工具调用不经过 `run_turn`，不进 Trace。
+- Follow searches do no semantic recall and have no `embedding`.
+- Routing and citation checking take no measurable time and are recorded in the output of the request row. For each evidence ID, the evidence table shows the step that registered and upgraded it and the date of any earlier answer that cited it. It also shows whether the evidence went into the evidence block, whether it had a body, and its citation number.
+- A step spans three nodes: `gather`, `run_tool`, and `collect`. LangGraph runs nodes in copied contexts, so a span cannot pass between nodes through a ContextVar. `TurnRuntime` therefore holds the `step`, and the tool calls of the step all use it as their parent span.
+- Tokens follow the OpenTelemetry GenAI semantic conventions with five values: input including cache hits, output including reasoning, and the counts of cache hits, reasoning, and total. The request level sums them by model.
+- Degradations are recorded as warnings and summarized on the request row. Examples are reaching the step limit, rejected calls, returned text written after tool calls, rerank fallback, a missing query embedding, an evidence block over its character budget, and content removed by citation checking.
+- A request row with status `running` is written when the request starts. At the end, one transaction completes the row and writes the spans and the model inputs and outputs. Write failures are only logged, and spans still open at the end are recorded as `aborted`. Content in model inputs and outputs that looks like a credential is replaced by regular expression.
+- MCP tool calls do not go through `run_turn` and are not traced, and neither is the model call that generates the query when a follow is added.
 
-Trace Console 读取这些表。左栏是请求列表，可按状态、渠道筛选，评测请求默认不列出；中栏是 span 树与时间轴。综合模型通常占去请求的大部分耗时，时间轴只覆盖它之前的取证阶段，综合模型的条超出右端的部分渐隐；没有综合模型的请求，时间轴覆盖全程。同一步并行的工具调用条形重叠。取证模型没有提出调用的那次调用单独成行，显示为“结束取证”或“直接回复”，不计入步数，与验收脚本的口径一致。警告标在它所涉及的行上：请求级的达到步数上限标在最后一步，证据块去掉正文与引用校验删除标在综合模型。右栏是选中行的详情：请求行先列出各条警告及其位置和含义，再给出回答、证据表、路由与引用校验；取证的一步给出模型提出的调用及处置，模型调用按需加载完整的输入输出，检索给出候选在召回与重排中的名次。点击线程按顺序列出同一会话的各轮。`eval/trace_query.py --node-stats` 按节点统计耗时和 token 的中位数，以及一步内多个调用并行执行的收益。
+Trace Console reads these three tables. The left pane is the request list, which can be filtered by status and channel and searched; evaluation requests are hidden by default. The middle pane is the span tree and timeline. The right pane shows the details of the selected row, including where each warning occurred and what it means, the evidence table, and the complete model inputs and outputs. The gather model call that ends gathering gets its own row in place of its step, labeled as the end of gathering or as a direct reply, and does not count as a step. Clicking a conversation lists its turns in order. `eval/trace_query.py --node-stats --since YYYY-MM-DD` reports the median latency and tokens by span type and name, and the gain from parallel execution.
 
-LangSmith 是可选的外部观测，由 `LANGSMITH_*` 和 `LANGCHAIN_*` 环境变量启用，与自研 Trace 互不依赖。
+LangSmith is optional external observability, enabled by the `LANGSMITH_*` and `LANGCHAIN_*` environment variables and independent of the in-house tracing.
 
-## 目录结构
+## Directory layout
 
-| 路径 | 内容 |
+Code is organized into directories by layer:
+
+| Path | Contents |
 | --- | --- |
-| `ingest/` | 采集管线 |
-| `agent/` | Agent：编排、工具、检索、证据与引用、记忆、Trace、MCP |
-| `app/` | Web API、Trace Console 后端、Telegram Bot、CLI |
-| `common/` | 共用模块：数据库连接、模型工厂、地址归一、领域与类型词表 |
-| `web/chat/` | 网页对话前端 |
-| `web/trace/` | Trace Console 前端 |
-| `eval/` | 评测与验收脚本 |
-| `scripts/` | 数据库、冒烟和编码检查脚本 |
-| `sql/` | 表结构 |
-| `tests/` | 单元测试 |
+| `ingest/` | Ingestion pipeline |
+| `agent/` | Agent: orchestration, tools, retrieval, evidence and citations, memory, tracing, MCP |
+| `app/` | Web API, Trace Console backend, Telegram bot, CLI |
+| `common/` | Shared modules: database connections, model factory, configuration loading, URL canonicalization, vocabularies, email |
+| `config/` | Model settings `models.toml` and prompts `prompts/` |
+| `web/chat/` | Web chat frontend |
+| `web/trace/` | Trace Console frontend |
+| `eval/` | Evaluation and trace query scripts |
+| `scripts/` | Database, smoke test, and encoding check scripts |
+| `sql/` | Schema |
+| `tests/` | Unit tests |

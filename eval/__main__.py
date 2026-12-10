@@ -265,7 +265,8 @@ def main(argv: list[str] | None = None) -> int:
     run.set_defaults(handler=_run)
 
     retrieval = commands.add_parser("retrieval", help="run the reference searches; calls no language model")
-    retrieval.add_argument("--config", default="product", choices=("product", "no_rerank", "no_semantic"))
+    retrieval.add_argument("--config", default="product",
+                           choices=("product", "no_rerank", "no_semantic", "raw_question"))
     retrieval.set_defaults(handler=_retrieval)
 
     for command in (run, retrieval):

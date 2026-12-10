@@ -18,7 +18,7 @@ Snapshot `eval_20261201_2`, model under test `deepseek-flash`. The baseline is t
 | Are answers grounded | Statement support rate 96.9%, baseline 95.8% and 96.2%; answers with unsupported content 9.6%, baseline 9.8% and 10.6%; every interval of the difference from the baseline contains 0 |
 | Does it answer what the database has | Key fact recall 93.4%, baseline 94.5% and 94.5%; false refusal rate 4.3%, baseline 1.7% and 2.2%; every interval of the difference from the baseline contains 0. All false refusals are on single-fact questions, mostly the gather model answering by itself after reading reports |
 | Does it say so when the database lacks the answer | Misanswer rate on unanswerable questions 2.2%, baseline 7.8% and 8.9%, with difference intervals containing 0. No misanswer in 15 runs of corpus statistics questions, baseline 7 and 5 |
-| Can relevant reports be retrieved | Fixed-query Recall@8 92.4%; end-to-end retrieval recall 97.1%, baseline 97.8% and 97.5% |
+| Can relevant reports be retrieved | Fixed-query Recall@8 92.4%, and 81.5% when the query is replaced by the original Chinese question; end-to-end retrieval recall 97.1%, baseline 97.8% and 97.5% |
 | Can the judge be trusted | Perturbation detection 100%, re-judging agreement 99.0%. Kappa against blind human labels and Fact_CLS is -0.10 and 0.557, below 0.6, and the disagreement lies in the criteria: of the 40 blind-labeled statements the judge flagged, review confirmed a discrepancy in 38, and the 40 it judged supported had no misses |
 | Synthesis stage on external questions | RGB accuracy with an answer-bearing document: English 99.7%, Chinese 98.3%, baseline 99.3% and 98.0%; refusal rate without one: 83.0% and 93.3%, baseline 80.3% and 91.6% |
 | Does the evaluation detect defects | For 5 of 6 injected defects, the interval of the difference excludes 0 |
@@ -58,7 +58,7 @@ Runner rules:
 | --- | --- | --- | --- |
 | Behavior regression suite | 71 scenarios, 87 questions, 5 runs per scenario | Whether each request type takes the right path | Code assertions, a few by the judge |
 | Benchmark | 107 single-turn questions, 3 runs each | Grounding, whether what the database has is answered, whether its absence is stated, and whether the time range is right | Code and judge |
-| Retrieval evaluation | 62 reference searches, 3 configurations | Given a reasonable query, whether relevant reports are retrieved and at what rank | Code |
+| Retrieval evaluation | 62 reference searches, 4 configurations | Given a reasonable query, whether relevant reports are retrieved and at what rank | Code |
 | Judge calibration | Perturbation, re-judging, blind human labeling, and review on one benchmark run | Whether the judge's support check can be trusted | Code and humans |
 | External human-labeled set | English-to-Chinese part of Fact_CLS, 2,216 sentences | Whether the judge agrees with external human labels | Code |
 | External questions | Revised RGB, 300 questions each in Chinese and English, two settings | Accuracy and refusal rate of the synthesis stage on external questions | Code, with the judge for what rules cannot decide |
@@ -137,7 +137,7 @@ Each gold story group is classified by the furthest level it reaches: in the evi
 
 k is 8 and 20: 8 is the default number of stories `search_news` returns, and 20 is the limit for one call.
 
-Three configurations are compared search by search: the product configuration; reranking off, which is `NEWS_RERANK_MODE=none`; and the semantic path off, which means no query embedding, as when the embedding API fails. The evaluation process obtains the candidate pool, the rerank results, and the query embedding by wrapping the retrieval functions, and the product code adds no parameters for the evaluation. Searches where the embedding or rerank API failed are recorded as failures and redone when the run resumes.
+Four configurations are compared search by search: the product configuration; reranking off, which is `NEWS_RERANK_MODE=none`; the semantic path off, which means no query embedding, as when the embedding API fails; and the original Chinese question, which replaces the query with the question's original Chinese text and leaves the other arguments unchanged. The evaluation process obtains the candidate pool, the rerank results, and the query embedding by wrapping the retrieval functions, and the product code adds no parameters for the evaluation. Searches where the embedding or rerank API failed are recorded as failures and redone when the run resumes.
 
 Hits of the reference search and of the searches made during answering are crossed into four cells, which separates query problems from problems in recall and ranking themselves.
 
@@ -262,6 +262,27 @@ Differences are in percentage points, except for MRR and nDCG@8.
 - With the semantic path off, every interval contains 0. Without a query embedding, the lexical path matches articles that contain any word of the query and ranks them by how many words they contain, and reranking runs as usual. Of the 91 gold story groups in the candidate pool under the product configuration, 29 were retrieved only by the semantic path, yet with the semantic path off the candidate pool recall is still 98.9%.
 - Of the 7 gold story groups outside the top 8 under the product configuration, 5 are must-mention events for entity updates that were split into several single-publisher stories, ranked 10th to 19th. The other 2 are two steps of the same event timeline question: one was cut by reranking, and one was not in the candidate pool.
 
+The original Chinese question configuration was compared with the product configuration in a separate run 7 days later, and all 62 searches succeeded in both configurations. In that run, every value of the product configuration equals the table above; for 9 of the 62 questions the top 8 stories differ from the earlier run, and the gold story groups hit are the same.
+
+| Metric | Product | Original Chinese question | Difference |
+| --- | --- | --- | --- |
+| Recall@8 | 92.4%, 85 / 92 | 81.5%, 75 / 92 | -6.1, interval -11.8 to -1.3 |
+| Of which single fact | 100%, 40 / 40 | 95.0%, 38 / 40 | -5.0, interval -12.5 to 0.0 |
+| Of which entity update | 86.5%, 32 / 37 | 62.2%, 23 / 37 | -15.4, interval -27.3 to -5.4 |
+| Of which event timeline | 86.7%, 13 / 15 | 93.3%, 14 / 15 | +4.8, interval 0.0 to 14.3 |
+| Recall@20 | 97.8%, 90 / 92 | 94.6%, 87 / 92 | -3.5, interval -8.9 to 0.4 |
+| Candidate pool recall | 98.9%, 91 / 92 | 96.7%, 89 / 92 | -3.3, interval -8.3 to 0.0 |
+| Post-rerank recall | 96.7%, 89 / 92 | 96.7%, 89 / 92 | -2.4, interval -8.0 to 1.4 |
+| MRR | 0.955 | 0.929 | -0.026, interval -0.065 to 0.000 |
+| Precision@8 | 79.2% | 78.3% | -0.8, interval -7.5 to 5.9 |
+| nDCG@8 | 0.931 | 0.933 | +0.002, interval -0.036 to 0.044 |
+
+The difference is the original Chinese question minus the product configuration, averaged over the per-question differences, so it does not always equal the difference between the two columns.
+
+- Searching with the original Chinese question lowers Recall@8 by 6.1 points, and the interval excludes 0. The intervals for candidate pool recall and Recall@20 contain 0: most relevant reports are still retrieved, and the difference lies mainly in the order of the top 8.
+- The drop is concentrated in entity updates, where Recall@8 falls from 86.5% to 62.2%. The reference query is the entity name, and sorting by importance first lists the multi-publisher stories whose titles name the entity; 12 of the 15 questions have such stories. With the whole question as the query, none of the 15 does.
+- With the original Chinese question, all 89 gold story groups in the candidate pool were retrieved only by the semantic path, and the lexical and exact paths had no hits.
+
 ### Judge reliability
 
 | Item | Result | Threshold |
@@ -338,6 +359,7 @@ The baseline column sums the two runs, 10 per behavior scenario; the current ver
 - Query embeddings and reranking come from Jina's hosted models, so retrieval results on the same snapshot may change when those models are updated. `deepseek-flash` is an alias, and the actual model is recorded in the turn records.
 - The semantic-path-off configuration only simulates a missing query embedding, with reranking as usual. Embedding and reranking failing together is not tested.
 - Fixed-query numbers describe retrieval given one reasonable query, and single-fact questions state the subject and the detail, so their queries hit easily. For the searches the gather model actually makes, see end-to-end retrieval recall.
+- The difference between the original Chinese question configuration and the product configuration includes two things at once: the change of language, and the rewriting of the question into an entity name plus keywords. The two are not separated.
 - Of the 7 event timeline questions, 5 come from different threads of the NVIDIA and Jensen Huang story. Story labels and must-mention events for entity updates were drafted by Claude and not confirmed by a human one by one; the gold labels of the other four categories were reviewed by a human.
 - Unanswerable questions have 5 per subtype, so only counts are reported by subtype. Narrative order in event timelines has no metric, and statements that get the order wrong are caught by the support check.
 - There are only two pieces of evidence on judge misses: every perturbation was detected, and the 40 blind-labeled statements the judge judged supported showed no problem on review. The judge lets through some fluent sentences whose meaning is mistranslated, and how many it misses in this project's answers has not been measured.
@@ -365,7 +387,7 @@ bash scripts/db/snapshot_eval.sh <snapshot>
 python -m eval validate --db <snapshot>
 python -m eval sheets --db <snapshot> --out <dir>
 
-# Retrieval evaluation; --config no_rerank and --config no_semantic are also available
+# Retrieval evaluation; --config no_rerank, --config no_semantic, and --config raw_question are also available
 python -m eval retrieval --db <snapshot>
 
 # Smoke-test the behavior suite before the full run; the same goes for the benchmark

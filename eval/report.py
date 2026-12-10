@@ -73,7 +73,8 @@ JUDGES = {"support_rate": "判官", "unsupported_answers": "判官", "uncited_ra
 CATEGORIES = {"fact": "单事实", "entity": "对象近况", "event": "事件经过", "period": "时段盘点", "none": "不可回答"}
 SUBTYPES = {"absent": "对象不在库", "out_of_range": "时段在范围外", "false_premise": "错误前提",
             "missing_detail": "报道没有的细节", "out_of_scope": "范围外请求", "corpus_stats": "语料统计"}
-CONFIG_LABELS = {"product": "产品配置", "no_rerank": "关闭重排", "no_semantic": "关闭语义路"}
+CONFIG_LABELS = {"product": "产品配置", "no_rerank": "关闭重排", "no_semantic": "关闭语义路",
+                 "raw_question": "中文原问题"}
 CHANNEL_LABELS = {"lexical": "词面", "semantic": "语义", "exact": "精确"}
 LEVEL_LABELS = {"appeared": "出现", "citable": "可引用", "read": "读到正文", "cited": "被引用", "correct": "写对"}
 FAILURE_LABELS = {
@@ -283,12 +284,13 @@ def _fixed_blocks(records: Sequence[dict], questions) -> list[str]:
                   - {r["qid"] for r in good if r["config"] == config})
         blocks += [f"#### {CONFIG_LABELS.get(config, config)}", _table(["指标", *ESTIMATE_HEADERS], rows),
                    f"失败的检索 {len(failed)} 条，未计入指标。"]
-    for config in ("no_rerank", "no_semantic"):
-        if config in per and "product" in per:
+    for config in configs:
+        if config != "product" and "product" in per:
+            label = CONFIG_LABELS.get(config, config)
             rows = [[_label(name), *_diff_cells(paired_difference(per["product"][name], per[config][name]),
                                                 name in PLAIN)] for name in per["product"]]
-            blocks += [f"#### {CONFIG_LABELS[config]}与产品配置的配对差值", _table(["指标", *DIFF_HEADERS], rows),
-                       f"差值为{CONFIG_LABELS[config]}减产品配置。"]
+            blocks += [f"#### {label}与产品配置的配对差值", _table(["指标", *DIFF_HEADERS], rows),
+                       f"差值为{label}减产品配置。"]
     product = [r for r in good if r["config"] == "product"]
     if product:
         counts = channel_breakdown(product, questions)

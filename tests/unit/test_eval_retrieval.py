@@ -131,6 +131,16 @@ def test_no_semantic_fails_the_query_embedding_only_during_run(fake, tmp_path):
     assert _wrapped_names() == fake.originals
 
 
+def test_raw_question_searches_with_the_question_and_keeps_the_other_arguments(fake, tmp_path):
+    questions = {"f2": {**SEARCH_QUESTIONS["f2"], "question": "英伟达最近怎么了"}}
+    out = tmp_path / "retrieval.jsonl"
+    run_reference_searches(questions, snapshot=SNAPSHOT, out_path=out, config="raw_question")
+    (call,) = fake.calls
+    assert (call["query"], call["sort"], call["days"], call["limit"]) == ("英伟达最近怎么了", "importance", 3, 20)
+    (record,) = read_jsonl(out)
+    assert (record["config"], record["args"]["query"], record["error"]) == ("raw_question", "英伟达最近怎么了", None)
+
+
 @pytest.mark.parametrize("config, change, error", [
     ("product", {"vec": None}, "embedding_failed"),
     ("no_rerank", {"vec": None}, "embedding_failed"),

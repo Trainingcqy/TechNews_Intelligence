@@ -106,7 +106,7 @@ class RetrievalRecord(TypedDict):
     """One reference search run directly through search_stories."""
 
     qid: str  # the benchmark question the search belongs to
-    config: str  # product | no_rerank | no_semantic
+    config: str  # product | no_rerank | no_semantic | raw_question
     args: dict[str, Any]  # query, sort, days, start_date, end_date
     stories: list[int]
     pool: list[PoolItem]

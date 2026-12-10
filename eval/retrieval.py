@@ -27,7 +27,7 @@ from eval.records import PoolItem, RetrievalRecord, SearchRecord, TurnRecord, ap
 from eval.snapshot import Snapshot
 from eval.stats import Metric
 
-CONFIGS = ("product", "no_rerank", "no_semantic")
+CONFIGS = ("product", "no_rerank", "no_semantic", "raw_question")
 SEARCH_LIMIT = 20
 RECORDED_ARGS = ("query", "sort", "days", "start_date", "end_date")
 
@@ -148,6 +148,9 @@ def run_reference_searches(questions: Mapping[str, Question], *, snapshot: Snaps
             search = question.get("search")
             if not search or (prefixes and not qid.startswith(prefixes)) or (qid, config) in done:
                 continue
+            if config == "raw_question":
+                # The question as the user asked it stands in for the query written for it.
+                search = {**search, "query": question["question"]}
             args = SearchNewsArgs(**search, limit=SEARCH_LIMIT)
             stories: list[int] = []
             started = time.perf_counter()

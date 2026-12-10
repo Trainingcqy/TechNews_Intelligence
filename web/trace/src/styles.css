@@ -481,7 +481,8 @@ select {
   background: var(--dot, var(--text-tertiary));
 }
 
-.status-answered {
+.status-answered,
+.status-ok {
   --dot: var(--status-success);
 }
 

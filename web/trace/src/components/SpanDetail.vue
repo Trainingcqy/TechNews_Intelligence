@@ -237,7 +237,9 @@ function filterText(input) {
         </div>
       </section>
       <details v-if="output.text" class="fold">
-        <summary><span class="fold-title">返回给取证模型的文本</span></summary>
+        <summary>
+          <span class="fold-title">{{ trace.run.channel === "mcp" ? "返回给客户端的文本" : "返回给取证模型的文本" }}</span>
+        </summary>
         <pre class="pre">{{ output.text }}</pre>
       </details>
     </template>

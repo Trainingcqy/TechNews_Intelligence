@@ -55,6 +55,7 @@ Tunable parameters are not in the template, and the defaults in code are the pro
 | `LANGSMITH_TRACING`, `LANGSMITH_API_KEY`, `LANGSMITH_PROJECT`, `LANGSMITH_ENDPOINT` | Off | LangSmith external observability, read by the `langsmith` library. |
 | `BOT_SESSION_MAX_CHATS`, `BOT_SESSION_TTL_SEC`, `BOT_RATE_TRACK_MAX_CHATS`, `BOT_RATE_WINDOW_SEC`, `BOT_RATE_LIMIT`, `BOT_AUTO_DELETE_SEC`, `BOT_SEND_RETRY_ATTEMPTS`, `BOT_SEND_RETRY_BASE_SEC` | See `app/bot.py` | Session cache, rate limiting, message auto-deletion, and send retries of the Telegram bot. |
 | `API_RATE_LIMIT`, `API_RATE_TRACK_MAX_IPS`, `APPROVE_LINK_TTL_SEC`, `SMTP_HOST`, `SMTP_PORT` | See `app/rate_limit.py`, `app/security.py`, `common/mail.py` | API rate limiting, approval link lifetime, and mail server. |
+| `MCP_RATE_LIMIT`, `MCP_DAILY_LIMIT`, `MCP_DAILY_LIMIT_TOTAL` | `30`, `300`, `2000` | Request limits of the MCP HTTP endpoint: per token per minute, per token per day, and across all tokens per day. |
 
 The environment variable for an `IngestConfig` field is `INGEST_` plus the field name in uppercase, and the backoff table is written as comma-separated minutes:
 
@@ -112,7 +113,7 @@ The scripts in `scripts/db/` run through docker compose and act on the compose s
 Entry points:
 
 ```bash
-uvicorn app.api:app --host 0.0.0.0 --port 8000         # Web API
+uvicorn app.api:app --host 0.0.0.0 --port 8000         # Web API, including the MCP HTTP endpoint /mcp
 uvicorn app.trace_api:app --host 0.0.0.0 --port 8010   # Trace Console backend
 python -m app.bot                                      # Telegram bot
 python -m app.cli                                      # Command-line chat
@@ -226,6 +227,22 @@ Two domains point to host ports through the Tunnel, and the API and Trace servic
 ### Trace Console
 
 Open `trace.trainingcqy.com`, or `http://localhost:8010` locally, in a browser and enter `TRACE_DASHBOARD_TOKEN`. For what the dashboard shows, see [Observability](ARCHITECTURE.md#observability).
+
+### MCP access
+
+The MCP server is deployed with the api service at `https://agentapi.trainingcqy.com/mcp`. The transport is Streamable HTTP, and no extra Tunnel setup is needed. A client sends the web access token in a request header; the token is requested by email in the web app.
+
+To add the server to Claude Code:
+
+```bash
+claude mcp add --transport http newsdb https://agentapi.trainingcqy.com/mcp --header "Authorization: Bearer <access token>"
+```
+
+Other clients are configured with the same address and header over Streamable HTTP. The server does not implement OAuth authorization, so only clients that can set a custom header can connect. For limits and responses, see [MCP server](ARCHITECTURE.md#mcp-server). The defaults of the limits are changed with the three environment variables under [Tunable parameters](#tunable-parameters); a variable reaches the container only after it is added to the `environment` of the api service in compose.
+
+For local use over stdio, the client's launch command is `python -m agent.mcp.stdio_server`, with the repository root as the working directory. The process reads the repository's `.env` and connects to the database directly.
+
+Tool calls made either way are written to traces and can be filtered by the MCP channel in Trace Console.
 
 ## Ingestion operations
 

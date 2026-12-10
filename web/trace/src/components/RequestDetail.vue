@@ -14,6 +14,7 @@ const run = computed(() => props.trace.run);
 const warnings = computed(() => warningsOf(props.trace));
 const output = computed(() => run.value.output || {});
 const answer = computed(() => output.value.answer || null);
+const caller = computed(() => output.value.caller || null);
 const route = computed(() => output.value.route || null);
 const citations = computed(() => output.value.citations || null);
 
@@ -86,10 +87,22 @@ function upgradeLabel(row) {
       <WarningList :items="warnings" :trace="trace" @select="emit('select', $event)" />
     </section>
 
-    <section class="block">
+    <section v-if="caller" class="block">
+      <h3>调用方</h3>
+      <dl class="kv">
+        <dt>传输方式</dt>
+        <dd>{{ caller.transport }}</dd>
+        <template v-if="caller.token_id != null">
+          <dt>令牌 ID</dt>
+          <dd>{{ caller.token_id }}</dd>
+        </template>
+      </dl>
+    </section>
+
+    <section v-if="answer" class="block">
       <h3>回答</h3>
-      <p class="answer">{{ answer?.text || "-" }}</p>
-      <details v-if="answer?.sources?.length" class="fold">
+      <p class="answer">{{ answer.text || "-" }}</p>
+      <details v-if="answer.sources?.length" class="fold">
         <summary>
           <span class="fold-title">来源</span>
           <span class="muted">{{ answer.sources.length }} 条</span>
@@ -136,10 +149,13 @@ function upgradeLabel(row) {
               <th>编号</th>
               <th>标题</th>
               <th>级别</th>
-              <th>登记于</th>
-              <th>升级</th>
-              <th>证据块</th>
-              <th>引用</th>
+              <!-- A tool call from an MCP client has no steps, evidence block or citations. -->
+              <template v-if="!caller">
+                <th>登记于</th>
+                <th>升级</th>
+                <th>证据块</th>
+                <th>引用</th>
+              </template>
             </tr>
           </thead>
           <tbody>
@@ -151,10 +167,12 @@ function upgradeLabel(row) {
                 <div v-if="row.told_on" class="muted small">{{ row.told_on }} 的回答中引用过</div>
               </td>
               <td>{{ LEVEL[row.level] || row.level }}</td>
-              <td>{{ location(row.registered) }}</td>
-              <td>{{ upgradeLabel(row) }}</td>
-              <td>{{ bodyLabel(row) }}</td>
-              <td class="mono">{{ row.cited ? `[${row.cited}]` : "" }}</td>
+              <template v-if="!caller">
+                <td>{{ location(row.registered) }}</td>
+                <td>{{ upgradeLabel(row) }}</td>
+                <td>{{ bodyLabel(row) }}</td>
+                <td class="mono">{{ row.cited ? `[${row.cited}]` : "" }}</td>
+              </template>
             </tr>
           </tbody>
         </table>

@@ -245,7 +245,7 @@ onMounted(() => {
             <span class="status" :class="`status-${trace.run.status}`">{{ STATUS[trace.run.status] || trace.run.status }}</span>
             <span>{{ formatTime(trace.run.started_at) }}</span>
             <span>{{ formatMs(trace.run.latency_ms) }}</span>
-            <span>{{ stepCount }} 步</span>
+            <span v-if="trace.run.channel !== 'mcp'">{{ stepCount }} 步</span>
             <span>{{ CHANNEL[trace.run.channel] || trace.run.channel }}</span>
             <button v-if="trace.run.thread_id" v-tip="'查看同一会话的各轮'" type="button" class="chip-btn" @click="openThread">
               会话 {{ shortId(trace.run.thread_id) }}

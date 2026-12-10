@@ -78,16 +78,20 @@ CREATE TABLE IF NOT EXISTS public.agent_runs (
     token_usage JSONB,
     warnings TEXT[] NOT NULL DEFAULT '{}',
     output JSONB NOT NULL DEFAULT '{}'::jsonb,
-    CONSTRAINT chk_agent_runs_channel CHECK (channel IN ('web', 'telegram', 'cli', 'eval')),
+    CONSTRAINT chk_agent_runs_channel CHECK (channel IN ('web', 'telegram', 'cli', 'eval', 'mcp')),
     CONSTRAINT chk_agent_runs_status CHECK (status IN (
-        'running', 'answered', 'insufficient', 'direct', 'not_found', 'blocked', 'error', 'stopped'
+        'running', 'answered', 'insufficient', 'direct', 'not_found', 'blocked', 'error', 'stopped', 'ok'
     ))
 );
 
--- CREATE TABLE IF NOT EXISTS leaves an existing table as it is, so the status check is (re)created here.
+-- CREATE TABLE IF NOT EXISTS leaves an existing table as it is, so the channel and status checks are (re)created here.
+ALTER TABLE public.agent_runs DROP CONSTRAINT IF EXISTS chk_agent_runs_channel;
+ALTER TABLE public.agent_runs ADD CONSTRAINT chk_agent_runs_channel CHECK (channel IN (
+    'web', 'telegram', 'cli', 'eval', 'mcp'
+));
 ALTER TABLE public.agent_runs DROP CONSTRAINT IF EXISTS chk_agent_runs_status;
 ALTER TABLE public.agent_runs ADD CONSTRAINT chk_agent_runs_status CHECK (status IN (
-    'running', 'answered', 'insufficient', 'direct', 'not_found', 'blocked', 'error', 'stopped'
+    'running', 'answered', 'insufficient', 'direct', 'not_found', 'blocked', 'error', 'stopped', 'ok'
 ));
 
 CREATE TABLE IF NOT EXISTS public.agent_trace_spans (

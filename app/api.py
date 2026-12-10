@@ -25,7 +25,7 @@ from app.schemas import (
     FollowRequest,
     QuotaResponse,
 )
-from app import access_token_service, chat_service
+from app import access_token_service, chat_service, mcp_http
 from common.db import close_db_pool, init_db_pool
 
 logging.basicConfig(
@@ -40,7 +40,8 @@ async def lifespan(_: FastAPI):
     init_db_pool()
     logger.info("数据库连接池已初始化")
     try:
-        yield
+        async with mcp_endpoint.run():
+            yield
     finally:
         close_db_pool()
         logger.info("数据库连接池已关闭")
@@ -54,6 +55,9 @@ app.add_middleware(
     allow_methods=["POST", "GET", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
+
+mcp_endpoint = mcp_http.McpEndpoint()
+app.add_route("/mcp", mcp_endpoint)
 
 _bearer_scheme = HTTPBearer()
 

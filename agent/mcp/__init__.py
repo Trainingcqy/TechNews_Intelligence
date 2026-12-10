@@ -1,5 +1,5 @@
-"""MCP adapter package (in-process baseline implementation)."""
+"""MCP entry point: the NewsDB tools and corpus overview served through the MCP SDK."""
 
-from .server import InProcessMCPServer, build_newsdb_server
+from .server import build_newsdb_server, call_tool
 
-__all__ = ["InProcessMCPServer", "build_newsdb_server"]
+__all__ = ["build_newsdb_server", "call_tool"]

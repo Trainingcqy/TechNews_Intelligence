@@ -301,7 +301,7 @@ When the history has more turns than are brought in, the gather system prompt st
 
 ## Entry points
 
-The web app, the Telegram bot, and the CLI call the agent through `agent.run_turn`. The channel layer handles authentication, quotas, persistence, and rendering, and does not parse answer text. The MCP entry point exposes tools directly.
+The web app, the Telegram bot, and the CLI call the agent through `agent.run_turn`. The channel layer handles authentication, quotas, persistence, and rendering, and does not parse answer text. The MCP entry point does not go through the agent and offers the three tools for searching, browsing, and reading directly to external clients.
 
 | Entry point | Implementation | Notes |
 | --- | --- | --- |
@@ -309,17 +309,28 @@ The web app, the Telegram bot, and the CLI call the agent through `agent.run_tur
 | Trace Console | `app/trace_api.py`, `web/trace/` | Tracing dashboard accessed with an admin token |
 | Telegram bot | `app/bot.py` | Keeps sessions in process memory by chat ID; `/follow`, `/unfollow`, and `/follows` manage follows |
 | CLI | `app/cli.py` | Local command line that keeps the conversation history in process |
-| MCP | `agent/mcp/stdio_server.py` | stdio server that exposes three tools and the resource `news://corpus` |
+| MCP | `agent/mcp/`, `app/mcp_http.py` | Server built on the official MCP Python SDK that offers three tools and the resource `news://corpus` over stdio or Streamable HTTP |
 
 - `/chat` returns synchronously. `/chat-stream` pushes `start`, progress lines as `progress`, and the final `final` over SSE, or `error` on failure. `/chat-stream/{request_id}/stop` stops the token's streaming request in progress.
 - `/threads` lists conversations, and `/history/{thread_id}` reads or deletes a conversation, keeping its traces on deletion; `/follows` manages follows. When the web app edits the last question, the request carries `replace_last` and replaces the last turn of the conversation.
-- MCP creates a new registry for each call, so evidence IDs are valid only within one call's return value. Returns therefore include evidence URLs, and `read_articles` reads by `urls`.
 
 The web app reserves one unit of quota before a turn starts. Only `answered` is charged, and the other statuses refund it. For streaming requests, the worker thread running the turn settles the quota, also when the page disconnects, and a page that disconnects before receiving `final` is treated as a stop. Turns with status `error` or `stopped` are not written to the conversation history. Follows are added and removed only through the web `/follows` endpoint, the follow list in the web sidebar, and the Telegram commands.
 
+### MCP server
+
+The server is defined on the SDK's low-level `Server`, and the stdio and HTTP transports share one definition and one call path.
+
+- It offers three tools, `search_news`, `browse_news`, and `read_articles`, whose names, descriptions, and argument schemas come from the agent's tool registry. `check_follows` and `read_history` depend on a signed-in user and are not offered; a call to them is rejected as an unknown tool. The resource `news://corpus` gives an overview of the news database.
+- Each call creates a new registry, so evidence IDs are valid only within one call's return value. Returns therefore include evidence URLs, and `read_articles` reads by `urls`. The returned text is the same as what the gather model gets, and the structured content adds the status and the evidence rows.
+- The stdio entry point `python -m agent.mcp.stdio_server` is used on a machine that can reach the database.
+- Streamable HTTP is served at `/mcp` of the Web API. It is stateless: each request is answered independently and no session is kept. Only POST is accepted, and other methods get 405.
+- HTTP requests are made with a web access token in the header `Authorization: Bearer <token>`; a missing or invalid token gets 401. Every token in the table is accepted, and MCP calls do not use the chat quota. The OAuth authorization flow of the MCP specification is not implemented, so a client must be able to set a custom header.
+- Limits count HTTP requests, including handshakes and tool listings: 30 per minute and 300 per day for each token, and 2000 per day across all tokens; a request over a limit gets 429. The counts are kept in process memory, restart each calendar day in `Asia/Shanghai`, and are cleared when the process restarts.
+- Tool runs are blocking database and HTTP calls and run in worker threads. At most 8 calls run at once and the rest queue: the database connection pool raises an error when it has no free connection, so this leaves connections for chat requests.
+
 ## Observability
 
-A trace records the execution of one `run_turn` in three PostgreSQL tables. The code is in `agent/trace.py` and `agent/trace_store.py`.
+A trace records the execution of one `run_turn` or one MCP tool call in three PostgreSQL tables. The code is in `agent/trace.py` and `agent/trace_store.py`.
 
 | Table | Contents |
 | --- | --- |
@@ -334,7 +345,7 @@ Spans follow the semantic units of a turn, with the request row at the root of t
 | `context` | Context preparation: time zone, turns brought in, and evidence registered from earlier sources |
 | `step` | One gather step: a gather model call with the tool runs and evidence registration it triggers; records how each call was handled and why it was rejected, and the text the model wrote when it ended gathering or was returned |
 | `llm` | One model call, named `gather` or `final`; records the model, finish reason, and tokens |
-| `tool` | One tool run, named after the tool; records the arguments, the result, and the text returned to the gather model |
+| `tool` | One tool run, named after the tool; records the arguments, the result, and the text returned to the gather model or the MCP client |
 | `search` | The search for one follow within `check_follows`; records the query, time window, and stories found |
 | `embedding`, `retrieval`, `rerank` | Embedding, recall, and reranking inside `search_news` and follow searches; recall and reranking record candidate article IDs and scores |
 
@@ -344,9 +355,10 @@ Spans follow the semantic units of a turn, with the request row at the root of t
 - Tokens follow the OpenTelemetry GenAI semantic conventions with five values: input including cache hits, output including reasoning, and the counts of cache hits, reasoning, and total. The request level sums them by model.
 - Degradations are recorded as warnings and summarized on the request row. Examples are reaching the step limit, rejected calls, returned text written after tool calls, rerank fallback, a missing query embedding, an evidence block over its character budget, and content removed by citation checking.
 - A request row with status `running` is written when the request starts. At the end, one transaction completes the row and writes the spans and the model inputs and outputs. Write failures are only logged, and spans still open at the end are recorded as `aborted`. Content in model inputs and outputs that looks like a credential is replaced by regular expression.
-- MCP tool calls do not go through `run_turn` and are not traced, and neither is the model call that generates the query when a follow is added.
+- Each MCP tool call writes one request row, including calls that are rejected. The channel is `mcp`, the question field holds the tool name and arguments, the status is `ok` or `error`, and the output records the caller's transport and token ID and the evidence registered by the call. Under the row are one `tool` span and the spans inside retrieval; a call rejected before it runs has no span. Tool listings and resource reads are not recorded.
+- The model call that generates the query when a follow is added is not traced.
 
-Trace Console reads these three tables. The left pane is the request list, which can be filtered by status and channel and searched; evaluation requests are hidden by default. The middle pane is the span tree and timeline. The right pane shows the details of the selected row, including where each warning occurred and what it means, the evidence table, and the complete model inputs and outputs. The gather model call that ends gathering gets its own row in place of its step, labeled as the end of gathering or as a direct reply, and does not count as a step. Clicking a conversation lists its turns in order. `eval/trace_query.py --node-stats --since YYYY-MM-DD` reports the median latency and tokens by span type and name, and the gain from parallel execution.
+Trace Console reads these three tables. The left pane is the request list, which can be filtered by status and channel and searched; evaluation requests are hidden by default. The middle pane is the span tree and timeline. The right pane shows the details of the selected row, including where each warning occurred and what it means, the evidence table, and the complete model inputs and outputs. The gather model call that ends gathering gets its own row in place of its step, labeled as the end of gathering or as a direct reply, and does not count as a step. Clicking a conversation lists its turns in order. MCP calls are listed together with chat requests and can be filtered by channel, and their details show the caller and the registered evidence. `eval/trace_query.py --node-stats --since YYYY-MM-DD` reports the median latency and tokens by span type and name, and the gain from parallel execution.
 
 LangSmith is optional external observability, enabled by the `LANGSMITH_*` and `LANGCHAIN_*` environment variables and independent of the in-house tracing.
 

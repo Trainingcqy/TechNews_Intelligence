@@ -1,17 +1,20 @@
-"""MCP server tool calls, and the corpus overview it serves as a resource."""
+"""MCP server tool calls, their request traces, and the corpus overview it serves as a resource."""
 
 from __future__ import annotations
 
+import asyncio
 import time
 from dataclasses import replace
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 import pytest
+from mcp.client import Client
 
 from agent import trace_store
 from agent.config import using_zone
-from agent.mcp.server import build_newsdb_server
+from agent.mcp import server as mcp_server
+from agent.mcp.server import build_newsdb_server, call_tool
 from agent.retrieval import corpus
 from agent.retrieval.search import SearchResult
 from agent.tools import read, registry
@@ -27,6 +30,14 @@ ARTICLE = Article(
 )
 SECOND = replace(ARTICLE, article_id=31, url="https://www.theverge.com/genie-4", title="Genie 4 hands-on",
                  publisher="The Verge")
+
+
+@pytest.fixture(autouse=True)
+def persisted(monkeypatch):
+    traces = []
+    monkeypatch.setattr(trace_store, "insert_running", lambda trace: None)
+    monkeypatch.setattr(trace_store, "persist", traces.append)
+    return traces
 
 
 @pytest.fixture()
@@ -76,7 +87,7 @@ def test_corpus_roles_name_other_publishers_only_when_there_are_some(monkeypatch
 
 
 def test_call_tool_reads_library_url_without_user_provided_check(fake_db):
-    result = build_newsdb_server().call_tool("read_articles", {"urls": ["https://techcrunch.com/genie-4"]})
+    result = call_tool("read_articles", {"urls": ["https://techcrunch.com/genie-4"]})
     assert result == {
         "status": "ok",
         "text": ('read_articles results:\n[E1] "Genie 4 adds audio" TechCrunch · 2026-11-12 | 4 characters in full; '
@@ -98,7 +109,7 @@ def test_call_tool_search_and_browse_list_every_registered_evidence(monkeypatch,
     hit = StoryHit(lead=ARTICLE, stats=stats, related=(related,), match_score=None)
     monkeypatch.setattr(registry, f"run_{tool}", lambda args: SearchResult(hits=[hit], weak_match=False))
 
-    result = build_newsdb_server().call_tool(tool, args)
+    result = call_tool(tool, args)
 
     assert result["status"] == "ok"
     assert result["text"].startswith(header + ": 1 story\n[E1] Genie 4 adds audio")
@@ -107,25 +118,83 @@ def test_call_tool_search_and_browse_list_every_registered_evidence(monkeypatch,
 
 
 def test_call_tool_errors_have_status_error(fake_db):
-    server = build_newsdb_server()
-    assert server.call_tool("read_articles", {"urls": ["https://example.com/other"]}) == {
+    assert call_tool("read_articles", {"urls": ["https://example.com/other"]}) == {
         "status": "error",
         "text": "read_articles results:\n[https://example.com/other] read failed: the link is not in the news database.",
         "evidence": [],
     }
-    assert server.call_tool("read_articles", {})["status"] == "error"
-    unknown = server.call_tool("compare_sources", {})
+    assert call_tool("read_articles", {})["status"] == "error"
+    unknown = call_tool("compare_sources", {})
     assert (unknown["status"], unknown["text"], unknown["evidence"]) == (
-        "error",
-        "Unknown tool: compare_sources. "
-        "Available tools: search_news, browse_news, read_articles, read_history, check_follows, reply_to_user.", [])
+        "error", "Unknown tool: compare_sources. Available tools: search_news, browse_news, read_articles.", [])
 
 
 def test_each_call_starts_a_new_registry(fake_db):
-    server = build_newsdb_server()
-    first = server.call_tool("read_articles", {"urls": [ARTICLE.url]})
-    second = server.call_tool("read_articles", {"urls": [SECOND.url]})
+    first = call_tool("read_articles", {"urls": [ARTICLE.url]})
+    second = call_tool("read_articles", {"urls": [SECOND.url]})
     assert [row["eid"] for row in first["evidence"]] == ["E1"]
     assert [row["eid"] for row in second["evidence"]] == ["E1"]
-    again = server.call_tool("read_articles", {"urls": [ARTICLE.url]})
+    again = call_tool("read_articles", {"urls": [ARTICLE.url]})
     assert again["status"] == "ok"
+
+
+@pytest.mark.parametrize("tool", ["check_follows", "read_history"])
+def test_tools_not_offered_are_rejected_without_running(monkeypatch, persisted, tool):
+    def prepare(*args, **kwargs):
+        raise AssertionError("prepare_call must not be reached")
+
+    monkeypatch.setattr(mcp_server, "prepare_call", prepare)
+    result = call_tool(tool, {})
+    assert (result["status"], result["text"]) == (
+        "error", f"Unknown tool: {tool}. Available tools: search_news, browse_news, read_articles.")
+    assert (persisted[0].status, persisted[0].error_code) == ("error", "unknown_tool")
+
+
+def test_each_call_writes_an_mcp_request_trace(fake_db, persisted):
+    result = call_tool("read_articles", {"urls": ["https://techcrunch.com/genie-4"]})
+    call_tool("read_articles", {})
+
+    ok, failed = persisted
+    assert (ok.channel, ok.question, ok.status) == (
+        "mcp", 'read_articles {"urls":["https://techcrunch.com/genie-4"]}', "ok")
+    assert ok.output == {
+        "caller": {"transport": "stdio", "token_id": None},
+        "evidence": [{"eid": "E1", "level": "fulltext", "article_id": 30, "story_id": 5}],
+    }
+    assert [(span.kind, span.name, span.output["text"]) for span in ok.spans] == [
+        ("tool", "read_articles", result["text"])]
+    assert (failed.status, failed.error_code) == ("error", "invalid_args")
+
+
+def test_an_unexpected_failure_ends_the_trace_as_an_error(fake_db, persisted, monkeypatch):
+    def broken(*args, **kwargs):
+        raise RuntimeError("render failed")
+
+    monkeypatch.setattr(mcp_server, "commit_call", broken)
+    result = call_tool("read_articles", {"urls": [ARTICLE.url]})
+    assert (result["status"], result["text"]) == ("error", "Tool failed: RuntimeError")
+    (trace,) = persisted
+    assert (trace.status, trace.error_code) == ("error", "runtime_runtimeerror")
+
+
+def test_tools_and_corpus_are_served_over_the_protocol(fake_db, monkeypatch):
+    day = datetime(2026, 11, 20, tzinfo=timezone.utc)
+    monkeypatch.setattr(corpus, "_cache", (time.monotonic(), ([("media", 3, day, day)], [])))
+
+    async def session():
+        async with Client(build_newsdb_server(), mode="legacy") as client:
+            listed = await client.list_tools()
+            called = await client.call_tool("read_articles", {"urls": ["https://example.com/other"]})
+            overview = await client.read_resource("news://corpus")
+        return listed, called, overview
+
+    listed, called, overview = asyncio.run(session())
+
+    specs = {spec.name: spec for spec in registry.TOOLS}
+    assert [(tool.name, tool.description, tool.input_schema) for tool in listed.tools] == [
+        (name, specs[name].description, specs[name].args_model.model_json_schema())
+        for name in ("search_news", "browse_news", "read_articles")]
+    expected = call_tool("read_articles", {"urls": ["https://example.com/other"]})
+    assert ([block.text for block in called.content], called.structured_content, called.is_error) == (
+        [expected["text"]], expected, True)
+    assert [content.text for content in overview.contents] == [corpus.corpus_info()]

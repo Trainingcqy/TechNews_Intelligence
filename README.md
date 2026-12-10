@@ -21,8 +21,8 @@ TechNews Intelligence is a question answering system for technology news. It con
 - **Retrieval**: Full-text, pgvector, and exact-match recall run in PostgreSQL. The results are fused with RRF, reranked with Jina, and returned as stories.
 - **Agent**: LangGraph orchestrates two models: the gather model calls tools to find reports, and the synthesis model answers from the reports found. An answer without a valid citation is never sent.
 - **Memory**: Follows decide what to search, and earlier answers decide from which day to search and which reports have already been covered. Neither is used as evidence.
-- **Entry points**: The web app, a Telegram bot, the command line, and an MCP stdio server that offers three tools.
-- **Observability**: The execution of each turn and the complete model inputs and outputs are written to the database and viewed in Trace Console.
+- **Entry points**: The web app, a Telegram bot, the command line, and an MCP server. The MCP server offers three tools for searching, browsing, and reading, used locally over stdio or remotely over Streamable HTTP with an access token.
+- **Observability**: The execution of each turn and each MCP tool call is written to the database, with the complete model inputs and outputs for turns, and viewed in Trace Console.
 - **Evaluation**: A behavior regression suite, a benchmark, and a retrieval evaluation run on snapshot databases, and the judge is calibrated; see [Evaluation](docs/EVALUATION.md).
 
 ## Quick start

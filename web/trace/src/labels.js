@@ -6,10 +6,11 @@ export const STATUS = {
   blocked: "已拦截",
   error: "出错",
   stopped: "已停止",
-  running: "未完成"
+  running: "未完成",
+  ok: "调用成功"
 };
 
-export const CHANNEL = { web: "Web", telegram: "Telegram", cli: "CLI", eval: "评测" };
+export const CHANNEL = { web: "Web", telegram: "Telegram", cli: "CLI", mcp: "MCP", eval: "评测" };
 
 export const WARNING = {
   step_budget_exhausted: "达到步数上限",

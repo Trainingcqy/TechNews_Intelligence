@@ -1,6 +1,6 @@
-"""Request trace of one run_turn: spans, warnings, token usage and full model I/O.
+"""Request trace of one run_turn or one MCP tool call: spans, warnings, token usage and full model I/O.
 
-Spans follow the turn's semantic units: context, step, model call, tool call and the retrieval stages.
+Spans follow the request's semantic units: context, step, model call, tool call and the retrieval stages.
 The code that produces a span fills its input and output; this module knows nothing about evidence or tools.
 """
 
@@ -318,7 +318,7 @@ def _insert_running(trace: RequestTrace) -> None:
     try:
         trace_store.insert_running(trace)
     except Exception:  # noqa: BLE001
-        # Tracing must never fail a turn; the final write inserts the row if this one did not.
+        # Tracing must never fail a request; the final write inserts the row if this one did not.
         logger.warning("trace insert failed: request_id=%s", trace.request_id, exc_info=True)
 
 

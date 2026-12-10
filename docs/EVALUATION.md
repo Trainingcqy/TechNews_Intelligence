@@ -21,7 +21,7 @@ Snapshot `eval_20261201_2`, model under test `deepseek-flash`. The baseline is t
 | Can relevant reports be retrieved | Fixed-query Recall@8 92.4%, and 81.5% when the query is replaced by the original Chinese question; end-to-end retrieval recall 97.1%, baseline 97.8% and 97.5% |
 | Can the judge be trusted | Perturbation detection 100%, re-judging agreement 99.0%. Kappa against blind human labels and Fact_CLS is -0.10 and 0.557, below 0.6, and the disagreement lies in the criteria: of the 40 blind-labeled statements the judge flagged, review confirmed a discrepancy in 38, and the 40 it judged supported had no misses |
 | Synthesis stage on external questions | RGB accuracy with an answer-bearing document: English 99.7%, Chinese 98.3%, baseline 99.3% and 98.0%; refusal rate without one: 83.0% and 93.3%, baseline 80.3% and 91.6% |
-| Does the evaluation detect defects | For 5 of 6 injected defects, the interval of the difference excludes 0 |
+| Does the evaluation detect defects | For 5 of 7 injected defects, the interval of the difference excludes 0; for the other 2, the change concentrates in a few questions, the interval contains 0, and the matching counts change |
 
 ## Principles
 
@@ -62,7 +62,7 @@ Runner rules:
 | Judge calibration | Perturbation, re-judging, blind human labeling, and review on one benchmark run | Whether the judge's support check can be trusted | Code and humans |
 | External human-labeled set | English-to-Chinese part of Fact_CLS, 2,216 sentences | Whether the judge agrees with external human labels | Code |
 | External questions | Revised RGB, 300 questions each in Chinese and English, two settings | Accuracy and refusal rate of the synthesis stage on external questions | Code, with the judge for what rules cannot decide |
-| Defect injection | 6 defects | Whether each number detects its defect | Paired comparison with the baseline |
+| Defect injection | 7 defects | Whether each number detects its defect | Paired comparison with a run without the defect |
 
 ### Behavior regression suite
 
@@ -195,8 +195,8 @@ The two settings are reported as a pair, so refusing everything cannot score hig
 
 Snapshot `eval_20261201_2`, taken at 2026-12-01 15:54 UTC, has 1,205 searchable articles with event times from 2026-11-21, all English reports. The gather and synthesis models under test are both `deepseek-flash`.
 
-- **Baseline**: The version before the fixes for the [issues found by the evaluation](#issues-found-by-the-evaluation). The behavior regression suite and the benchmark each ran twice, and the difference between the two runs is the noise floor; RGB ran once. Judge calibration and defect injection were both done on this version.
-- **Current version**: The behavior regression suite, the benchmark, the retrieval evaluation, and RGB were all rerun, once each.
+- **Baseline**: The version before the fixes for the [issues found by the evaluation](#issues-found-by-the-evaluation). The behavior regression suite and the benchmark each ran twice, and the difference between the two runs is the noise floor; RGB ran once. Judge calibration and 6 of the defect injections were done on this version.
+- **Current version**: The behavior regression suite, the benchmark, the retrieval evaluation, and RGB were all rerun, once each. The defect `no_thread_sources` was injected on this version.
 
 ### Behavior regression suite
 
@@ -328,12 +328,15 @@ Only the English refusal rate has a difference interval that excludes 0. The bas
 | `no_window` | The time window is fixed at the last 365 days | Period roundup | In-window source rate | 98.4% down to 84.3%, difference -17.4, interval -31.0 to -5.3 |
 | `no_direct_reply` | Removes the direct-reply section of the gather prompt | Behavior groups A, B, and C | Group C pass rate | 3 of the 9 group C scenarios pass, against 37 / 45 and 40 / 45 in the two baselines, and groups A and B are unchanged; the pass rate difference over the three groups is -21.0, interval -39.0 to -4.8 |
 | `reverse_rerank` | Reverses the rerank order | Retrieval evaluation | MRR and Recall@8 drop, and candidate pool recall stays unchanged | MRR from 0.955 down to 0.045, difference -0.910, interval -0.972 to -0.833; Recall@8 for single fact and entity update from 93.5% down to 37.7%; candidate pool recall unchanged |
+| `no_thread_sources` | The thread context does not register the sources of the previous answer as evidence for the current turn | Behavior group H | Pass counts of H4, shortening, and H5, translating | Both scenarios drop from 5 / 5 to 0 / 5, and the other 6 scenarios change by at most 1 run; the group H pass rate drops from 92.5% to 67.5%, difference -25.0, interval -60.0 to 2.5 |
 
-Defect injection runs only the affected questions, once each, paired with the first baseline on the same questions. Except for `no_grounding`, the difference intervals of all five defects exclude 0.
+Defect injection runs only the affected questions. The first 6 defects run each question once, paired with the first baseline on the same questions; `no_thread_sources` runs each scenario 5 times, paired with the current version. The difference intervals of `no_grounding` and `no_thread_sources` contain 0, and those of the other five exclude 0.
 
 The misanswer rate difference for `no_grounding` is +12.2 percentage points, interval -1.1 to 26.7, which contains 0: the change concentrates in the entity-not-in-the-database subtype, with 4 misanswers in 5 runs, and that subtype reports only counts without an interval. The defect does not change the statement support rate, because the Task section of the synthesis prompt also states that the reports are the only source of facts. The change is on questions about entities not in the database, where the answer lists unrelated reports with citations. The statement support rate is tested by `own_knowledge`.
 
 `no_direct_reply` changes only group C: direct replies such as greetings and clarifications are also supported by other parts of the prompt and by the tool description of `reply_to_user`.
+
+The change under `no_thread_sources` concentrates in scenarios H4 and H5, which fail all 10 runs: the gather model writes only DONE as the prompt instructs, and with no citable evidence from the previous turn, routing sends the fixed greeting with status `direct`. Only 2 of the 8 scenarios change, so the interval from resampling scenarios contains 0. H3, which asks about the second point of the previous answer, passes all 5 runs: with no registered evidence to read, the gather model searches again and then reads. This defect tests whether the assertions of group H detect a broken registration step, and does not measure the benefit of registering the previous turn's sources.
 
 ### Issues found by the evaluation
 
@@ -372,6 +375,7 @@ The baseline column sums the two runs, 10 per behavior scenario; the current ver
 - RGB document dates are placeholders. Negative documents only guarantee that the wording of the reference answer does not appear, and some contain the answer in another form.
 - The numbers in the RGB paper come from the data before revision and from 2023 models, and cannot be compared cell by cell with those here.
 - The pass rates of behavior groups A and B are not validated by defect injection: none of the defects tried changes these two groups.
+- When the registration of the previous turn's sources is broken, only the shortening and translating scenarios of group H fail; the scenario that follows up on the content of the previous answer still passes, because the gather model searches again.
 
 ## Commands
 

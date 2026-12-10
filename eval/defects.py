@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from datetime import timedelta
 
+from agent import context as thread_context
 from agent import prompts
 from agent.retrieval import search as retrieval_search
 from agent.tools import search as tool_search
@@ -90,6 +91,12 @@ def _reverse_rerank() -> list[tuple[object, str, object]]:
     return [(retrieval_search, "rerank_candidates", reversed_order)]
 
 
+def _no_thread_sources() -> list[tuple[object, str, object]]:
+    """The thread context registers none of the sources of the latest answer, so a follow-up has no earlier evidence
+    to read or cite, and the citation marks of the history are dropped as those of unregistered sources."""
+    return [(thread_context, "_register", lambda keys, registry: None)]
+
+
 DEFECTS: dict[str, Callable[[], list[tuple[object, str, object]]]] = {
     "no_grounding": _no_grounding,
     "own_knowledge": _own_knowledge,
@@ -97,6 +104,7 @@ DEFECTS: dict[str, Callable[[], list[tuple[object, str, object]]]] = {
     "one_story": _one_story,
     "no_window": _no_window,
     "reverse_rerank": _reverse_rerank,
+    "no_thread_sources": _no_thread_sources,
 }
 
 

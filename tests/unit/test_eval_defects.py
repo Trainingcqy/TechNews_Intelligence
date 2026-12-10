@@ -1,13 +1,18 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 
+from agent import context as thread_context
 from agent import prompts
+from agent.config import AgentConfig
+from agent.evidence import EvidenceRegistry
 from agent.retrieval import search as retrieval_search
 from agent.retrieval.search import SearchResult
 from agent.tools import search as tool_search
+from agent.types import Article
 from eval import defects
 
 NOW = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
@@ -70,6 +75,29 @@ def test_search_defects_change_the_result_and_are_undone_after_an_exception(monk
     assert len(tool_search.search_stories(query="q").hits) == 3
     assert retrieval_search.rerank_candidates("q", []) == [1, 2, 3]
     assert retrieval_search.time_window is window
+
+
+def test_no_thread_sources_registers_nothing_and_drops_the_history_citations(monkeypatch):
+    article = Article(
+        article_id=1, url="https://a.com/new", title="t", title_zh="", summary="", topics=(), kind=None,
+        publisher="TechCrunch", publisher_kind="media", lang="en", published_at=NOW, first_seen_at=NOW,
+        body_level="full", story_id=1,
+    )
+    cursor = SimpleNamespace(close=lambda: None)
+    monkeypatch.setattr(thread_context, "get_conn", lambda: SimpleNamespace(cursor=lambda: cursor))
+    monkeypatch.setattr(thread_context, "put_conn", lambda conn: None)
+    monkeypatch.setattr(thread_context, "fetch_articles_by_url_keys", lambda cur, keys: [article])
+    history = [{"role": "user", "parts": [{"text": "q"}]},
+               {"role": "model", "parts": [{"text": "a[1]"}], "citation_urls": [article.url]}]
+
+    def answer_and_evidence() -> tuple[str, int]:
+        registry = EvidenceRegistry()
+        ctx = thread_context.build_context(history, registry, AgentConfig())
+        return ctx.messages[-1].content, len(registry.items())
+
+    with defects.injected("no_thread_sources"):
+        assert answer_and_evidence() == ("a", 0)
+    assert answer_and_evidence() == ("a[E1]", 1)
 
 
 def test_an_unknown_defect_is_rejected_and_none_changes_nothing():

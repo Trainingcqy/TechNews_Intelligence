@@ -1,15 +1,14 @@
 <div align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/title-dark.svg">
-    <img src="docs/title-light.svg" alt="TechNews Intelligence" width="600">
+    <img src="docs/title-light.svg" alt="TechNews Intelligence" width="450">
   </picture>
   <br>
-  <p>
-    <a href="https://agent.trainingcqy.com"><strong>Live demo</strong></a>
-  </p>
 </div>
 
-TechNews Intelligence is a question answering system for technology news. It continuously collects English technology news, and when a user asks a question, an agent searches the reports in its database and answers from them. You can ask about a company's recent activity, how an event unfolded, the main news of a day or a field, or new developments on the subjects you follow. Answers cite their sources by number, and code verifies the citations.
+<br>
+
+TechNews Intelligence is a question answering system for technology news. It continuously collects English technology news, and when a user asks a question, an agent searches the reports in its database and answers from them. You can ask about a company's recent activity, how an event unfolded, the main news of a day or a field, or new developments on the subjects you follow. Answers cite their sources by number, and code verifies the citations.[Try it](https://agent.trainingcqy.com)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/architecture-dark.svg">

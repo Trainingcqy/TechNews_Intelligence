@@ -115,16 +115,24 @@ def maybe_send_quota_exhausted_notifications(token_info: dict, reservation: dict
     row = None
     try:
         cur = conn.cursor()
+        # The row lock lets one request claim the notification: a concurrent one waits here and then reads
+        # notified = TRUE, so the mails go out once.
         cur.execute(
-            """
-            UPDATE access_tokens
-            SET status = CASE WHEN tier >= %s THEN 'capped' ELSE 'pending' END
-            WHERE id = %s AND used >= quota
-            RETURNING email, tier, quota, notified
-            """,
-            (TOP_TIER, token_info["id"]),
+            "SELECT notified FROM access_tokens WHERE id = %s AND used >= quota FOR UPDATE",
+            (token_info["id"],),
         )
-        row = cur.fetchone()
+        claimed = cur.fetchone()
+        if claimed is not None:
+            cur.execute(
+                """
+                UPDATE access_tokens
+                SET status = CASE WHEN tier >= %s THEN 'capped' ELSE 'pending' END, notified = TRUE
+                WHERE id = %s
+                RETURNING email, tier, quota
+                """,
+                (TOP_TIER, token_info["id"]),
+            )
+            row = (*cur.fetchone(), bool(claimed[0]))
         conn.commit()
         cur.close()
     except Exception as e:
@@ -144,10 +152,20 @@ def maybe_send_quota_exhausted_notifications(token_info: dict, reservation: dict
     if already_notified:
         return
 
+    sent = False
+    try:
+        sent = _send_exhausted_notifications(token_info["id"], email, tier, quota)
+    finally:
+        if not sent:
+            _release_notification(token_info["id"], tier)
+
+
+def _send_exhausted_notifications(record_id: int, email: str, tier: int, quota: int) -> bool:
+    """False when the admin was not reached, so that a later request tries again."""
     admin_email = ADMIN_EMAIL.strip()
     if not admin_email:
         logger.error("ADMIN_EMAIL is empty; quota notification remains pending: %s", email)
-        return
+        return False
 
     if tier >= TOP_TIER:
         capped_sent = send_quota_capped_to_admin(admin_email, email, quota)
@@ -157,49 +175,45 @@ def maybe_send_quota_exhausted_notifications(token_info: dict, reservation: dict
                 admin_email,
                 email,
             )
-            return
-        mark_quota_exhausted_notified(token_info["id"])
+            return False
         logger.info("quota capped notice sent: admin=%s user=%s", admin_email, email)
-        return
+        return True
 
-    approve_url = security.build_signed_approve_url(token_info["id"], tier)
+    approve_url = security.build_signed_approve_url(record_id, tier)
     if not approve_url:
         logger.error("approval link secret is empty; quota notification remains pending: %s", email)
-        return
+        return False
 
-    admin_sent = send_quota_exhausted_to_admin(admin_email, email, token_info["id"], approve_url)
+    admin_sent = send_quota_exhausted_to_admin(admin_email, email, record_id, approve_url)
     if not admin_sent:
         logger.error(
             "quota approval admin mail failed; notified remains false: admin=%s user=%s",
             admin_email,
             email,
         )
-        return
+        return False
 
     user_sent = send_quota_exhausted_to_user(email)
     if not user_sent:
         logger.error("quota pending user mail failed: %s", email)
-    mark_quota_exhausted_notified(token_info["id"])
     logger.info("quota approval request sent: admin=%s user=%s", admin_email, email)
+    return True
 
 
-def mark_quota_exhausted_notified(record_id: int) -> None:
+def _release_notification(record_id: int, tier: int) -> None:
     conn = get_conn()
     try:
         cur = conn.cursor()
+        # The tier keeps a release from touching a row that an approval has moved to the next tier meanwhile.
         cur.execute(
-            """
-            UPDATE access_tokens
-            SET notified = TRUE
-            WHERE id = %s AND used >= quota
-            """,
-            (record_id,),
+            "UPDATE access_tokens SET notified = FALSE WHERE id = %s AND tier = %s",
+            (record_id, tier),
         )
         conn.commit()
         cur.close()
     except Exception as e:
         conn.rollback()
-        logger.error("marking quota notification sent failed: %s", e)
+        logger.error("releasing the quota notification failed: %s", e)
     finally:
         put_conn(conn)
 

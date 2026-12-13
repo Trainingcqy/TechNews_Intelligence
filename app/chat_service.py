@@ -259,7 +259,7 @@ def chat_response(turn: ChatTurn, answer: Answer) -> ChatResponse:
 
 
 async def handle_chat_request(body: ChatRequest, token_info: dict, request_id: str) -> ChatResponse:
-    turn = prepare_chat_turn(body, token_info, request_id)
+    turn = await asyncio.to_thread(prepare_chat_turn, body, token_info, request_id)
     try:
         answer = await asyncio.to_thread(run_agent_turn, turn)
     except HTTPException:
@@ -283,7 +283,7 @@ async def handle_chat_request(body: ChatRequest, token_info: dict, request_id: s
         if answer.status == "error":
             raise HTTPException(status_code=503, detail=answer.text)
     else:
-        quota_service.maybe_send_quota_exhausted_notifications(token_info, turn.reservation)
+        await asyncio.to_thread(quota_service.maybe_send_quota_exhausted_notifications, token_info, turn.reservation)
     return chat_response(turn, answer)
 
 

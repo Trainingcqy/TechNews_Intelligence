@@ -242,7 +242,7 @@ def test_approve_access_request_advances_current_tier_and_resets_notified(
 
 def test_quota_exhausted_sends_admin_then_marks_notified(api_mod, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: ANN001
     quota_mod = api_mod.chat_service.quota_service
-    conn = _install_conn(quota_mod, monkeypatch, {"RETURNING email": ("user@example.com", 1, 50, False)})
+    conn = _install_conn(quota_mod, monkeypatch, {"FOR UPDATE": (False,), "RETURNING email": ("user@example.com", 1, 50)})
     calls: list[tuple[str, str]] = []
     monkeypatch.setattr(quota_mod, "ADMIN_EMAIL", "admin@example.com")
     monkeypatch.setattr(
@@ -271,7 +271,26 @@ def test_quota_exhausted_sends_admin_then_marks_notified(api_mod, monkeypatch: p
         ("user", "user@example.com"),
     ]
     assert any("'pending'" in sql for sql, _params in conn.executed)
-    assert any("SET notified = TRUE" in sql for sql, _params in conn.executed)
+    assert any("notified = TRUE" in sql for sql, _params in conn.executed)
+    assert not any("SET notified = FALSE" in sql for sql, _params in conn.executed)
+
+
+def test_quota_exhausted_claimed_by_another_request_sends_nothing(
+    api_mod,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:  # noqa: ANN001
+    quota_mod = api_mod.chat_service.quota_service
+    conn = _install_conn(quota_mod, monkeypatch, {"FOR UPDATE": (True,), "RETURNING email": ("user@example.com", 1, 50)})
+    monkeypatch.setattr(quota_mod, "ADMIN_EMAIL", "admin@example.com")
+    monkeypatch.setattr(
+        quota_mod,
+        "send_quota_exhausted_to_admin",
+        lambda *_args, **_kwargs: pytest.fail("a notification already claimed must not be sent again"),
+    )
+
+    quota_mod.maybe_send_quota_exhausted_notifications({"id": 7, "email": "user@example.com"}, {"remaining": 0})
+
+    assert not any("SET notified = FALSE" in sql for sql, _params in conn.executed)
 
 
 def test_quota_exhausted_top_tier_sends_capped_notice_once(
@@ -282,7 +301,7 @@ def test_quota_exhausted_top_tier_sends_capped_notice_once(
     conn = _install_conn(
         quota_mod,
         monkeypatch,
-        {"RETURNING email": ("user@example.com", quota_mod.TOP_TIER, 200, False)},
+        {"FOR UPDATE": (False,), "RETURNING email": ("user@example.com", quota_mod.TOP_TIER, 200)},
     )
     calls: list[tuple[str, str]] = []
     monkeypatch.setattr(quota_mod, "ADMIN_EMAIL", "admin@example.com")
@@ -315,12 +334,13 @@ def test_quota_exhausted_top_tier_sends_capped_notice_once(
 
     assert calls == [("capped", "admin@example.com|user@example.com|200")]
     assert any("'capped'" in sql for sql, _params in conn.executed)
-    assert any("SET notified = TRUE" in sql for sql, _params in conn.executed)
+    assert any("notified = TRUE" in sql for sql, _params in conn.executed)
+    assert not any("SET notified = FALSE" in sql for sql, _params in conn.executed)
 
 
-def test_quota_exhausted_missing_admin_does_not_mark_notified(api_mod, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: ANN001
+def test_quota_exhausted_missing_admin_releases_the_claim(api_mod, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: ANN001
     quota_mod = api_mod.chat_service.quota_service
-    conn = _install_conn(quota_mod, monkeypatch, {"RETURNING email": ("user@example.com", 0, 10, False)})
+    conn = _install_conn(quota_mod, monkeypatch, {"FOR UPDATE": (False,), "RETURNING email": ("user@example.com", 0, 10)})
     monkeypatch.setattr(quota_mod, "ADMIN_EMAIL", "")
     monkeypatch.setattr(quota_mod.security, "build_signed_approve_url", lambda _record_id, _tier: "https://api.example.com/approve/7")
     monkeypatch.setattr(
@@ -339,12 +359,12 @@ def test_quota_exhausted_missing_admin_does_not_mark_notified(api_mod, monkeypat
         {"remaining": 0},
     )
 
-    assert not any("SET notified = TRUE" in sql for sql, _params in conn.executed)
+    assert any("SET notified = FALSE" in sql for sql, _params in conn.executed)
 
 
-def test_quota_exhausted_admin_send_failure_does_not_notify_user_or_mark(api_mod, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: ANN001
+def test_quota_exhausted_admin_send_failure_does_not_notify_user_and_releases_the_claim(api_mod, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: ANN001
     quota_mod = api_mod.chat_service.quota_service
-    conn = _install_conn(quota_mod, monkeypatch, {"RETURNING email": ("user@example.com", 0, 10, False)})
+    conn = _install_conn(quota_mod, monkeypatch, {"FOR UPDATE": (False,), "RETURNING email": ("user@example.com", 0, 10)})
     monkeypatch.setattr(quota_mod, "ADMIN_EMAIL", "admin@example.com")
     monkeypatch.setattr(quota_mod.security, "build_signed_approve_url", lambda _record_id, _tier: "https://api.example.com/approve/7")
     monkeypatch.setattr(quota_mod, "send_quota_exhausted_to_admin", lambda *_args, **_kwargs: False)
@@ -359,7 +379,7 @@ def test_quota_exhausted_admin_send_failure_does_not_notify_user_or_mark(api_mod
         {"remaining": 0},
     )
 
-    assert not any("SET notified = TRUE" in sql for sql, _params in conn.executed)
+    assert any("SET notified = FALSE" in sql for sql, _params in conn.executed)
 
 
 def test_reserve_quota_403_triggers_exhausted_notification_retry(api_mod, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: ANN001

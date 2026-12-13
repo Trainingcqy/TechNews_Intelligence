@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import uuid
@@ -141,7 +142,8 @@ async def chat_stream(
     client_ip = request.client.host if request.client else "unknown"
     rate_limit.check_rate_limit(client_ip)
     request_id = uuid.uuid4().hex
-    turn = chat_service.prepare_chat_turn(body, token_info, request_id, stream=True)
+    # Preparing a turn queries the database and may send the quota mail, so it runs off the event loop.
+    turn = await asyncio.to_thread(chat_service.prepare_chat_turn, body, token_info, request_id, stream=True)
     return StreamingResponse(
         chat_service.stream_chat_events(turn),
         media_type="text/event-stream",

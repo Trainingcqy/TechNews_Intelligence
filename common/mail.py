@@ -8,6 +8,8 @@ from email.mime.multipart import MIMEMultipart
 
 logger = logging.getLogger(__name__)
 
+_SMTP_TIMEOUT_SEC = 30
+
 
 def _get_smtp_config() -> dict:
     return {
@@ -37,7 +39,7 @@ def _send(to: str, subject: str, html_body: str) -> bool:
     msg.attach(MIMEText(html_body, "html", "utf-8"))
 
     try:
-        with smtplib.SMTP(cfg["host"], cfg["port"]) as server:
+        with smtplib.SMTP(cfg["host"], cfg["port"], timeout=_SMTP_TIMEOUT_SEC) as server:
             server.starttls()
             server.login(cfg["user"], cfg["password"])
             server.sendmail(cfg["user"], recipient, msg.as_string())

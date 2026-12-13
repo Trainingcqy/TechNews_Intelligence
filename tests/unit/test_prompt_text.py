@@ -35,7 +35,7 @@ def test_render_rejects_missing_and_extra_values():
     with pytest.raises(ValueError):
         prompt_text.render("final.user", clock="c", question="q")
     with pytest.raises(ValueError):
-        prompt_text.render("final.user", clock="c", question="q", brief="b", extra="e")
+        prompt_text.render("final.user", clock="c", language="l", question="q", brief="b", extra="e")
 
 
 def test_the_synthesis_prompt_and_the_evidence_block_use_the_same_wording():

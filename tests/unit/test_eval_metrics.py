@@ -65,7 +65,6 @@ def test_verdicts_merge_both_rounds_and_need_each_round_present():
 
 def test_support_metrics_count_valid_judged_runs_with_sources():
     questions = {"p": {"category": "period", "window": {"start": "2026-11-01", "end": "2026-11-30"}}}
-    turns, judgments = [], []
     src = [_source(1, 1)]
     mixed = _turn("p", text="A [1]。B。C [1]。D [1]。E。", sources=src)  # the last statement cites nothing
     miscited = _turn("p", text="A [1]。", sources=src)

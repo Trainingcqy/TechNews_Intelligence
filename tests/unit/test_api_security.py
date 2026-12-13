@@ -46,7 +46,8 @@ def test_approve_signature_validation(api_state) -> None:  # noqa: ANN001
         sig = security_mod.build_approve_signature(7, 1, 1060)
         assert security_mod.is_valid_approve_signature(7, 1, 1060, sig)
         assert not security_mod.is_valid_approve_signature(7, 0, 1060, sig)
-        assert not security_mod.is_valid_approve_signature(7, 1, 999, sig)
+        expired = security_mod.build_approve_signature(7, 1, 999)
+        assert not security_mod.is_valid_approve_signature(7, 1, 999, expired)
         assert not security_mod.is_valid_approve_signature(7, 1, 1060, sig + "00")
 
 

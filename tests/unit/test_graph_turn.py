@@ -174,7 +174,7 @@ def test_clock_lines_name_the_zone_and_its_offset():
 
 
 def test_turn_runs_in_the_user_zone(turn, monkeypatch):
-    # 16:30 UTC on 11-11 is 11-12 in Beijing and 11-11 in New York; 17:00 UTC on 11-09 is 11-10 and 11-09.
+    # 16:30 UTC on 11-11 is 11-12 in Beijing and 11-11 in New York.
     related = replace(ARTICLE, article_id=31, url="https://www.theverge.com/genie-4", title="Genie 4 hands-on",
                       publisher="The Verge")
     hit = StoryHit(lead=ARTICLE, stats=STATS, related=(related,), match_score=0.9)

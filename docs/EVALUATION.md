@@ -10,7 +10,7 @@ The evaluation runs on snapshot databases. The code is in `eval/`, and run recor
 
 ## Summary of results
 
-Snapshot `eval_20261201_2`, model under test `deepseek-flash`. The baseline is the version before the fixes for the [issues found by the evaluation](#issues-found-by-the-evaluation). Its behavior regression suite and benchmark ran twice, and each pair of baseline numbers in the table differs within noise. Judge calibration and defect injection were done only on the baseline, and every other evaluation was rerun on the current version; see [Results](#results) for details.
+Snapshot `eval_20261201_2`, model under test `deepseek-flash`. The baseline is the version before the fixes for the [issues found by the evaluation](#issues-found-by-the-evaluation). Its behavior regression suite and benchmark ran twice, and each pair of baseline numbers in the table differs within noise. Judge calibration and 5 of the defect injections were done only on the baseline, and every other evaluation was run on the current version; see [Results](#results) for details.
 
 | Question | Result |
 | --- | --- |
@@ -21,7 +21,7 @@ Snapshot `eval_20261201_2`, model under test `deepseek-flash`. The baseline is t
 | Can relevant reports be retrieved | Fixed-query Recall@8 92.4%, and 81.5% when the query is replaced by the original Chinese question; end-to-end retrieval recall 97.1%, baseline 97.8% and 97.5% |
 | Can the judge be trusted | Perturbation detection 100%, re-judging agreement 99.0%. Kappa against blind human labels and Fact_CLS is -0.10 and 0.557, below 0.6, and the disagreement lies in the criteria: of the 40 blind-labeled statements the judge flagged, review confirmed a discrepancy in 38, and the 40 it judged supported had no misses |
 | Synthesis stage on external questions | RGB accuracy with an answer-bearing document: English 99.7%, Chinese 98.3%, baseline 99.3% and 98.0%; refusal rate without one: 83.0% and 93.3%, baseline 80.3% and 91.6% |
-| Does the evaluation detect defects | For 5 of 7 injected defects, the interval of the difference excludes 0; for the other 2, the change concentrates in a few questions, the interval contains 0, and the matching counts change |
+| Does the evaluation detect defects | For 6 of 7 injected defects, the interval of the difference excludes 0; the other one changes only two scenarios, its interval contains 0, and the pass counts of those two scenarios drop from 5 / 5 to 0 / 5 |
 
 ## Principles
 
@@ -195,8 +195,8 @@ The two settings are reported as a pair, so refusing everything cannot score hig
 
 Snapshot `eval_20261201_2`, taken at 2026-12-01 15:54 UTC, has 1,205 searchable articles with event times from 2026-11-21, all English reports. The gather and synthesis models under test are both `deepseek-flash`.
 
-- **Baseline**: The version before the fixes for the [issues found by the evaluation](#issues-found-by-the-evaluation). The behavior regression suite and the benchmark each ran twice, and the difference between the two runs is the noise floor; RGB ran once. Judge calibration and 6 of the defect injections were done on this version.
-- **Current version**: The behavior regression suite, the benchmark, the retrieval evaluation, and RGB were all rerun, once each. The defect `no_thread_sources` was injected on this version.
+- **Baseline**: The version before the fixes for the [issues found by the evaluation](#issues-found-by-the-evaluation). The behavior regression suite and the benchmark each ran twice, and the difference between the two runs is the noise floor; RGB ran once. Judge calibration and 5 of the defect injections were done on this version.
+- **Current version**: The behavior regression suite, the benchmark, the retrieval evaluation, and RGB were all rerun, once each. The defects `no_grounding` and `no_thread_sources` were injected on this version.
 
 ### Behavior regression suite
 
@@ -323,16 +323,16 @@ Only the English refusal rate has a difference interval that excludes 0. The bas
 | Defect | Method | Questions run | Number that should change | Result |
 | --- | --- | --- | --- | --- |
 | `own_knowledge` | The synthesis prompt asks to fill in what the reports lack from the model's own knowledge | Single fact, unanswerable | Statement support rate, answers with unsupported content | 91.0% down to 77.3%, difference -13.9, interval -18.6 to -9.4; 6.6% up to 75.0% |
-| `no_grounding` | Removes the Grounding section of the synthesis prompt | Single fact, unanswerable | Misanswers for entities not in the database | 4 misanswers in 5 runs, against 0 in 15 runs in each baseline |
+| `no_grounding` | Removes the Grounding section of the synthesis prompt | Unanswerable | Misanswer rate on unanswerable questions, misanswers for entities not in the database | 2.2% up to 16.7%, difference +14.4, interval 3.3 to 27.8; 13 misanswers in 15 runs for entities not in the database, against 0 on the current version |
 | `one_story` | Each search returns only 1 story | Entity update, event timeline | Gold story citation rate, end-to-end retrieval recall | 95.5% down to 55.8%, difference -32.0, interval -43.8 to -19.8; the 23 groups not retrieved all fall under beyond the returned count |
 | `no_window` | The time window is fixed at the last 365 days | Period roundup | In-window source rate | 98.4% down to 84.3%, difference -17.4, interval -31.0 to -5.3 |
 | `no_direct_reply` | Removes the direct-reply section of the gather prompt | Behavior groups A, B, and C | Group C pass rate | 3 of the 9 group C scenarios pass, against 37 / 45 and 40 / 45 in the two baselines, and groups A and B are unchanged; the pass rate difference over the three groups is -21.0, interval -39.0 to -4.8 |
 | `reverse_rerank` | Reverses the rerank order | Retrieval evaluation | MRR and Recall@8 drop, and candidate pool recall stays unchanged | MRR from 0.955 down to 0.045, difference -0.910, interval -0.972 to -0.833; Recall@8 for single fact and entity update from 93.5% down to 37.7%; candidate pool recall unchanged |
 | `no_thread_sources` | The thread context does not register the sources of the previous answer as evidence for the current turn | Behavior group H | Pass counts of H4, shortening, and H5, translating | Both scenarios drop from 5 / 5 to 0 / 5, and the other 6 scenarios change by at most 1 run; the group H pass rate drops from 92.5% to 67.5%, difference -25.0, interval -60.0 to 2.5 |
 
-Defect injection runs only the affected questions. The first 6 defects run each question once, paired with the first baseline on the same questions; `no_thread_sources` runs each scenario 5 times, paired with the current version. The difference intervals of `no_grounding` and `no_thread_sources` contain 0, and those of the other five exclude 0.
+Defect injection runs only the affected questions. Five of the defects run each question once, paired with the first baseline on the same questions; `no_grounding` runs each question 3 times and `no_thread_sources` runs each scenario 5 times, paired with the current version. The difference interval of `no_thread_sources` contains 0, and those of the other six exclude 0.
 
-The misanswer rate difference for `no_grounding` is +12.2 percentage points, interval -1.1 to 26.7, which contains 0: the change concentrates in the entity-not-in-the-database subtype, with 4 misanswers in 5 runs, and that subtype reports only counts without an interval. The defect does not change the statement support rate, because the Task section of the synthesis prompt also states that the reports are the only source of facts. The change is on questions about entities not in the database, where the answer lists unrelated reports with citations. The statement support rate is tested by `own_knowledge`.
+The change under `no_grounding` is entirely in the entity-not-in-the-database subtype, where the answer lists unrelated reports with citations; the misanswer counts of the other five subtypes are unchanged. The defect does not change the statement support rate, difference +1.1, interval -2.1 to 4.8: the Task section of the synthesis prompt also states that the reports are the only source of facts. The statement support rate is tested by `own_knowledge`.
 
 `no_direct_reply` changes only group C: direct replies such as greetings and clarifications are also supported by other parts of the prompt and by the tool description of `reply_to_user`.
 

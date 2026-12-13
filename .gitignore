@@ -36,3 +36,6 @@ web/*/dist/
 
 # Evaluation run records
 /eval/runs/
+
+# Set on the server by deploy.yml while a REINDEX is pending
+/.reindex-pending

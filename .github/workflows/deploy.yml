@@ -7,7 +7,8 @@ on:
 
 concurrency:
   group: deploy-main
-  cancel-in-progress: true
+  # A cancelled run would cut the SSH session in the middle of the schema update or the restart.
+  cancel-in-progress: false
 
 jobs:
   deploy:
@@ -34,21 +35,20 @@ jobs:
             OLD_DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' pgvector/pgvector:pg15 2>/dev/null || echo "none")
 
             docker compose pull postgres
+            NEW_DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' pgvector/pgvector:pg15 2>/dev/null || echo "none")
+            # The marker outlives a run that fails before the REINDEX; the next run sees the digest unchanged and
+            # would otherwise skip it.
+            if [ "$OLD_DIGEST" != "$NEW_DIGEST" ]; then
+              touch .reindex-pending
+            fi
+
             docker compose up -d postgres
             bash scripts/db/apply_schema.sh
             docker compose build --pull bot api trace ingest
             docker compose up -d --remove-orphans
             docker image prune -f
 
-            NEW_DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' pgvector/pgvector:pg15 2>/dev/null || echo "none")
-
-            if [ "$OLD_DIGEST" != "$NEW_DIGEST" ]; then
-              echo "PostgreSQL image updated, running REINDEX..."
-              docker compose exec -T postgres sh -lc 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -c "REINDEX SCHEMA CONCURRENTLY news;" -c "REINDEX SCHEMA CONCURRENTLY public;"'
-            else
-              echo "PostgreSQL image unchanged, skipping REINDEX."
-            fi
-
+            # Checked before the REINDEX, so that the log shows the services even when the REINDEX fails.
             echo "Checking container health..."
             for svc in postgres bot api trace ingest; do
               if ! docker compose ps "$svc" | grep -q "Up"; then
@@ -58,3 +58,11 @@ jobs:
               fi
             done
             echo "All core services are up."
+
+            if [ -f .reindex-pending ]; then
+              echo "PostgreSQL image updated, running REINDEX..."
+              docker compose exec -T postgres sh -lc 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -c "REINDEX SCHEMA CONCURRENTLY news;" -c "REINDEX SCHEMA CONCURRENTLY public;"'
+              rm .reindex-pending
+            else
+              echo "PostgreSQL image unchanged, skipping REINDEX."
+            fi

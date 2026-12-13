@@ -187,7 +187,7 @@ When the database connection pool is full, requests fail instead of queuing. Eac
 
 ### Automated deployment
 
-After a push to `main`, `deploy.yml` connects to the server over SSH, pulls the code, updates the schema, and builds and restarts the services; when the PostgreSQL image changes, it also rebuilds the indexes.
+After a push to `main`, `deploy.yml` connects to the server over SSH, pulls the code, updates the schema, and builds and restarts the services; when the PostgreSQL image changes, it also rebuilds the indexes, and when a deployment fails before the rebuild, the next deployment does it. A push during a deployment queues a new deployment instead of interrupting the running one.
 
 While `ingest` needs to stay stopped, do not push to `main` or restart the server. The `up -d` of a deployment restarts a manually stopped `ingest`, and `restart: always` starts it when the server reboots.
 
@@ -195,7 +195,7 @@ Cloudflare Pages builds the web chat frontend `web/chat/` from `main` and publis
 
 ### Schema
 
-`bash scripts/db/apply_schema.sh` runs `sql/public.sql` and then `sql/news.sql`, and can be run repeatedly. Automated deployment calls it.
+`bash scripts/db/apply_schema.sh` waits until the database accepts connections, runs `sql/public.sql` and then `sql/news.sql`, and can be run repeatedly. Automated deployment calls it.
 
 ### Evaluation snapshot databases
 

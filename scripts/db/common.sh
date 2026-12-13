@@ -162,7 +162,8 @@ db_ensure_postgres_running() {
   echo "Starting postgres service if needed..."
   (
     cd "${REPO_ROOT}"
-    "${COMPOSE_CMD[@]}" up -d postgres >/dev/null
+    # A container recreated for a new image does not accept connections at once; --wait returns when its healthcheck passes.
+    "${COMPOSE_CMD[@]}" up -d --wait postgres >/dev/null
   )
 }
 

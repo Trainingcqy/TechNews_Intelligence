@@ -27,8 +27,6 @@ const otherCalls = computed(() =>
 const messages = computed(() =>
   (props.io?.data?.input_messages || []).map((message) => ({ ...message, text: textOf(message.content) }))
 );
-// The last user message carries the question or the evidence brief; the rest start folded.
-const openIndex = computed(() => messages.value.map((message) => message.type).lastIndexOf("human"));
 const output = computed(() => props.io?.data?.output || null);
 const outputText = computed(() => textOf(output.value?.content));
 
@@ -125,12 +123,7 @@ function preview(message) {
       <h4>输入消息 <span v-if="messages.length" class="muted">{{ messages.length }} 条</span></h4>
       <p v-if="io?.loading" class="muted">加载中</p>
       <p v-else-if="io?.error" class="error-text">{{ io.error }}</p>
-      <details
-        v-for="(message, index) in messages"
-        :key="index"
-        class="fold message"
-        :open="index === openIndex"
-      >
+      <details v-for="(message, index) in messages" :key="index" class="fold message">
         <summary>
           <span class="role">{{ ROLE[message.type] || message.type }}</span>
           <span class="muted preview">{{ preview(message) }}</span>

@@ -144,6 +144,7 @@ class PreparedCall:
     name: str
     args: BaseModel
     dropped: tuple[str, ...] = ()  # 读取额度不足时截掉的编号与链接
+    key: str = field(default="", compare=False)  # in TurnState.seen_calls until the call fails to run
 
 
 @dataclass(frozen=True)
@@ -156,6 +157,7 @@ class ToolPayload:
     data: Any  # SearchResult, ReadResult, HistoryResult or FollowsResult
     error: str | None = None
     span: Span | None = None  # collect 登记后把返回文本补进这个 span
+    key: str = field(default="", compare=False)  # PreparedCall.key, which collect drops when the call failed
 
 
 @dataclass(frozen=True)
@@ -290,7 +292,6 @@ def prepare_call(index: int, call: dict, *, state: TurnState, config: AgentConfi
     key = name + json.dumps(args.model_dump(mode="json"), sort_keys=True)
     if key in state.seen_calls:
         return reject(index, call_id, name, "Identical to an earlier call; see its result above.", "duplicate")
-    state.seen_calls.add(key)
 
     dropped: tuple[str, ...] = ()
     if isinstance(args, ReadArticlesArgs):
@@ -303,7 +304,9 @@ def prepare_call(index: int, call: dict, *, state: TurnState, config: AgentConfi
         args = args.model_copy(update={"ids": ids, "urls": urls})
         state.read_count += len(ids) + len(urls)
 
-    return PreparedCall(index=index, call_id=call_id, name=name, args=args, dropped=dropped)
+    # Registered only for a call that runs: a call turned away by the read quota can be made again.
+    state.seen_calls.add(key)
+    return PreparedCall(index=index, call_id=call_id, name=name, args=args, dropped=dropped, key=key)
 
 
 def run_call(prepared: PreparedCall, *, registry: EvidenceRegistry, state: TurnState) -> ToolPayload:
@@ -315,10 +318,11 @@ def run_call(prepared: PreparedCall, *, registry: EvidenceRegistry, state: TurnS
         except Exception as exc:
             span.fail(exc)
             return ToolPayload(index=prepared.index, call_id=prepared.call_id, name=name, args=prepared.args,
-                               ok=False, data=None, error=f"Tool failed: {type(exc).__name__}", span=span)
+                               ok=False, data=None, error=f"Tool failed: {type(exc).__name__}", span=span,
+                               key=prepared.key)
         span.output = _SPECS[name].trace_output(data)
         return ToolPayload(index=prepared.index, call_id=prepared.call_id, name=name, args=prepared.args,
-                           ok=True, data=data, span=span)
+                           ok=True, data=data, span=span, key=prepared.key)
 
 
 def commit_call(payload: ToolPayload, *, registry: EvidenceRegistry, state: TurnState,
@@ -326,6 +330,8 @@ def commit_call(payload: ToolPayload, *, registry: EvidenceRegistry, state: Turn
     if payload.name == "read_articles":
         _refund_reads(payload, state)
     if not payload.ok:
+        # A call that failed has no result to point to, so the same call may be made again.
+        state.seen_calls.discard(payload.key)
         return reject(payload.index, payload.call_id, payload.name, payload.error)
     outcome = _SPECS[payload.name].commit(payload.args, payload.data, registry=registry)
     return replace(outcome, index=payload.index, call_id=payload.call_id)

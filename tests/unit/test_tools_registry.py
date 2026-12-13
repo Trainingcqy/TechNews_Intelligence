@@ -176,6 +176,20 @@ def test_run_call_turns_handler_exception_into_error_payload(monkeypatch):
     assert (outcome.index, outcome.ok, outcome.gather_text) == (2, False, "Tool failed: RuntimeError")
 
 
+def test_a_call_that_failed_to_run_can_be_made_again(monkeypatch):
+    def boom(args):
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(registry, "run_search_news", boom)
+    monkeypatch.setattr(trace_store, "insert_running", lambda trace: None)
+    state = TurnState(user_urls=set())
+    with request_trace(question="q", channel="cli"):
+        payload = run_call(_prepare("search_news", {"query": "Genie 4"}, state), registry=EvidenceRegistry(),
+                           state=state)
+    commit_call(payload, registry=EvidenceRegistry(), state=state, config=AgentConfig())
+    assert isinstance(_prepare("search_news", {"query": "Genie 4"}, state), PreparedCall)
+
+
 def test_run_call_records_stories_and_weak_match(monkeypatch):
     hit = StoryHit(lead=ARTICLE, stats=STATS, related=(replace(ARTICLE, article_id=31),), match_score=0.2)
     monkeypatch.setattr(registry, "run_search_news", lambda args: SearchResult(hits=[hit], weak_match=True))

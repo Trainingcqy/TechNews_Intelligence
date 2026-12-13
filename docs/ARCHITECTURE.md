@@ -203,7 +203,7 @@ The gather model must support tool calling and does not write answers from repor
 Boundaries:
 
 - LangGraph appears only in `agent/graph/`. Retrieval, tools, the evidence registry, and citation checking are plain modules that can be tested without the graph.
-- Tool arguments are validated only by Pydantic, and arguments not defined in the schema are rejected as well. The error text goes back to the gather model, which can correct the call within the remaining steps. Repeated calls are detected on the validated arguments, so writing out a default value does not make a call new.
+- Tool arguments are validated only by Pydantic, and arguments not defined in the schema are rejected as well. The error text goes back to the gather model, which can correct the call within the remaining steps. Repeated calls are detected on the validated arguments, so writing out a default value does not make a call new; a call that failed to run does not count and can be retried with the same arguments.
 - The MCP entry point does not require a link to appear in a user message before reading it; it only checks that the link is in the database.
 - A turn runs at the current moment in the user's time zone: the prompts of both models carry the current date, weekday, time, and time zone, and time windows and dates in results are computed in that zone. The web app passes the browser's IANA time zone and falls back to `Asia/Shanghai`, as Telegram does, when it is invalid or missing; the CLI uses the local UTC offset.
 

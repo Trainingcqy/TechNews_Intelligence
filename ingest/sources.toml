@@ -367,7 +367,7 @@ fetch_kind = "feed"
 endpoint = "https://techcrunch.com/feed/"
 publisher = "TechCrunch"
 lang = "en"
-config = { exclude_url = 'techcrunch-disrupt|disrupt-20\d\d|startup-battlefield|strictlyvc|tc-sessions|techcrunch-sessions|founder-summit|-tickets?(-|/|$)|-passes(-|/|$)|early-bird|days-left-to|hours-left-to' }
+config = { exclude_url = 'techcrunch-disrupt|disrupt-20\d\d|startup-battlefield|strictlyvc|tc-sessions|techcrunch-sessions|founder-summit|techcrunch-all-stage|tc-all-stage|early-bird|(days|hours)-left-to-save' }
 
 [[channel]]
 key = "arstechnica"

@@ -133,7 +133,7 @@ onBeforeUnmount(() => listen(false));
     >
       <div class="follow-panel-head">
         <h2 id="follow-panel-title" class="follow-panel-title">关注列表</h2>
-        <button id="follow-close-btn" v-tip="'关闭'" class="icon-btn" type="button" @click="close">
+        <button id="follow-close-btn" v-tip="'关闭'" v-ripple class="icon-btn" type="button" @click="close">
           <span class="material-symbols-outlined">close</span>
         </button>
       </div>
@@ -148,7 +148,7 @@ onBeforeUnmount(() => listen(false));
             required
           />
         </div>
-        <button v-tip="'添加'" type="submit" class="icon-btn">
+        <button v-tip="'添加'" v-ripple type="submit" class="icon-btn">
           <span class="material-symbols-outlined">add</span>
         </button>
       </form>
@@ -156,7 +156,7 @@ onBeforeUnmount(() => listen(false));
       <ul id="follow-list" class="follow-list scroll-fade">
         <li v-for="follow in follows" :key="follow.follow_id" class="follow-item">
           <span class="follow-query">{{ follow.query }}</span>
-          <button v-tip="'删除'" type="button" class="icon-btn follow-delete" @click="removeFollow(follow.follow_id)">
+          <button v-tip="'删除'" v-ripple type="button" class="icon-btn follow-delete" @click="removeFollow(follow.follow_id)">
             <span class="material-symbols-outlined">delete</span>
           </button>
         </li>

@@ -150,7 +150,7 @@ function preview(message) {
     <section v-if="output" class="block">
       <h4>
         输出
-        <button type="button" class="text-btn" @click="showJson = !showJson">{{ showJson ? "格式化" : "JSON" }}</button>
+        <button v-ripple type="button" class="text-btn" @click="showJson = !showJson">{{ showJson ? "格式化" : "JSON" }}</button>
       </h4>
       <JsonBlock v-if="showJson" title="原始输出" :value="output" open />
       <template v-else>

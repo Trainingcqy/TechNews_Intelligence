@@ -20,6 +20,7 @@ const emit = defineEmits(["select"]);
           <span class="warning-label">{{ warningLabel(item.code) }}</span>
           <button
             v-if="trace && item.node.kind !== 'request'"
+            v-ripple
             type="button"
             class="text-btn"
             @click="emit('select', item.node.key)"

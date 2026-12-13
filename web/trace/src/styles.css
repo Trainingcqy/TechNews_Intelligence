@@ -259,14 +259,6 @@ select {
   }
 }
 
-/* Instant on press, the base transition on release, so even a quick click shows the gray. */
-.icon-btn:active,
-.text-btn:active,
-.chip-btn:active {
-  background-color: var(--active-color);
-  transition-duration: 0s;
-}
-
 .text-btn:disabled {
   opacity: 0.5;
   cursor: default;
@@ -1229,4 +1221,26 @@ select {
 
 .tooltip.visible {
   opacity: 1;
+}
+
+/* ===== Ripple (v-ripple) ===== */
+/* The ripple is the whole pressed state, so buttons set no :active color. An element positioned by its own rule keeps
+   that position. */
+:where([data-ripple]) {
+  position: relative;
+}
+
+.ripple {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.ripple-wave {
+  position: absolute;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.12;
 }

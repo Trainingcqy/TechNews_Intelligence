@@ -30,7 +30,7 @@ function update(key, value) {
   <div class="run-list">
     <div v-if="thread" class="thread-banner">
       <span>会话 {{ shortId(thread) }}，共 {{ total }} 轮</span>
-      <button v-tip="'返回全部请求'" type="button" class="icon-btn" @click="emit('leave-thread')">
+      <button v-tip="'返回全部请求'" v-ripple type="button" class="icon-btn" @click="emit('leave-thread')">
         <X :size="18" />
       </button>
     </div>
@@ -61,6 +61,7 @@ function update(key, value) {
     <ol class="runs scroll-fade">
       <li v-for="run in runs" :key="run.request_id">
         <button
+          v-ripple
           type="button"
           class="run-row"
           :class="{ selected: run.request_id === selectedId }"
@@ -84,7 +85,7 @@ function update(key, value) {
     </ol>
 
     <div class="list-foot">
-      <button v-if="runs.length < total" type="button" class="text-btn" :disabled="loading" @click="emit('more')">
+      <button v-if="runs.length < total" v-ripple type="button" class="text-btn" :disabled="loading" @click="emit('more')">
         加载更多
       </button>
       <span v-else-if="!runs.length" class="muted">{{ loading ? "加载中" : "没有请求" }}</span>

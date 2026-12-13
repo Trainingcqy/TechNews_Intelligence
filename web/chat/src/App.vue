@@ -43,6 +43,7 @@ if (session.token) showChat();
     type="button"
     :aria-label="themeLabel"
     v-tip="themeLabel"
+    v-ripple
     :aria-pressed="String(isDark)"
     @click="toggleTheme"
   >

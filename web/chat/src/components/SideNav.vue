@@ -17,13 +17,14 @@ defineEmits(["toggle", "new-chat", "follow", "open", "delete", "theme", "logout"
 
 <template>
   <nav class="side-nav" :class="{ collapsed }" aria-label="侧边栏">
-    <button v-tip="toggleLabel" type="button" class="icon-btn side-nav-toggle" @click="$emit('toggle')">
+    <button v-tip="toggleLabel" v-ripple type="button" class="icon-btn side-nav-toggle" @click="$emit('toggle')">
       <span class="material-symbols-outlined toggle-idle">dock_to_right</span>
       <span class="material-symbols-outlined toggle-action">{{ collapsed ? "left_panel_open" : "left_panel_close" }}</span>
     </button>
 
     <button
       v-tip="collapsed ? '新对话' : ''"
+      v-ripple
       type="button"
       class="nav-row"
       :disabled="newChatDisabled"
@@ -34,6 +35,7 @@ defineEmits(["toggle", "new-chat", "follow", "open", "delete", "theme", "logout"
     </button>
     <button
       v-tip="collapsed ? '关注列表' : ''"
+      v-ripple
       type="button"
       class="nav-row"
       aria-controls="follow-panel"
@@ -52,6 +54,7 @@ defineEmits(["toggle", "new-chat", "follow", "open", "delete", "theme", "logout"
           <li
             v-for="thread in threads"
             :key="thread.thread_id"
+            v-ripple
             class="thread-item"
             :class="{ selected: thread.thread_id === currentId }"
           >
@@ -62,7 +65,7 @@ defineEmits(["toggle", "new-chat", "follow", "open", "delete", "theme", "logout"
               :aria-current="thread.thread_id === currentId ? 'true' : undefined"
               @click="$emit('open', thread.thread_id)"
             >{{ thread.subject }}</button>
-            <button v-tip="'删除'" type="button" class="icon-btn thread-delete" :disabled="busy" @click="$emit('delete', thread)">
+            <button v-tip="'删除'" v-ripple type="button" class="icon-btn thread-delete" :disabled="busy" @click="$emit('delete', thread)">
               <span class="material-symbols-outlined">delete</span>
             </button>
           </li>
@@ -73,6 +76,7 @@ defineEmits(["toggle", "new-chat", "follow", "open", "delete", "theme", "logout"
     <p class="nav-quota" :class="{ low: quotaLow }">{{ quotaText }}</p>
     <button
       v-tip="collapsed ? themeLabel : ''"
+      v-ripple
       type="button"
       class="nav-row"
       :aria-pressed="String(isDark)"
@@ -81,7 +85,7 @@ defineEmits(["toggle", "new-chat", "follow", "open", "delete", "theme", "logout"
       <span class="material-symbols-outlined">{{ isDark ? "light_mode" : "dark_mode" }}</span>
       <span class="nav-label">{{ themeLabel }}</span>
     </button>
-    <button v-tip="collapsed ? '退出登录' : ''" type="button" class="nav-row" @click="$emit('logout')">
+    <button v-tip="collapsed ? '退出登录' : ''" v-ripple type="button" class="nav-row" @click="$emit('logout')">
       <span class="material-symbols-outlined">logout</span>
       <span class="nav-label">退出登录</span>
     </button>

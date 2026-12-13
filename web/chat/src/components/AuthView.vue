@@ -62,6 +62,7 @@ function submitToken() {
         </div>
         <button
           id="email-btn"
+          v-ripple
           type="submit"
           class="secondary-btn"
           :class="{ 'btn-loading': emailLoading }"
@@ -81,7 +82,7 @@ function submitToken() {
         <div class="input-group">
           <input id="token-input" ref="tokenInputEl" v-model="tokenValue" type="text" placeholder="粘贴 Token" required />
         </div>
-        <button type="submit" class="secondary-btn">
+        <button v-ripple type="submit" class="secondary-btn">
           <span class="btn-label">开始对话</span>
         </button>
       </form>

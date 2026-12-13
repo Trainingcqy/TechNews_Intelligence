@@ -192,7 +192,7 @@ onMounted(() => {
       <p class="muted">输入 TRACE_DASHBOARD_TOKEN 后进入。</p>
       <input v-model="tokenInput" type="password" autocomplete="current-password" placeholder="token" />
       <p v-if="authError" class="error-text">{{ authError }}</p>
-      <button type="submit" class="primary-btn">进入</button>
+      <button v-ripple type="submit" class="primary-btn">进入</button>
     </form>
   </main>
 
@@ -201,6 +201,7 @@ onMounted(() => {
       <button
         type="button"
         v-tip="listCollapsed ? '展开请求列表' : '收起请求列表'"
+        v-ripple
         class="icon-btn wide-only"
         @click="listCollapsed = !listCollapsed"
       >
@@ -209,12 +210,12 @@ onMounted(() => {
       </button>
       <span class="brand">Trace Console</span>
       <span class="spacer"></span>
-      <button v-tip="'刷新列表'" type="button" class="icon-btn" @click="loadRuns()"><RefreshCw :size="18" /></button>
-      <button v-tip="isDark ? '切换浅色模式' : '切换深色模式'" type="button" class="icon-btn" @click="toggleTheme">
+      <button v-tip="'刷新列表'" v-ripple type="button" class="icon-btn" @click="loadRuns()"><RefreshCw :size="18" /></button>
+      <button v-tip="isDark ? '切换浅色模式' : '切换深色模式'" v-ripple type="button" class="icon-btn" @click="toggleTheme">
         <Sun v-if="isDark" :size="18" />
         <Moon v-else :size="18" />
       </button>
-      <button v-tip="'退出'" type="button" class="icon-btn" @click="signOut"><LogOut :size="18" /></button>
+      <button v-tip="'退出'" v-ripple type="button" class="icon-btn" @click="signOut"><LogOut :size="18" /></button>
     </header>
 
     <p v-if="errorText" class="toast" role="alert" @click="errorText = ''">{{ errorText }}</p>
@@ -236,7 +237,7 @@ onMounted(() => {
 
     <section class="pane trace-pane">
       <div class="pane-bar narrow-only">
-        <button type="button" class="text-btn" @click="stage = 'list'"><ArrowLeft :size="16" /> 请求列表</button>
+        <button v-ripple type="button" class="text-btn" @click="stage = 'list'"><ArrowLeft :size="16" /> 请求列表</button>
       </div>
       <template v-if="trace">
         <header class="run-header">
@@ -247,7 +248,7 @@ onMounted(() => {
             <span>{{ formatMs(trace.run.latency_ms) }}</span>
             <span v-if="trace.run.channel !== 'mcp'">{{ stepCount }} 步</span>
             <span>{{ CHANNEL[trace.run.channel] || trace.run.channel }}</span>
-            <button v-if="trace.run.thread_id" v-tip="'查看同一会话的各轮'" type="button" class="chip-btn" @click="openThread">
+            <button v-if="trace.run.thread_id" v-tip="'查看同一会话的各轮'" v-ripple type="button" class="chip-btn" @click="openThread">
               会话 {{ shortId(trace.run.thread_id) }}
             </button>
           </div>
@@ -264,7 +265,7 @@ onMounted(() => {
 
     <section class="pane detail-pane">
       <div class="pane-bar narrow-only">
-        <button type="button" class="text-btn" @click="stage = 'trace'"><ArrowLeft :size="16" /> 调用链</button>
+        <button v-ripple type="button" class="text-btn" @click="stage = 'trace'"><ArrowLeft :size="16" /> 调用链</button>
       </div>
       <div v-if="trace && selectedNode" class="detail-scroll scroll-fade">
         <RequestDetail v-if="selectedNode.kind === 'request'" :trace="trace" @select="selectNode" />

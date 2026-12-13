@@ -27,7 +27,7 @@ async function copy() {
   <details class="fold" :open="open">
     <summary>
       <span class="fold-title">{{ title }}</span>
-      <button type="button" class="text-btn" @click.prevent="copy">{{ copied ? "已复制" : "复制" }}</button>
+      <button v-ripple type="button" class="text-btn" @click.prevent="copy">{{ copied ? "已复制" : "复制" }}</button>
     </summary>
     <pre class="code">{{ text }}</pre>
   </details>

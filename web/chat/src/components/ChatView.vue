@@ -669,11 +669,11 @@ if (session.token) {
 
     <div class="chat-main">
       <header class="mobile-bar">
-        <button v-tip="'打开边栏'" type="button" class="icon-btn" @click="drawerOpen = true">
+        <button v-tip="'打开边栏'" v-ripple type="button" class="icon-btn" @click="drawerOpen = true">
           <span class="material-symbols-outlined toggle-idle">dock_to_right</span>
           <span class="material-symbols-outlined toggle-action">left_panel_open</span>
         </button>
-        <button v-tip="'新对话'" type="button" class="icon-btn" :disabled="newChatDisabled" @click="newChat">
+        <button v-tip="'新对话'" v-ripple type="button" class="icon-btn" :disabled="newChatDisabled" @click="newChat">
           <span class="material-symbols-outlined">edit_square</span>
         </button>
       </header>
@@ -699,6 +699,7 @@ if (session.token) {
             <div v-else-if="item.role === 'agent'" class="msg agent">
               <button
                 v-if="item.process"
+                v-ripple
                 type="button"
                 class="sources-toggle process-toggle"
                 :aria-expanded="String(item.processOpen)"
@@ -715,11 +716,12 @@ if (session.token) {
               </ul>
               <div class="msg-content" v-html="item.html"></div>
               <div class="msg-actions">
-                <button v-tip="item.copied ? '已复制' : '复制'" type="button" class="icon-btn" @click="copyMessage(item)">
+                <button v-tip="item.copied ? '已复制' : '复制'" v-ripple type="button" class="icon-btn" @click="copyMessage(item)">
                   <span class="material-symbols-outlined">{{ item.copied ? "check" : "content_copy" }}</span>
                 </button>
                 <button
                   v-if="item.sources.length"
+                  v-ripple
                   type="button"
                   class="sources-toggle"
                   :aria-expanded="String(item.sourcesOpen)"
@@ -757,8 +759,9 @@ if (session.token) {
                     @keydown="onEditKeydown(item, $event)"
                   ></textarea>
                   <div class="edit-actions">
-                    <button type="button" class="dialog-btn" @click="cancelEdit(item)">取消</button>
+                    <button v-ripple type="button" class="dialog-btn" @click="cancelEdit(item)">取消</button>
                     <button
+                      v-ripple
                       type="button"
                       class="dialog-btn"
                       :disabled="!item.draft.trim() || loading"
@@ -771,12 +774,13 @@ if (session.token) {
               <template v-else>
                 <div class="msg-content">{{ item.text }}</div>
                 <div class="msg-actions user-actions">
-                  <button v-tip="item.copied ? '已复制' : '复制'" type="button" class="icon-btn" @click="copyMessage(item)">
+                  <button v-tip="item.copied ? '已复制' : '复制'" v-ripple type="button" class="icon-btn" @click="copyMessage(item)">
                     <span class="material-symbols-outlined">{{ item.copied ? "check" : "content_copy" }}</span>
                   </button>
                   <button
                     v-if="item.id === lastQuestionId && !loading"
                     v-tip="'编辑'"
+                    v-ripple
                     type="button"
                     class="icon-btn"
                     @click="startEdit(item)"
@@ -801,10 +805,10 @@ if (session.token) {
               @input="onInput"
               @keydown="onKeydown"
             ></textarea>
-            <button v-if="loading" v-tip="'停止回答'" type="button" class="send-btn stop-btn" @click="stopAnswer">
+            <button v-if="loading" v-tip="'停止回答'" v-ripple type="button" class="send-btn stop-btn" @click="stopAnswer">
               <span class="material-symbols-outlined">stop</span>
             </button>
-            <button v-else id="send-btn" type="button" class="send-btn" :disabled="sendDisabled" @click="sendFromInput">
+            <button v-else id="send-btn" v-ripple type="button" class="send-btn" :disabled="sendDisabled" @click="sendFromInput">
               <span class="material-symbols-outlined">arrow_upward</span>
             </button>
           </div>
@@ -824,8 +828,8 @@ if (session.token) {
         <p class="confirm-dialog-text">删除后无法恢复。</p>
         <p v-if="deleteError" class="confirm-dialog-error" role="alert">{{ deleteError }}</p>
         <div class="confirm-dialog-actions">
-          <button type="button" class="dialog-btn" @click="closeDeleteDialog">取消</button>
-          <button type="button" class="dialog-btn" :disabled="deleting" @click="confirmDelete">删除</button>
+          <button v-ripple type="button" class="dialog-btn" @click="closeDeleteDialog">取消</button>
+          <button v-ripple type="button" class="dialog-btn" :disabled="deleting" @click="confirmDelete">删除</button>
         </div>
       </div>
     </dialog>

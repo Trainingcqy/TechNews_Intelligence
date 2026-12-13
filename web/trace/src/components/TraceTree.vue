@@ -111,6 +111,7 @@ function bar(node) {
     <ol class="tree-rows scroll-fade">
       <li v-for="{ node, depth } in rows" :key="node.key">
         <div
+          v-ripple
           class="tree-row"
           :class="{ selected: node.key === selectedKey, failed: flags(node).failed }"
           role="button"
@@ -123,6 +124,7 @@ function bar(node) {
               v-if="hasStages(node)"
               type="button"
               v-tip="expanded.has(node.key) ? '收起检索' : '展开检索'"
+              v-ripple
               class="caret"
               :class="{ open: expanded.has(node.key) }"
               @click.stop="toggle(node)"

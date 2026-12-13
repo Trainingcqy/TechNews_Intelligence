@@ -64,6 +64,7 @@ onBeforeUnmount(() => document.removeEventListener("pointerdown", closeOutside))
 <template>
   <div ref="root" class="select" :class="{ open }">
     <button
+      v-ripple
       type="button"
       role="combobox"
       class="select-trigger"
@@ -85,6 +86,7 @@ onBeforeUnmount(() => document.removeEventListener("pointerdown", closeOutside))
           v-for="(option, index) in options"
           :id="`${id}-${index}`"
           :key="option.value"
+          v-ripple
           role="option"
           class="select-option"
           :class="{ active: index === active }"

@@ -81,7 +81,8 @@ function position(ms) {
 }
 
 function tickLabel(ms) {
-  return ms ? `${Number((ms / 1000).toFixed(3))} s` : "0";
+  if (!ms) return "0";
+  return axis.value.spanMs < 1000 ? `${Number(ms.toFixed(1))} ms` : `${Number((ms / 1000).toFixed(3))} s`;
 }
 
 function bar(node) {

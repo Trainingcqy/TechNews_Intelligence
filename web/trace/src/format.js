@@ -40,3 +40,14 @@ export function compactArgs(args) {
     .map(([key, value]) => `${key}=${Array.isArray(value) ? value.join(",") : value}`)
     .join("  ");
 }
+
+// The question of an MCP request is the tool name followed by the arguments as JSON.
+export function runTitle(run) {
+  if (run.channel !== "mcp") return run.user_message;
+  const cut = run.user_message.indexOf(" ");
+  try {
+    return `${run.user_message.slice(0, cut)}  ${compactArgs(JSON.parse(run.user_message.slice(cut + 1)))}`.trim();
+  } catch {
+    return run.user_message;
+  }
+}

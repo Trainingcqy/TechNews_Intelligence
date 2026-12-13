@@ -1,6 +1,6 @@
 <script setup>
 import { CircleAlert, X } from "@lucide/vue";
-import { formatCount, formatMs, formatTime, shortId } from "../format";
+import { formatCount, formatMs, formatTime, runTitle, shortId } from "../format";
 import { CHANNEL, STATUS, warningLabel } from "../labels";
 import SelectMenu from "./SelectMenu.vue";
 
@@ -66,14 +66,14 @@ function update(key, value) {
           :class="{ selected: run.request_id === selectedId }"
           @click="emit('select', run.request_id)"
         >
-          <span class="run-question">{{ run.user_message }}</span>
+          <span class="run-question">{{ runTitle(run) }}</span>
           <span class="run-meta">
             <span v-tip="run.error_code" class="status" :class="`status-${run.status}`">
               {{ STATUS[run.status] || run.status }}
             </span>
             <span>{{ formatTime(run.started_at) }}</span>
             <span>{{ formatMs(run.latency_ms) }}</span>
-            <span>{{ formatCount(run.total_tokens) }} tok</span>
+            <span v-if="run.channel !== 'mcp'">{{ formatCount(run.total_tokens) }} tok</span>
             <span>{{ CHANNEL[run.channel] || run.channel }}</span>
             <span v-if="run.warnings.length" v-tip="run.warnings.map(warningLabel).join('、')" class="flag">
               <CircleAlert :size="14" />

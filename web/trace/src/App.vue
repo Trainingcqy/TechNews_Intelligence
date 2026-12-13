@@ -7,7 +7,7 @@ import RequestDetail from "./components/RequestDetail.vue";
 import RunList from "./components/RunList.vue";
 import SpanDetail from "./components/SpanDetail.vue";
 import TraceTree from "./components/TraceTree.vue";
-import { formatCount, formatMs, formatTime, shortId } from "./format";
+import { formatCount, formatMs, formatTime, runTitle, shortId } from "./format";
 import { CHANNEL, STATUS } from "./labels";
 import { useTheme } from "./theme";
 import { buildTrace } from "./trace";
@@ -240,7 +240,7 @@ onMounted(() => {
       </div>
       <template v-if="trace">
         <header class="run-header">
-          <h2 class="question">{{ trace.run.user_message }}</h2>
+          <h2 class="question">{{ runTitle(trace.run) }}</h2>
           <div class="chips">
             <span class="status" :class="`status-${trace.run.status}`">{{ STATUS[trace.run.status] || trace.run.status }}</span>
             <span>{{ formatTime(trace.run.started_at) }}</span>

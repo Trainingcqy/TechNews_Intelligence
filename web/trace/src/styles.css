@@ -29,6 +29,7 @@
   --code-bg: #f1f3f4;
   --code-ink: #1f1f1f;
   --selected-color: #e9ecef;
+  --page-selected-color: #e9ecef;
   --scrollbar-thumb: #c4c7c5;
   --scrollbar-thumb-hover: #a8abaa;
   --tooltip-bg: #303030;
@@ -40,6 +41,7 @@
   --list-width: 320px;
   --scrollbar-size: 10px;
   --fade-size: 48px;
+  --row-gap: 4px;
   --transition-smooth: 0.3s cubic-bezier(0.4, 0, 0.2, 1);
   --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
 }
@@ -66,7 +68,8 @@
     --chip-bg: #2a2a2a;
     --code-bg: #171a1f;
     --code-ink: #e3e3e3;
-    --selected-color: #333333;
+    --selected-color: #171717;
+    --page-selected-color: #0a0a0a;
     --scrollbar-thumb: #5c5c5c;
     --scrollbar-thumb-hover: #757575;
     --tooltip-bg: #e3e3e3;
@@ -100,7 +103,8 @@
   --chip-bg: #2a2a2a;
   --code-bg: #171a1f;
   --code-ink: #e3e3e3;
-  --selected-color: #333333;
+  --selected-color: #171717;
+  --page-selected-color: #0a0a0a;
   --scrollbar-thumb: #5c5c5c;
   --scrollbar-thumb-hover: #757575;
   --tooltip-bg: #e3e3e3;
@@ -594,7 +598,7 @@ select {
 
 @media (hover: hover) and (pointer: fine) {
   .select-trigger:hover {
-    background: var(--selected-color);
+    background: var(--active-color);
   }
 }
 
@@ -619,24 +623,26 @@ select {
   padding: 6px;
   list-style: none;
   border: 1px solid var(--border-color);
-  border-radius: 12px;
+  border-radius: 18px;
   background: var(--surface-color);
   box-shadow: var(--menu-shadow);
 }
 
 .select-option {
   padding: 8px 12px;
-  border-radius: 8px;
+  border-radius: 13px;
   font-size: 13px;
   white-space: nowrap;
   cursor: pointer;
 }
 
 .select-option.active {
-  background: var(--selected-color);
+  background: var(--hover-color);
 }
 
+/* The chosen option keeps its fill while the pointer or the keyboard is on it. */
 .select-option[aria-selected="true"] {
+  background: var(--selected-color);
   font-weight: 600;
 }
 
@@ -663,12 +669,18 @@ select {
   list-style: none;
 }
 
+/* The gap keeps a selected row and the hovered row next to it apart. */
+.runs > li + li,
+.tree-rows > li + li {
+  margin-top: var(--row-gap);
+}
+
 .run-row {
   width: calc(100% - 16px);
   margin: 0 8px;
   padding: 8px 10px;
   border: none;
-  border-radius: 12px;
+  border-radius: 20px;
   background: transparent;
   text-align: left;
   display: flex;
@@ -687,7 +699,7 @@ select {
 
 .run-row.selected,
 .tree-row.selected {
-  background: var(--selected-color);
+  background: var(--page-selected-color);
 }
 
 .run-question {
@@ -790,7 +802,7 @@ select {
 .tree-row {
   height: 34px;
   margin: 0 8px;
-  border-radius: 10px;
+  border-radius: 999px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) 42%;
   align-items: center;
@@ -872,10 +884,11 @@ select {
   align-self: stretch;
 }
 
+/* The lines reach into the gaps between rows, so they run unbroken down the tree. */
 .grid-line {
   position: absolute;
-  top: 0;
-  bottom: 0;
+  top: calc(var(--row-gap) / -2);
+  bottom: calc(var(--row-gap) / -2);
   width: 1px;
   background: var(--grid-line);
 }

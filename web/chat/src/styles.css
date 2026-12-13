@@ -36,6 +36,7 @@
     --side-nav-rail: 56px;
     --scrollbar-size: 10px;
     --fade-size: 48px;
+    --row-gap: 4px;
     --swiss-ink: #111111;
     --swiss-muted: #626262;
     --swiss-line: rgba(17, 17, 17, 0.42);
@@ -69,7 +70,7 @@
         --text-tertiary: #777;
         --hover-color: #2c2c2c;
         --active-color: #3d3d3d;
-        --selected-color: #333333;
+        --selected-color: #171717;
         --border-color: #333333;
         --primary-blue: #8ab4f8;
         --primary-hover: #c8d0d8;
@@ -118,7 +119,7 @@
     --text-tertiary: #777;
     --hover-color: #2c2c2c;
     --active-color: #3d3d3d;
-    --selected-color: #333333;
+    --selected-color: #171717;
     --border-color: #333333;
     --primary-blue: #8ab4f8;
     --primary-hover: #c8d0d8;
@@ -588,7 +589,7 @@ body {
     height: 100%;
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: var(--row-gap);
     padding: 12px 10px 16px;
     overflow: hidden;
     background: var(--surface-color);
@@ -623,7 +624,7 @@ body {
     gap: 4px;
     padding: 0 12px 0 0;
     border: none;
-    border-radius: 12px;
+    border-radius: 999px;
     background: transparent;
     color: var(--text-primary);
     font-family: inherit;
@@ -632,7 +633,7 @@ body {
     white-space: nowrap;
     overflow: hidden;
     cursor: pointer;
-    transition: background-color var(--transition-smooth), border-radius var(--transition-smooth);
+    transition: background-color var(--transition-smooth);
 }
 
 .nav-row .material-symbols-outlined {
@@ -664,11 +665,6 @@ body {
 .nav-row:disabled {
     opacity: 0.5;
     cursor: default;
-}
-
-/* Collapsed rows are icon buttons: a 36px row with an 18px radius is a circle. */
-.side-nav.collapsed .nav-row {
-    border-radius: 18px;
 }
 
 .side-nav.collapsed .nav-label {
@@ -720,8 +716,13 @@ body {
     display: flex;
     align-items: center;
     height: 36px;
-    border-radius: 12px;
+    border-radius: 999px;
     transition: background-color var(--transition-smooth);
+}
+
+/* The rows keep the gap of the sidebar, so a selected row and the hovered row next to it stay apart. */
+.thread-item + .thread-item {
+    margin-top: var(--row-gap);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -744,7 +745,7 @@ body {
     height: 100%;
     padding: 0 4px 0 12px;
     border: none;
-    border-radius: 12px;
+    border-radius: 999px;
     background: transparent;
     color: var(--text-primary);
     font-family: inherit;

@@ -81,7 +81,7 @@ def render_for_synthesis(registry: EvidenceRegistry, max_chars: int) -> tuple[st
     """The evidence brief, and the ids left out: the items left out whole, then the reads whose body is left out.
 
     This turn's evidence comes first. Over max_chars, history items go first, last registered first, then this turn's
-    reports that were not read, last registered first, then the bodies of this turn's reads, last read first. A read
+    reports that were not read, last registered first, then the bodies of this turn's reads, last registered first. A read
     whose body is left out keeps its entry, with a line saying so. The line of the follows checked without new reports
     leads the brief outside max_chars.
     """

@@ -547,6 +547,8 @@ def _follows(monkeypatch, found=FOLLOWS, hits=(), failing=()):
         return SearchResult(hits=[HIT] if query in hits else [], is_weak_match=False)
 
     monkeypatch.setattr(follows, "search_stories", search_stories)
+    # Two days after the last check of FOLLOWS, so that the search reaches back to it.
+    monkeypatch.setattr(follows, "now_utc", lambda: datetime(2026, 11, 11, 17, 0, tzinfo=timezone.utc))
     return lookups
 
 

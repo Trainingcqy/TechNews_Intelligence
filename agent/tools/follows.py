@@ -7,11 +7,11 @@ import contextvars
 import logging
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, timedelta
 from typing import Callable
 
 from agent import memory
-from agent.config import local_day
+from agent.config import local_day, now_utc
 from agent.evidence import counted
 from agent.memory import Follow
 from agent.retrieval.search import SearchResult, search_stories
@@ -130,8 +130,16 @@ def _commit_check(check: FollowCheck, registry) -> list[str]:
     return lines
 
 
-def _render_scope(check: FollowCheck) -> str:
+def searched_since(check: FollowCheck) -> datetime | None:
+    """The last check, when the search reached back to it; None when the window of check.days began later."""
     checked = check.follow.last_checked_at
-    if checked is None:
+    if checked is None or checked < now_utc() - timedelta(days=check.days):
+        return None
+    return checked
+
+
+def _render_scope(check: FollowCheck) -> str:
+    since = searched_since(check)
+    if since is None:
         return f"last {counted(check.days, 'day', 'days')}"
-    return f"since {local_day(checked)}"
+    return f"since {local_day(since)}"

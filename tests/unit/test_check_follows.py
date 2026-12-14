@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import threading
 from dataclasses import replace
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
@@ -21,6 +21,7 @@ from agent.tools.follows import (
     commit_check_follows,
     follows_trace_output,
     run_check_follows,
+    searched_since,
 )
 from agent.tools.registry import TurnState, commit_call, prepare_call, run_call
 from agent.tools.search import search_trace_output
@@ -104,6 +105,18 @@ def test_each_follow_is_searched_with_its_search_query_since_its_last_check_with
         ("Anthropic", "Anthropic", 14)]
     assert result.told == {"a.com/1": date(2026, 11, 20), "b.com/2": date(2026, 11, 25)}
     assert tool.warnings == []
+
+
+def test_a_follow_checked_before_the_search_window_is_reported_over_the_window(monkeypatch):
+    now = datetime(2026, 12, 14, 0, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(follows, "now_utc", lambda: now)
+
+    def check(checked: datetime) -> FollowCheck:
+        return FollowCheck(_follow("OpenAI", checked), "OpenAI", 30, None, None)
+
+    # The search covers the last 30 days, so an older check is not where the reported range starts.
+    assert searched_since(check(now - timedelta(days=29))) == now - timedelta(days=29)
+    assert searched_since(check(now - timedelta(days=31))) is None
 
 
 def test_each_search_runs_in_its_own_search_span_under_the_tool_span(monkeypatch):

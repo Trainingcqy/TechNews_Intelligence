@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 
 from agent.config import local_day
 from agent.evidence import EvidenceRegistry
-from agent.tools.follows import FollowCheck
+from agent.tools.follows import FollowCheck, searched_since
 from agent.tools.history import HistoryResult
 from agent.tools.read import ReadResult
 from agent.tools.registry import SEARCH_TOOLS, ToolPayload, story_hits
@@ -177,7 +177,7 @@ def _searched(payload: ToolPayload, today: date) -> ProcessItem:
 def _checked(check: FollowCheck) -> ProcessItem:
     # The English search terms are a translation of the follow and stay in the trace.
     name = check.follow.query
-    checked_at = check.follow.last_checked_at
+    checked_at = searched_since(check)
     span = f"{local_day(checked_at)} 以来" if checked_at else f"最近 {check.days} 天"
     outcome = _outcome(span, check.result.hits if check.result else [], check.error is not None)
     return ProcessItem(CHECK, f"{name}{_joint(name)}的新动态", outcome)

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import date, datetime
+
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
 from langgraph.graph import END
 from langgraph.types import Send
@@ -20,7 +22,7 @@ from agent.context import build_context
 from agent.evidence import EvidenceRegistry, counted
 from agent.llm import call_text, call_with_tools, coerce_to_text
 from agent.retrieval.corpus import load_corpus_overview
-from agent.tools.follows import FollowCheck
+from agent.tools.follows import FollowCheck, searched_since
 from agent.tools.registry import (
     REPLY_TO_USER,
     ToolPayload,
@@ -290,10 +292,12 @@ def _render_not_found(follows_reply: str | None, follow_checks: list[FollowCheck
         return NO_FOLLOWS_TEXT[language]
     if follows_reply == "no_new_reports":
         return no_new_reports_text(language, [
-            (check.follow.query,
-             check.follow.last_checked_at.astimezone(user_zone()).date() if check.follow.last_checked_at else None,
-             check.days) for check in follow_checks])
+            (check.follow.query, _local_date(searched_since(check)), check.days) for check in follow_checks])
     return NOT_FOUND_TEXT[language]
+
+
+def _local_date(moment: datetime | None) -> date | None:
+    return moment.astimezone(user_zone()).date() if moment else None
 
 
 def _follows_reply(state, registry: EvidenceRegistry) -> tuple[str | None, list[FollowCheck]]:

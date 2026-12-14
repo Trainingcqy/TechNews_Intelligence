@@ -270,6 +270,22 @@ def test_fetch_candidates_by_query_rerank_on_uses_reranker_order(monkeypatch, tr
     assert rerank.output == {"ranked": [{"article_id": 2, "score": 0.95}, {"article_id": 1, "score": 0.12}]}
 
 
+def test_fetch_candidates_by_query_returns_the_connection_before_reranking() -> None:
+    returned = []
+
+    def _rerank(_query, candidates, **_kwargs):
+        assert returned, "the connection is still checked out during the rerank call"
+        return candidates
+
+    with (
+        patch.object(retrieval_mod, "get_conn", lambda: _FakeConn(ROWS)),
+        patch.object(retrieval_mod, "put_conn", returned.append),
+        patch.object(retrieval_mod, "get_query_embedding", lambda _q: None),
+        patch.object(retrieval_mod, "rerank_candidates", _rerank),
+    ):
+        retrieval_mod.fetch_candidates_by_query(query="OpenAI", days=14, limit=2, rerank_mode="llm_rerank")
+
+
 def test_fetch_candidates_by_query_rerank_failure_fallbacks_to_recall_order(monkeypatch, traced) -> None:
     fake_conn = _FakeConn(ROWS)
 

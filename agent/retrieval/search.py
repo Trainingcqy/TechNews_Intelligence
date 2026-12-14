@@ -111,10 +111,11 @@ def fetch_candidates_by_query(
             )
             span.output = {"candidates": [_trace_candidate(row) for row in rows]}
         cur.close()
-        ranked_rows = _rerank_rows(rows, query=query_clean, limit=limit, rerank_mode=resolved_mode)
-        return [candidate_from_row(row) for row in ranked_rows]
     finally:
+        # Returned before reranking: the pool raises when full, and the rerank is an HTTP call.
         put_conn(conn)
+    ranked_rows = _rerank_rows(rows, query=query_clean, limit=limit, rerank_mode=resolved_mode)
+    return [candidate_from_row(row) for row in ranked_rows]
 
 
 @dataclass(frozen=True)

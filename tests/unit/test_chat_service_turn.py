@@ -7,6 +7,7 @@ import json
 import threading
 import time
 import types
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 
 import pytest
@@ -88,6 +89,30 @@ def env(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(quota, "refund_reserved_quota", _refund)
     monkeypatch.setattr(quota, "mark_quota_exhausted_and_notify", _notify)
     return state
+
+
+def test_a_refund_waiting_for_a_worker_still_runs_when_the_request_is_cancelled(monkeypatch) -> None:
+    refunded = threading.Event()
+    monkeypatch.setattr(chat_service.quota_service, "refund_reserved_quota", lambda _token: refunded.set())
+
+    async def cancel_while_queued() -> None:
+        loop = asyncio.get_running_loop()
+        loop.set_default_executor(ThreadPoolExecutor(max_workers=1))
+        release = threading.Event()
+        loop.run_in_executor(None, release.wait)  # the only worker is busy, as with a long turn
+        task = asyncio.create_task(chat_service._refund_quota(TOKEN))
+        await asyncio.sleep(0.05)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        release.set()
+        for _ in range(200):  # the shielded refund finishes in the background
+            if refunded.is_set():
+                break
+            await asyncio.sleep(0.01)
+
+    asyncio.run(cancel_while_queued())
+    assert refunded.is_set()
 
 
 @pytest.mark.parametrize("status", STATUSES)

@@ -189,8 +189,10 @@ def prepare_call(index: int, call: dict, *, state: TurnState, config: AgentConfi
         if remaining == 0:
             return reject(index, call_id, name, "The read limit of this request has been reached.", "read_quota")
         ids = args.ids[:remaining]
-        urls = args.urls[:remaining - len(ids)]
-        dropped = (*args.ids[len(ids):], *args.urls[len(urls):])
+        # A url given twice is read once, so it is reserved once.
+        unique_urls = list(dict.fromkeys(args.urls))
+        urls = unique_urls[:remaining - len(ids)]
+        dropped = (*args.ids[len(ids):], *unique_urls[len(urls):])
         args = args.model_copy(update={"ids": ids, "urls": urls})
         state.read_count += len(ids) + len(urls)
 

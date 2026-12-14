@@ -142,6 +142,12 @@ def test_prepare_read_quota_truncates_ids_then_urls():
     assert state.read_count == 8
 
 
+def test_prepare_reserves_a_url_given_twice_once():
+    state = TurnState(user_url_keys=set(), read_count=0)
+    prepared = _prepare("read_articles", {"urls": ["https://a.com/1", "https://a.com/1"]}, state, AgentConfig())
+    assert (prepared.args.urls, state.read_count) == (["https://a.com/1"], 1)
+
+
 def test_run_call_turns_handler_exception_into_error_payload(monkeypatch):
     def boom(args):
         raise RuntimeError("db down")

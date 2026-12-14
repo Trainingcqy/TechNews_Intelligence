@@ -245,10 +245,11 @@ async def handle_chat_request(body: ChatRequest, token_info: dict, request_id: s
     try:
         answer = await asyncio.to_thread(run_agent_turn, turn)
     except (HTTPException, asyncio.CancelledError):
+        # Synchronous: in a cancelled request another await can be cancelled before the refund runs.
         quota_service.refund_reserved_quota(token_info)
         raise
     except Exception as e:
-        quota_service.refund_reserved_quota(token_info)
+        await asyncio.to_thread(quota_service.refund_reserved_quota, token_info)
         logger.error(
             "[%s] 处理失败: request_id=%s error=%s",
             token_info["email"],
@@ -260,7 +261,7 @@ async def handle_chat_request(body: ChatRequest, token_info: dict, request_id: s
     if answer.status == "answered":
         await asyncio.to_thread(quota_service.mark_quota_exhausted_and_notify, token_info, turn.reservation)
     else:
-        quota_service.refund_reserved_quota(token_info)
+        await asyncio.to_thread(quota_service.refund_reserved_quota, token_info)
     if answer.status == "error":
         raise HTTPException(status_code=503, detail=answer.text)
     return chat_response(turn, answer)

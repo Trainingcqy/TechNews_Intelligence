@@ -14,21 +14,22 @@ from common.db import get_conn, put_conn
 from common.taxonomy import EVENT_KINDS
 from common.urls import url_key
 
-from .embeddings import get_query_embedding as _get_query_embedding
+from .embeddings import get_query_embedding
 from .hybrid import (
     CANDIDATE_MAX,
     CANDIDATE_MULTIPLIER,
     SIM_FLOOR,
-    _clamp_int,
     candidate_from_row,
+    clamp_int,
     fetch_hybrid_rows,
 )
 from .rerank import RERANK_MODE_NONE, rerank_candidates, resolve_rerank_mode
-from .stories import RELATED_LIMIT, browse_stories, fetch_story_members, pick_lead, stats_from_members
+from .stories import fetch_browsed_stories, fetch_story_members, pick_lead, stats_from_members
 
 MAX_ARTICLE_LIMIT = 45
 WEAK_MATCH_THRESHOLD = 0.30
 PROMOTED_MIN_PUBLISHERS = 2
+RELATED_LIMIT = 6
 
 
 def time_window(days: int, start_date: date | None, end_date: date | None,
@@ -45,7 +46,7 @@ def _rows_to_rerank_candidates(rows: list[tuple]) -> list[dict[str, Any]]:
     return [{**candidate_from_row(row), "payload": row} for row in rows]
 
 
-def _finalize_candidate_rows(rows: list[tuple], *, query: str, limit: int, rerank_mode: str) -> list[tuple]:
+def _rerank_rows(rows: list[tuple], *, query: str, limit: int, rerank_mode: str) -> list[tuple]:
     if not rows:
         return []
     if rerank_mode == RERANK_MODE_NONE:
@@ -61,7 +62,7 @@ def _trace_candidate(row: tuple) -> dict[str, Any]:
                                                 "match_score")}}
 
 
-def lookup_candidates_by_query(
+def fetch_candidates_by_query(
     query: str, *, days: int = 14, start_date: date | None = None, end_date: date | None = None,
     limit: int = 5, rerank_mode: str | None = None,
     topic: str | None = None, kinds: tuple[str, ...] | None = None,
@@ -75,14 +76,14 @@ def lookup_candidates_by_query(
         return []
 
     resolved_mode = resolve_rerank_mode(rerank_mode)
-    days = _clamp_int(days, 1, 365)
-    limit = _clamp_int(limit, 1, MAX_ARTICLE_LIMIT)
+    days = clamp_int(days, 1, 365)
+    limit = clamp_int(limit, 1, MAX_ARTICLE_LIMIT)
     start_at, end_at = time_window(days, start_date, end_date, now=now_utc())
     if resolved_mode == RERANK_MODE_NONE:
         candidate_pool_limit = limit
     else:
         candidate_pool_limit = min(limit * CANDIDATE_MULTIPLIER, CANDIDATE_MAX)
-    query_vec = _get_query_embedding(query_clean) if semantic else None
+    query_vec = get_query_embedding(query_clean) if semantic else None
 
     conn = get_conn()
     try:
@@ -106,11 +107,11 @@ def lookup_candidates_by_query(
                 publisher_kind=publisher_kind,
                 seen_after=seen_after,
                 exclude_url_keys=exclude_url_keys,
-                any_term=semantic and query_vec is None,
+                matches_any_term=semantic and query_vec is None,
             )
             span.output = {"candidates": [_trace_candidate(row) for row in rows]}
         cur.close()
-        ranked_rows = _finalize_candidate_rows(rows, query=query_clean, limit=limit, rerank_mode=resolved_mode)
+        ranked_rows = _rerank_rows(rows, query=query_clean, limit=limit, rerank_mode=resolved_mode)
         return [candidate_from_row(row) for row in ranked_rows]
     finally:
         put_conn(conn)
@@ -119,21 +120,72 @@ def lookup_candidates_by_query(
 @dataclass(frozen=True)
 class SearchResult:
     hits: list[StoryHit]
-    weak_match: bool
+    is_weak_match: bool
     browsed: dict[int, list[int]] = field(default_factory=dict)
 
 
 def _related(lead: Article, members: list[Article],
-             in_window: Callable[[Article], bool]) -> tuple[tuple[Article, ...], int]:
+             is_in_window: Callable[[Article], bool]) -> tuple[tuple[Article, ...], int]:
     """The other members inside the search's window, at most RELATED_LIMIT, and the number of those outside it."""
     others = [m for m in members if m.article_id != lead.article_id]
-    listed = [m for m in others if in_window(m)]
+    listed = [m for m in others if is_in_window(m)]
     outside = len(others) - len(listed)
     if len(listed) > RELATED_LIMIT:
         # sorted() is stable, so each group keeps its time order.
         kept = sorted(listed, key=lambda m: m.publisher_kind == lead.publisher_kind)[:RELATED_LIMIT]
         listed = sorted(kept, key=lambda m: m.published_at)
     return tuple(listed), outside
+
+
+def _first_candidate_by_story(candidates: list[dict[str, Any]]) -> dict[int, dict[str, Any]]:
+    first_by_story: dict[int, dict[str, Any]] = {}
+    for candidate in candidates:
+        first_by_story.setdefault(candidate["article"].story_id, candidate)
+    return first_by_story
+
+
+def _ranked_story_ids(browsed: dict[int, list[int]], candidate_by_story: dict[int, dict[str, Any]],
+                      limit: int) -> list[int]:
+    """The browsed stories, then the other stories of the candidates, up to limit."""
+    candidate_story_ids = [story_id for story_id in candidate_by_story if story_id not in browsed]
+    return (list(browsed) + candidate_story_ids)[:limit]
+
+
+def _story_hit(story_id: int, members: list[Article], candidate: dict[str, Any] | None,
+               passing_ids: list[int] | None, is_in_window: Callable[[Article], bool]) -> StoryHit | None:
+    """The hit of a story, led by its first candidate or else by the pick of its members that passed the browse; None
+    when none of those was loaded."""
+    if candidate:
+        lead = candidate["article"]
+        match_score = candidate["match_score"]
+    else:
+        passing = [m for m in members if m.article_id in passing_ids]
+        if not passing:
+            return None
+        lead = pick_lead(passing)
+        match_score = None
+    related, outside_window = _related(lead, members, is_in_window)
+    return StoryHit(lead=lead, stats=stats_from_members(story_id, members), related=related,
+                    match_score=match_score, outside_window=outside_window)
+
+
+def _story_hits(story_ids: list[int], members_by_story: dict[int, list[Article]],
+                candidate_by_story: dict[int, dict[str, Any]], browsed: dict[int, list[int]],
+                is_in_window: Callable[[Article], bool]) -> list[StoryHit]:
+    hits = []
+    for story_id in story_ids:
+        members = members_by_story.get(story_id)
+        if not members:
+            continue
+        hit = _story_hit(story_id, members, candidate_by_story.get(story_id), browsed.get(story_id), is_in_window)
+        if hit is not None:
+            hits.append(hit)
+    return hits
+
+
+def _is_weak_match(candidates: list[dict[str, Any]], browsed: dict[int, list[int]]) -> bool:
+    # Browsed stories match the query literally, however weak the first candidate is.
+    return bool(candidates) and not browsed and candidates[0]["match_score"] < WEAK_MATCH_THRESHOLD
 
 
 def search_stories(
@@ -144,19 +196,16 @@ def search_stories(
     semantic: bool = True,
 ) -> SearchResult:
     candidates: list[dict[str, Any]] = []
-    leads: dict[int, dict[str, Any]] = {}
     if query:
-        candidates = lookup_candidates_by_query(
+        candidates = fetch_candidates_by_query(
             query, days=days, start_date=start_date, end_date=end_date, limit=MAX_ARTICLE_LIMIT,
             topic=topic, kinds=kinds, publisher_kind=publisher_kind,
             seen_after=seen_after, exclude_url_keys=exclude_url_keys, semantic=semantic,
         )
-        for candidate in candidates:
-            leads.setdefault(candidate["article"].story_id, candidate)
-
+    candidate_by_story = _first_candidate_by_story(candidates)
     start_at, end_at = time_window(days, start_date, end_date, now=now_utc())
 
-    def in_window(article: Article) -> bool:
+    def is_in_window(article: Article) -> bool:
         # Topic, kind and publisher kind are left out, so that an official release and its media reports are listed
         # together.
         return (start_at <= article.published_at < end_at
@@ -170,42 +219,18 @@ def search_stories(
         if not query or sort == "importance":
             # With a query, only stories about it that several publishers reported are ranked by importance; the
             # relevance order fills the remaining places.
-            browsed = browse_stories(
+            browsed = fetch_browsed_stories(
                 cur, start_at=start_at, end_at=end_at, topic=topic,
                 kinds=kinds if kinds is not None else EVENT_KINDS,
                 publisher_kind=publisher_kind, sort=sort, limit=limit,
                 about=query, min_publishers=PROMOTED_MIN_PUBLISHERS if query else 1,
                 seen_after=seen_after, exclude_url_keys=exclude_url_keys,
             )
-        story_ids = (list(browsed) + [story_id for story_id in leads if story_id not in browsed])[:limit]
-        members = fetch_story_members(cur, story_ids)
-        stories = [
-            (story_id, members[story_id], stats_from_members(story_id, members[story_id]))
-            for story_id in story_ids
-            if members.get(story_id)
-        ]
+        story_ids = _ranked_story_ids(browsed, candidate_by_story, limit)
+        members_by_story = fetch_story_members(cur, story_ids)
         cur.close()
     finally:
         put_conn(conn)
 
-    hits: list[StoryHit] = []
-    for story_id, group, stats in stories:
-        candidate = leads.get(story_id)
-        if candidate:
-            lead = candidate["article"]
-        else:
-            eligible = [m for m in group if m.article_id in browsed[story_id]]
-            if not eligible:
-                continue
-            lead = pick_lead(eligible)
-        related, outside_window = _related(lead, group, in_window)
-        hits.append(StoryHit(
-            lead=lead,
-            stats=stats,
-            related=related,
-            match_score=candidate["match_score"] if candidate else None,
-            outside_window=outside_window,
-        ))
-    # Browsed stories match the query literally, however weak the first candidate is.
-    weak_match = bool(candidates) and not browsed and candidates[0]["match_score"] < WEAK_MATCH_THRESHOLD
-    return SearchResult(hits=hits, weak_match=weak_match, browsed=browsed)
+    hits = _story_hits(story_ids, members_by_story, candidate_by_story, browsed, is_in_window)
+    return SearchResult(hits=hits, is_weak_match=_is_weak_match(candidates, browsed), browsed=browsed)

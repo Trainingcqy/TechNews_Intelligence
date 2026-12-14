@@ -56,7 +56,7 @@ def _pairs(ctx):
     return [(type(m), m.content) for m in ctx.messages]
 
 
-def test_keeps_last_turns_but_collects_user_urls_from_all_history(monkeypatch):
+def test_keeps_last_turns_but_collects_user_url_keys_from_all_history(monkeypatch):
     lookups = _patch(monkeypatch, urls=["https://a.com/old", "https://a.com/new"])
     history = [
         _user("q1 https://u.com/1"), _model("a1[1]", citation_urls=["https://a.com/old"]),
@@ -69,7 +69,7 @@ def test_keeps_last_turns_but_collects_user_urls_from_all_history(monkeypatch):
 
     assert _pairs(ctx) == [(HumanMessage, "q2"), (AIMessage, "a2"), (HumanMessage, "q3"), (AIMessage, "a3[E1]")]
     assert lookups == [["a.com/new"]]
-    assert ctx.user_urls == {"u.com/1"}
+    assert ctx.user_url_keys == {"u.com/1"}
     assert (ctx.history_turns, ctx.turns_used) == (3, 2)
 
 

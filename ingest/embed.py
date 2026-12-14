@@ -79,20 +79,26 @@ def embed_batch(
         logger.exception("embed batch starting at %s failed", items[0].article_id)
         kind, detail = "unexpected", f"{type(exc).__name__}: {exc}"
     else:
-        for item, vector in zip(items, vectors):
-            try:
-                with transaction() as cur:
-                    store.record_embed_success(cur, item.article_id, vector, MODEL)
-            except Exception as exc:
-                logger.exception("embed %s: storing the vector failed", item.article_id)
-                with transaction() as cur:
-                    store.record_failure(
-                        cur, item.article_id, "embed", "unexpected", f"{type(exc).__name__}: {exc}", config
-                    )
+        _store_vectors(items, vectors, transaction=transaction, config=config)
         return
     for item in items:
         with transaction() as cur:
             store.record_failure(cur, item.article_id, "embed", kind, detail, config)
+
+
+def _store_vectors(
+    items: list[store.EmbedItem], vectors: list[list[float]], *, transaction: store.Transaction, config: IngestConfig
+) -> None:
+    for item, vector in zip(items, vectors):
+        try:
+            with transaction() as cur:
+                store.record_embed_success(cur, item.article_id, vector, MODEL)
+        except Exception as exc:
+            logger.exception("embed %s: storing the vector failed", item.article_id)
+            with transaction() as cur:
+                store.record_failure(
+                    cur, item.article_id, "embed", "unexpected", f"{type(exc).__name__}: {exc}", config
+                )
 
 
 def run_embed(config: IngestConfig, *, transaction: store.Transaction) -> None:
@@ -100,6 +106,6 @@ def run_embed(config: IngestConfig, *, transaction: store.Transaction) -> None:
     if not api_key:
         raise ValueError("JINA_API_KEY is required for the embed stage.")
     with transaction() as cur:
-        items = store.take_embed(cur)
+        items = store.load_embed_items(cur)
     for start in range(0, len(items), config.embed_batch_size):
         embed_batch(items[start : start + config.embed_batch_size], transaction=transaction, config=config, api_key=api_key)

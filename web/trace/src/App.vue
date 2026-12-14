@@ -1,7 +1,7 @@
 <script setup>
 import { ArrowLeft, LogOut, Moon, PanelLeftClose, PanelLeftOpen, RefreshCw, Sun } from "@lucide/vue";
 import { computed, onMounted, ref } from "vue";
-import { createTraceClient } from "./api";
+import { createTraceClient, errorMessage } from "./api";
 import LlmDetail from "./components/LlmDetail.vue";
 import RequestDetail from "./components/RequestDetail.vue";
 import RunList from "./components/RunList.vue";
@@ -10,7 +10,7 @@ import TraceTree from "./components/TraceTree.vue";
 import { formatCount, formatMs, formatTime, runTitle, shortId } from "./format";
 import { CHANNEL, STATUS } from "./labels";
 import { useTheme } from "./theme";
-import { buildTrace } from "./trace";
+import { buildTrace, ROOT_KEY } from "./trace";
 
 const STORAGE_KEY = "technews_trace_dashboard_token";
 const PAGE_SIZE = 50;
@@ -32,7 +32,7 @@ const loadingRuns = ref(false);
 const selectedId = ref("");
 const detail = ref(null);
 const loadingDetail = ref(false);
-const selectedKey = ref("request");
+const selectedKey = ref(ROOT_KEY);
 const modelIo = ref({});
 
 const listCollapsed = ref(false);
@@ -95,7 +95,7 @@ function showError(error) {
     authError.value = "token 无效，请重新输入。";
     return;
   }
-  errorText.value = String(error?.detail || error?.message || error);
+  errorText.value = errorMessage(error);
 }
 
 async function loadRuns({ append = false } = {}) {
@@ -128,7 +128,7 @@ async function loadRuns({ append = false } = {}) {
 
 async function selectRun(requestId, { reveal = true } = {}) {
   selectedId.value = requestId;
-  selectedKey.value = "request";
+  selectedKey.value = ROOT_KEY;
   modelIo.value = {};
   loadingDetail.value = true;
   if (reveal) stage.value = "trace";
@@ -158,7 +158,7 @@ async function loadModelIo(spanId) {
     if (selectedId.value === requestId) modelIo.value = { ...modelIo.value, [spanId]: { data: payload.model_io } };
   } catch (error) {
     if (selectedId.value !== requestId) return;
-    const message = error?.status === 404 ? "没有记录完整的输入输出" : String(error?.detail || error?.message || error);
+    const message = error?.status === 404 ? "没有记录完整的输入输出" : errorMessage(error);
     modelIo.value = { ...modelIo.value, [spanId]: { error: message } };
   }
 }

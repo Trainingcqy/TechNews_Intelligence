@@ -29,6 +29,10 @@ def user_zone() -> tzinfo:
     return _USER_ZONE.get()
 
 
+def local_day(moment: datetime) -> str:
+    return f"{moment.astimezone(user_zone()):%Y-%m-%d}"
+
+
 @contextmanager
 def using_zone(zone: tzinfo) -> Iterator[None]:
     token = _USER_ZONE.set(zone)
@@ -74,13 +78,13 @@ class AgentConfig:
 
 def load_config() -> AgentConfig:
     overrides: dict[str, int] = {}
-    raw = os.environ.get("AGENT_MAX_STEPS", "").strip()
-    if raw:
-        steps = int(raw)
-        if not 1 <= steps <= 6:
-            raise ValueError(f"AGENT_MAX_STEPS must be between 1 and 6, got {raw!r}")
-        overrides["max_steps"] = steps
-    raw = os.environ.get("AGENT_HISTORY_TURNS", "").strip()
-    if raw:
-        overrides["history_turns"] = int(raw)
+    max_steps_text = os.environ.get("AGENT_MAX_STEPS", "").strip()
+    if max_steps_text:
+        max_steps = int(max_steps_text)
+        if not 1 <= max_steps <= 6:
+            raise ValueError(f"AGENT_MAX_STEPS must be between 1 and 6, got {max_steps_text!r}")
+        overrides["max_steps"] = max_steps
+    history_turns_text = os.environ.get("AGENT_HISTORY_TURNS", "").strip()
+    if history_turns_text:
+        overrides["history_turns"] = int(history_turns_text)
     return AgentConfig(**overrides)

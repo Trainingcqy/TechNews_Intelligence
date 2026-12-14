@@ -170,11 +170,11 @@ def test_load_messages_for_token_reads_the_latest_messages_of_every_web_thread_o
         ([], None),
     ],
 )
-def test_last_turn_for_token_returns_the_closing_pair(monkeypatch: pytest.MonkeyPatch, rows, expected) -> None:  # noqa: ANN001
+def test_load_last_turn_for_token_returns_the_closing_pair(monkeypatch: pytest.MonkeyPatch, rows, expected) -> None:  # noqa: ANN001
     cursor = _FakeCursor(fetchone_values=[(1,)], fetchall_value=rows)
     monkeypatch.setattr(conv_mod, "db_cursor", _db_context(cursor))
 
-    assert conv_mod.last_turn_for_token("thread-001", 7) == expected
+    assert conv_mod.load_last_turn_for_token("thread-001", 7) == expected
     assert "metadata->>'token_id' = %s" in cursor.calls[0][0]
     assert cursor.calls[1][1] == ("thread-001",)
 

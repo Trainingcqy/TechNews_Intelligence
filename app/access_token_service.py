@@ -50,15 +50,20 @@ def verify_token(token: str) -> dict:
         put_conn(conn)
 
 
+def _is_token_usable(row: tuple) -> bool:
+    _token, quota, used, status, unlimited = row
+    return bool(unlimited) or (str(status or "") == "active" and int(used) < int(quota))
+
+
 def request_access_token(email: str) -> dict:
     """Create a new access token or resend a still-usable existing token."""
-    token = secrets.token_urlsafe(32)
+    new_token = secrets.token_urlsafe(32)
     conn = get_conn()
     try:
         cur = conn.cursor()
         cur.execute(
             """
-            SELECT id, token, quota, used, status, notified, tier, unlimited
+            SELECT token, quota, used, status, unlimited
             FROM access_tokens
             WHERE email = %s
             ORDER BY created_at DESC
@@ -67,27 +72,22 @@ def request_access_token(email: str) -> dict:
             (email,),
         )
         existing = cur.fetchone()
-        if existing:
-            ex_id, ex_token, ex_quota, ex_used, ex_status, ex_notified, ex_tier, ex_unlimited = existing
-            del ex_id, ex_notified, ex_tier
-            existing_is_usable = bool(ex_unlimited) or (
-                str(ex_status or "") == "active" and int(ex_used) < int(ex_quota)
-            )
-            if existing_is_usable:
-                cur.close()
-                remaining = int(ex_quota) if bool(ex_unlimited) else int(ex_quota) - int(ex_used)
-                send_token_email(email, ex_token, remaining)
-                return {"message": "Token 已重新发送至邮箱", "request_id": None}
+        if existing and _is_token_usable(existing):
+            cur.close()
+            existing_token, quota, used, _status, unlimited = existing
+            remaining = int(quota) if unlimited else int(quota) - int(used)
+            send_token_email(email, existing_token, remaining)
+            return {"message": "Token 已重新发送至邮箱", "request_id": None}
 
         cur.execute(
             "INSERT INTO access_tokens (email, token, quota) VALUES (%s, %s, %s) RETURNING id",
-            (email, token, quota_service.DEFAULT_QUOTA),
+            (email, new_token, quota_service.DEFAULT_QUOTA),
         )
         record_id = cur.fetchone()[0]
         conn.commit()
         cur.close()
 
-        send_token_email(email, token, quota_service.DEFAULT_QUOTA)
+        send_token_email(email, new_token, quota_service.DEFAULT_QUOTA)
         logger.info("new access token issued: %s (id=%s)", email, record_id)
         return {"message": "Token 已发送至邮箱", "request_id": record_id}
     except Exception as e:
@@ -98,8 +98,8 @@ def request_access_token(email: str) -> dict:
         put_conn(conn)
 
 
-def get_quota(token: str) -> QuotaResponse:
-    """Return token quota usage and status."""
+def find_quota(token: str) -> QuotaResponse | None:
+    """Return token quota usage and status, or None when the token does not exist."""
     conn = get_conn()
     try:
         cur = conn.cursor()
@@ -110,7 +110,7 @@ def get_quota(token: str) -> QuotaResponse:
         row = cur.fetchone()
         cur.close()
         if not row:
-            raise HTTPException(status_code=404, detail="Token 不存在")
+            return None
         quota, used, status, unlimited = row
         return QuotaResponse(
             quota=int(quota),
@@ -121,6 +121,14 @@ def get_quota(token: str) -> QuotaResponse:
         )
     finally:
         put_conn(conn)
+
+
+def get_quota(token: str) -> QuotaResponse:
+    """Return token quota usage and status."""
+    result = find_quota(token)
+    if result is None:
+        raise HTTPException(status_code=404, detail="Token 不存在")
+    return result
 
 
 def approve_access_request(record_id: int, tier: int) -> tuple[str, int]:

@@ -8,7 +8,8 @@ from agent.config import AgentConfig
 from agent.evidence import EvidenceRegistry
 from agent.tools import read
 from agent.trace import request_trace
-from agent.tools.registry import PreparedCall, ReadArticlesArgs, TurnState, prepare_call
+from agent.tools.registry import TurnState, prepare_call
+from agent.tools.types import PreparedCall, ReadArticlesArgs
 from agent.types import Article
 from common.urls import url_key
 
@@ -39,7 +40,7 @@ def _fake_db(monkeypatch, *, articles=(), bodies=None):
 
 def _read(registry, state=None, **fields):
     prepared = PreparedCall(index=0, call_id="c", name="read_articles", args=ReadArticlesArgs(**fields))
-    result = read.run_read_articles(prepared, registry=registry, state=state or TurnState(user_urls=set()))
+    result = read.run_read_articles(prepared, registry=registry, state=state or TurnState(user_url_keys=set()))
     return result, read.commit_read_articles(prepared.args, result, registry=registry)
 
 
@@ -59,7 +60,7 @@ def test_url_must_come_from_user_unless_mcp(monkeypatch):
     assert result.items[0].error == "the link was not provided by the user"
     assert outcome.gather_text.endswith(f"[{url}] read failed: the link was not provided by the user.")
 
-    for state in (TurnState(user_urls={url_key(url)}), TurnState(user_urls=set(), allow_any_library_url=True)):
+    for state in (TurnState(user_url_keys={url_key(url)}), TurnState(user_url_keys=set(), allow_any_library_url=True)):
         result, outcome = _read(EvidenceRegistry(), state, urls=[url])
         assert result.items[0].error is None and outcome.ok is True
 
@@ -67,13 +68,13 @@ def test_url_must_come_from_user_unless_mcp(monkeypatch):
 def test_url_not_in_library(monkeypatch):
     _fake_db(monkeypatch)
     url = "https://example.com/other"
-    result, outcome = _read(EvidenceRegistry(), TurnState(user_urls={url_key(url)}), urls=[url])
+    result, outcome = _read(EvidenceRegistry(), TurnState(user_url_keys={url_key(url)}), urls=[url])
     assert result.items[0].error == "the link is not in the news database"
     assert outcome.ok is False
 
 
 def test_read_limit_exhausted():
-    state = TurnState(user_urls=set(), read_count=8)
+    state = TurnState(user_url_keys=set(), read_count=8)
     outcome = prepare_call(0, {"name": "read_articles", "args": {"ids": ["E1"]}, "id": "c"},
                            state=state, config=AgentConfig(max_read_articles=8))
     assert (outcome.ok, outcome.reason, outcome.gather_text) == (False, "read_quota", "The read limit of this request has been reached.")
@@ -84,7 +85,7 @@ def test_targets_over_the_read_quota_are_reported(monkeypatch):
     _fake_db(monkeypatch, bodies={30: "正文"})
     registry = EvidenceRegistry()
     registry.add_article(ARTICLE, "summary")
-    state = TurnState(user_urls=set(), read_count=7)
+    state = TurnState(user_url_keys=set(), read_count=7)
     prepared = prepare_call(0, {"name": "read_articles", "args": {"ids": ["E1", "E2"], "urls": ["https://a.com/x"]},
                                 "id": "c"}, state=state, config=AgentConfig(max_read_articles=8))
 
@@ -111,7 +112,7 @@ def test_article_without_body_registers_summary_and_skips_fetch(monkeypatch):
     registry = EvidenceRegistry()
     url = "https://techcrunch.com/genie-4"
 
-    result, outcome = _read(registry, TurnState(user_urls={url_key(url)}), urls=[url])
+    result, outcome = _read(registry, TurnState(user_url_keys={url_key(url)}), urls=[url])
 
     assert (result.items[0].text, result.items[0].error) == (None, "no full text stored")
     assert registry.get("E1").level == "summary"

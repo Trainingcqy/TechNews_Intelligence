@@ -5,7 +5,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 
 import agent.llm as llm
 from agent import trace_store
-from agent.llm import ModelCallError, ModelHandle, build_models, call_text, call_with_tools, coerce_to_text, extract_json_object
+from agent.llm import ModelCallError, ModelHandle, build_models, call_text, call_with_tools, coerce_to_text
 from agent.trace import request_trace
 
 _GATHER = '[gather]\nprovider = "deepseek"\nmodel = "g-model"\n'
@@ -101,10 +101,3 @@ def test_coerce_to_text() -> None:
     assert coerce_to_text(["a", {"text": "b"}, {"type": "image"}, 3]) == "a\nb"
     assert coerce_to_text(None) == ""
     assert coerce_to_text(12) == "12"
-
-
-def test_extract_json_object() -> None:
-    assert extract_json_object('```json\n{"a": 1}\n```') == {"a": 1}
-    assert extract_json_object('结果如下 {"a": {"b": 2}} 以上') == {"a": {"b": 2}}
-    assert extract_json_object("[1, 2]") is None
-    assert extract_json_object("not json") is None

@@ -167,7 +167,7 @@ def test_brief_marks_entries_cited_in_a_past_answer_once_told_is_written() -> No
     plain, _ = render_for_synthesis(registry, 100_000)
     assert "Cited in the answer" not in plain
 
-    registry.told.update({"techcrunch.com/genie-4": date(2026, 11, 25), "h.com/9": date(2026, 11, 20)})
+    registry.told_on_by_key.update({"techcrunch.com/genie-4": date(2026, 11, 25), "h.com/9": date(2026, 11, 20)})
     marked, _ = render_for_synthesis(registry, 100_000)
 
     # After the coverage line, or the line before Summary when there is none; history items are marked too.

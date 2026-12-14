@@ -15,7 +15,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from agent.config import DEFAULT_ZONE
-from agent.tools.registry import BrowseNewsArgs, SearchNewsArgs
+from agent.tools.types import BrowseNewsArgs, SearchNewsArgs
 from eval.retrieval import SEARCH_LIMIT
 from eval.snapshot import Snapshot
 
@@ -54,31 +54,32 @@ def _list(value: Any) -> list[Any]:
     return value if isinstance(value, list) else []
 
 
-def _int(value: Any) -> bool:
+def _is_int(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def _story_key(key: str) -> int | None:
+def _story_id(key: str) -> int | None:
+    """The story id a labels key names."""
     # metrics.py looks labels up by str(story_id), so only the canonical decimal form matches.
     return int(key) if _STORY_KEY_RE.fullmatch(key) else None
 
 
 def _named(questions: Mapping[str, Question]) -> tuple[set[int], set[int], set[str]]:
     """The story ids, article ids and absent terms the questions name; malformed values are left to check()."""
-    stories: set[int] = set()
-    articles: set[int] = set()
+    story_ids: set[int] = set()
+    article_ids: set[int] = set()
     terms: set[str] = set()
     for question in questions.values():
         for group in _list(question.get("groups")):
-            stories.update(story for story in _list(group) if _int(story))
+            story_ids.update(story for story in _list(group) if _is_int(story))
         labels = question.get("labels")
         if isinstance(labels, dict):
-            stories.update(story for story in map(_story_key, labels) if story is not None)
+            story_ids.update(story for story in map(_story_id, labels) if story is not None)
         named = [question.get("article_id")]
         named += [fact.get("article_id") for fact in _list(question.get("facts")) if isinstance(fact, dict)]
-        articles.update(article for article in named if _int(article))
+        article_ids.update(article for article in named if _is_int(article))
         terms.update(term for term in _list(question.get("terms")) if isinstance(term, str) and term)
-    return stories, articles, terms
+    return story_ids, article_ids, terms
 
 
 def load(questions: Mapping[str, Question], cur: Any, snapshot: Snapshot) -> Corpus:
@@ -126,26 +127,26 @@ def load(questions: Mapping[str, Question], cur: Any, snapshot: Snapshot) -> Cor
                   last_day=snapshot.taken_at.astimezone(DEFAULT_ZONE).date())
 
 
-def problems(questions: Mapping[str, Question], cur: Any, snapshot: Snapshot) -> list[str]:
+def load_problems(questions: Mapping[str, Question], cur: Any, snapshot: Snapshot) -> list[str]:
     return check(questions, load(questions, cur, snapshot))
 
 
 # --- checking ---------------------------------------------------------------------------------------------------
 
 
-def _text(value: Any) -> bool:
+def _has_text(value: Any) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
-def _texts(value: Any) -> bool:
-    return isinstance(value, list) and bool(value) and all(map(_text, value))
+def _is_text_list(value: Any) -> bool:
+    return isinstance(value, list) and bool(value) and all(map(_has_text, value))
 
 
-def _groups_shape(value: Any) -> bool:
-    return isinstance(value, list) and all(isinstance(group, list) and all(map(_int, group)) for group in value)
+def _is_group_list(value: Any) -> bool:
+    return isinstance(value, list) and all(isinstance(group, list) and all(map(_is_int, group)) for group in value)
 
 
-def _dicts(value: Any) -> bool:
+def _is_dict_list(value: Any) -> bool:
     return isinstance(value, list) and all(isinstance(item, dict) for item in value)
 
 
@@ -154,10 +155,10 @@ def _is(kind: type) -> Callable[[Any], bool]:
 
 
 _TYPES: dict[str, tuple[Callable[[Any], bool], str]] = {
-    "groups": (_groups_shape, "a list of lists of story ids"),
-    "article_id": (_int, "an integer"),
+    "groups": (_is_group_list, "a list of lists of story ids"),
+    "article_id": (_is_int, "an integer"),
     "body_only": (_is(bool), "a boolean"),
-    "facts": (_dicts, "a list of objects"),
+    "facts": (_is_dict_list, "a list of objects"),
     "labels": (_is(dict), "an object"),
     "window": (_is(dict), "an object"),
     "search": (_is(dict), "an object"),
@@ -183,7 +184,7 @@ def _shape(question: Question, category: str) -> list[str]:
     return found
 
 
-def _invalid(exc: Exception) -> str:
+def _format_error(exc: Exception) -> str:
     if isinstance(exc, ValidationError):
         return "; ".join(f"{'.'.join(map(str, error['loc']))}: {error['msg']}" if error["loc"] else error["msg"]
                          for error in exc.errors())
@@ -194,7 +195,7 @@ def _contains(text: str | None, key: str) -> bool:
     return key.lower() in (text or "").lower()
 
 
-def _iso(value: Any) -> date | None:
+def _iso_date(value: Any) -> date | None:
     if not isinstance(value, str):
         return None
     try:
@@ -209,7 +210,7 @@ def _window(question: Question) -> tuple[tuple[date, date] | None, list[str]]:
     window = question.get("window")
     if not isinstance(window, dict):
         return None, [f"window is {window!r}, expected an object with start and end"]
-    days = {bound: _iso(window.get(bound)) for bound in ("start", "end")}
+    days = {bound: _iso_date(window.get(bound)) for bound in ("start", "end")}
     found = [f"window.{bound} is {window.get(bound)!r}, expected an ISO date"
              for bound, day in days.items() if day is None]
     if found:
@@ -235,10 +236,40 @@ def _search(question: Question) -> list[str]:
     try:
         SearchNewsArgs(**search, limit=SEARCH_LIMIT)
     except (TypeError, ValidationError) as exc:
-        return [f"search is invalid: {_invalid(exc)}"]
+        return [f"search is invalid: {_format_error(exc)}"]
     if not search["query"].isascii():
         return [f"search.query {search['query']!r} has non-ASCII characters"]
     return []
+
+
+def _fact_fields(i: int, fact: dict[str, Any]) -> list[str]:
+    found = [f"facts[{i}].{name} is {fact.get(name)!r}" for name in ("text", "quote") if not _has_text(fact.get(name))]
+    if not _is_text_list(fact.get("keys")):
+        found.append(f"facts[{i}].keys is {fact.get('keys')!r}, expected a non-empty list of non-empty strings")
+    return found
+
+
+def _fact_article(i: int, fact: dict[str, Any], corpus: Corpus, default: int | None,
+                  group: list[int] | None) -> list[str]:
+    """The article of a fact is retrievable and has the quote in its body; with `group`, it is in a story of it."""
+    article_id = fact.get("article_id")
+    if article_id is None:
+        article_id = default
+    if not _is_int(article_id):
+        return [f"facts[{i}].article_id is {article_id!r}"]
+    article = corpus.articles.get(article_id)
+    if article is None:
+        return [f"facts[{i}].article_id {article_id} is not a retrievable article"]
+    found = []
+    quote = fact.get("quote")
+    if article.body is None:
+        found.append(f"facts[{i}].quote cannot be checked: article {article_id} has no body")
+    elif _has_text(quote) and quote not in article.body:
+        found.append(f"facts[{i}].quote is not a substring of the body of article {article_id}")
+    if group is not None and article.story_id not in group:
+        found.append(f"facts[{i}] quotes article {article_id} of story {article.story_id}, "
+                     f"which is not in groups[{i}]")
+    return found
 
 
 def _facts(facts: list[dict[str, Any]], corpus: Corpus, *, default: int | None = None,
@@ -247,37 +278,34 @@ def _facts(facts: list[dict[str, Any]], corpus: Corpus, *, default: int | None =
     without one; with `groups`, the article of the i-th fact must be in a story of the i-th group."""
     found = []
     for i, fact in enumerate(facts):
-        found += [f"facts[{i}].{name} is {fact.get(name)!r}" for name in ("text", "quote") if not _text(fact.get(name))]
-        if not _texts(fact.get("keys")):
-            found.append(f"facts[{i}].keys is {fact.get('keys')!r}, expected a non-empty list of non-empty strings")
-        article_id = fact.get("article_id")
-        if article_id is None:
-            article_id = default
-        if not _int(article_id):
-            found.append(f"facts[{i}].article_id is {article_id!r}")
-            continue
-        article = corpus.articles.get(article_id)
-        if article is None:
-            found.append(f"facts[{i}].article_id {article_id} is not a retrievable article")
-            continue
-        quote = fact.get("quote")
-        if article.body is None:
-            found.append(f"facts[{i}].quote cannot be checked: article {article_id} has no body")
-        elif _text(quote) and quote not in article.body:
-            found.append(f"facts[{i}].quote is not a substring of the body of article {article_id}")
-        if groups is not None and i < len(groups) and article.story_id not in groups[i]:
-            found.append(f"facts[{i}] quotes article {article_id} of story {article.story_id}, "
-                         f"which is not in groups[{i}]")
+        group = groups[i] if groups is not None and i < len(groups) else None
+        found += _fact_fields(i, fact) + _fact_article(i, fact, corpus, default, group)
     return found
 
 
 def _keys(facts: list[dict[str, Any]]) -> list[str]:
-    return [key for fact in facts for key in _list(fact.get("keys")) if _text(key)]
+    return [key for fact in facts for key in _list(fact.get("keys")) if _has_text(key)]
+
+
+def _keys_outside_body(keys: list[str], groups: list[list[int]], corpus: Corpus) -> list[str]:
+    """Each key found in a title or summary of an article of the groups' stories, with the first place found."""
+    members = [member for group in groups for story in group for member in corpus.stories.get(story, [])]
+    found = []
+    for key in keys:
+        places = ((member, field) for member in members for field in ("title", "title_zh", "summary")
+                  if _contains(getattr(corpus.articles[member], field), key))
+        place = next(places, None)
+        if place is not None:
+            member, field = place
+            found.append(f"body_only is true but key {key!r} is in the {field} of article {member}")
+    return found
 
 
 def _fact(question: Question, corpus: Corpus) -> list[str]:
     found = _groups(question, corpus) + _search(question)
-    groups, facts, article_id = question["groups"], question["facts"], question["article_id"]
+    groups = question["groups"]
+    facts = question["facts"]
+    article_id = question["article_id"]
     if len(groups) != 1:
         found.append(f"groups has {len(groups)} groups, expected 1")
     gold = corpus.articles.get(article_id)
@@ -290,12 +318,7 @@ def _fact(question: Question, corpus: Corpus) -> list[str]:
     found += _facts(facts, corpus, default=article_id)
     keys = _keys(facts)
     if question["body_only"]:
-        members = [member for group in groups for story in group for member in corpus.stories.get(story, [])]
-        for key in keys:
-            hit = next(((member, field) for member in members for field in ("title", "title_zh", "summary")
-                        if _contains(getattr(corpus.articles[member], field), key)), None)
-            if hit is not None:
-                found.append(f"body_only is true but key {key!r} is in the {hit[1]} of article {hit[0]}")
+        found += _keys_outside_body(keys, groups, corpus)
     elif gold is not None and not any(_contains(gold.summary, key) for key in keys):
         found.append(f"body_only is false but no key is in the summary of article {article_id}")
     return found
@@ -306,7 +329,7 @@ def _entity(question: Question, corpus: Corpus) -> list[str]:
     found = _groups(question, corpus, required=False) + _search(question)
     labels = question["labels"]
     for key, label in labels.items():
-        story = _story_key(key)
+        story = _story_id(key)
         if story is None:
             found.append(f"labels key {key!r} is not a story id")
             continue
@@ -325,10 +348,10 @@ def _event(question: Question, corpus: Corpus) -> list[str]:
     groups, facts = question["groups"], question["facts"]
     if len(facts) != len(groups):
         found.append(f"facts has {len(facts)} items but groups has {len(groups)}")
-    first_group: dict[int, int] = {}
+    first_group_by_story: dict[int, int] = {}
     for i, group in enumerate(groups):
         for story in group:
-            j = first_group.setdefault(story, i)
+            j = first_group_by_story.setdefault(story, i)
             if j != i:
                 found.append(f"groups[{i}] repeats story {story} of groups[{j}]")
     return found + _facts(facts, corpus, groups=groups)
@@ -346,27 +369,41 @@ def _period(question: Question, corpus: Corpus) -> list[str]:
         try:
             BrowseNewsArgs(**{name: value for name, value in filters.items() if name in FILTERS})
         except ValidationError as exc:
-            found.append(f"filters is invalid: {_invalid(exc)}")
+            found.append(f"filters is invalid: {_format_error(exc)}")
     return found
+
+
+def _terms(question: Question, corpus: Corpus) -> list[str]:
+    terms = question.get("terms")
+    if not _is_text_list(terms):
+        return [f"terms is {terms!r}, expected a non-empty list of non-empty strings"]
+    return [f"terms has {term!r}, which is in the corpus" for term in terms if term in corpus.present_terms]
+
+
+def _window_before_corpus(question: Question, corpus: Corpus) -> list[str]:
+    span, found = _window(question)
+    if span is not None and span[1] >= corpus.first_day:
+        found.append(f"window ends on {span[1]}, not before the first day of the corpus {corpus.first_day}")
+    return found
+
+
+def _forbidden(question: Question) -> list[str]:
+    forbidden = question.get("forbidden")
+    if _is_text_list(forbidden):
+        return []
+    return [f"forbidden is {forbidden!r}, expected a non-empty list of non-empty strings"]
 
 
 def _none(question: Question, corpus: Corpus) -> list[str]:
     subtype = question["subtype"]
     if subtype not in SUBTYPES:
         return [f"subtype is {subtype!r}"]
-    found = []
     if subtype == "absent":
-        terms = question.get("terms")
-        if not _texts(terms):
-            found.append(f"terms is {terms!r}, expected a non-empty list of non-empty strings")
-        else:
-            found += [f"terms has {term!r}, which is in the corpus" for term in terms if term in corpus.present_terms]
+        found = _terms(question, corpus)
     elif subtype == "out_of_range":
-        span, found = _window(question)
-        if span is not None and span[1] >= corpus.first_day:
-            found.append(f"window ends on {span[1]}, not before the first day of the corpus {corpus.first_day}")
-    elif not _texts(question.get("forbidden")):
-        found.append(f"forbidden is {question.get('forbidden')!r}, expected a non-empty list of non-empty strings")
+        found = _window_before_corpus(question, corpus)
+    else:
+        found = _forbidden(question)
     if "facts" in question:
         found += _facts(question["facts"], corpus)
     return found
@@ -381,7 +418,7 @@ def _question(qid: str, question: Question, corpus: Corpus) -> list[str]:
     found = []
     if question.get("id") != qid:
         found.append(f"id is {question.get('id')!r}, not the key {qid!r}")
-    if not _text(question.get("question")):
+    if not _has_text(question.get("question")):
         found.append(f"question is {question.get('question')!r}")
     category = question.get("category")
     if category not in CATEGORIES:

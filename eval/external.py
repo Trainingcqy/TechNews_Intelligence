@@ -16,9 +16,9 @@ from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree
 
-from eval.judge import PROMPTS, SCHEMAS, Reply, Statement, call_judge, check_output, support_request
+from eval.judge import DEFAULT_MODEL, Reply, Request, Statement, ask_judge, call_judge, format_outcome, support_request
 from eval.parallel import run_all
-from eval.records import append_jsonl, read_jsonl
+from eval.records import append_jsonl, is_selected, read_jsonl
 from eval.stats import Estimate, cohen_kappa, estimate
 
 RECORDS_FILE = "external.jsonl"
@@ -47,27 +47,38 @@ _TOKEN_SPACE_RE = re.compile(rf"(?<={_CJK}) +| +(?={_CJK})")
 def _first_sheet(path: Path) -> list[dict[str, str]]:
     """The rows of the first sheet of an .xlsx file, each a mapping from column letters to the text of the cell."""
     with zipfile.ZipFile(path) as book:
-        shared = []
-        if "xl/sharedStrings.xml" in book.namelist():
-            for item in ElementTree.fromstring(book.read("xl/sharedStrings.xml")).findall(f"{_SHEET_NS}si"):
-                shared.append("".join(t.text or "" for t in item.iter(f"{_SHEET_NS}t")))
-        targets = {rel.get("Id"): rel.get("Target")
-                   for rel in ElementTree.fromstring(book.read("xl/_rels/workbook.xml.rels"))}
-        first = ElementTree.fromstring(book.read("xl/workbook.xml")).find(f"{_SHEET_NS}sheets")[0]
-        sheet = ElementTree.fromstring(book.read("xl/" + targets[first.get(_REL_ID)].lstrip("/").removeprefix("xl/")))
+        shared = _shared_strings(book)
+        sheet = ElementTree.fromstring(book.read(_first_sheet_path(book)))
     rows = []
     for row in sheet.iter(f"{_SHEET_NS}row"):
         cells = {}
         for cell in row.findall(f"{_SHEET_NS}c"):
-            value = cell.find(f"{_SHEET_NS}v")
-            if value is None:
-                text = ""
-            else:
-                # A cell of type s holds the number of a shared string; a label is a plain number.
-                text = shared[int(value.text)] if cell.get("t") == "s" else value.text or ""
-            cells[re.match(r"[A-Z]+", cell.get("r"))[0]] = text
+            cells[re.match(r"[A-Z]+", cell.get("r"))[0]] = _cell_text(cell, shared)
         rows.append(cells)
     return rows
+
+
+def _shared_strings(book: zipfile.ZipFile) -> list[str]:
+    if "xl/sharedStrings.xml" not in book.namelist():
+        return []
+    items = ElementTree.fromstring(book.read("xl/sharedStrings.xml")).findall(f"{_SHEET_NS}si")
+    return ["".join(t.text or "" for t in item.iter(f"{_SHEET_NS}t")) for item in items]
+
+
+def _first_sheet_path(book: zipfile.ZipFile) -> str:
+    """The path in the archive of the first sheet of the workbook, through the relationship that names its file."""
+    target_by_id = {rel.get("Id"): rel.get("Target")
+                    for rel in ElementTree.fromstring(book.read("xl/_rels/workbook.xml.rels"))}
+    first_sheet = ElementTree.fromstring(book.read("xl/workbook.xml")).find(f"{_SHEET_NS}sheets")[0]
+    return "xl/" + target_by_id[first_sheet.get(_REL_ID)].lstrip("/").removeprefix("xl/")
+
+
+def _cell_text(cell: ElementTree.Element, shared: list[str]) -> str:
+    value = cell.find(f"{_SHEET_NS}v")
+    if value is None:
+        return ""
+    # A cell of type s holds the number of a shared string; a label is a plain number.
+    return shared[int(value.text)] if cell.get("t") == "s" else value.text or ""
 
 
 def load_fact_cls(folder: str | Path) -> list[Item]:
@@ -108,7 +119,7 @@ def file_hashes(folder: str | Path) -> dict[str, str]:
 # --- running the judge ---
 
 
-def judge_items(items: Sequence[Item], out: str | Path, *, model: str = "claude-sonnet-5-5", effort: str = "high",
+def judge_items(items: Sequence[Item], out: str | Path, *, model: str = DEFAULT_MODEL, effort: str = "high",
                 workers: int = 4, only: Sequence[str] | None = None,
                 call: Callable[..., Reply] = call_judge) -> dict[str, int]:
     """One first round of support per item; an item with a record without error is not sent again."""
@@ -118,28 +129,26 @@ def judge_items(items: Sequence[Item], out: str | Path, *, model: str = "claude-
     counts = {"ok": 0, "failed": 0}
 
     def judge(item: Item) -> None:
-        statements = [Statement(i, text, (1,)) for i, text in enumerate(item.sentences)]
-        request = support_request(statements, {s.index: [REPORT_ID] for s in statements},
-                                  {REPORT_ID: f"[{REPORT_ID}] Title: Source document\n{item.document}"})
-        reply = call(PROMPTS["support"]["instructions"], request.material, SCHEMAS["support"], model=model,
-                     effort=effort)
-        error = reply.error
-        if error is None:
-            error = check_output(reply.output, SCHEMAS["support"], request.expected)
+        request = _support_request(item)
+        reply = ask_judge(call, "support", request, model=model, effort=effort)
         record = {"id": item.id, "group": item.group, "unit": item.unit, "labels": list(item.labels),
-                  "input": request.input, "output": reply.output if error is None else None, "model": reply.model,
-                  "latency_ms": reply.latency_ms, "cost_usd": reply.cost_usd, "error": error}
-        cost = "-" if reply.cost_usd is None else f"${reply.cost_usd:.4f}"
+                  "input": request.input, "output": reply.output, "model": reply.model,
+                  "latency_ms": reply.latency_ms, "cost_usd": reply.cost_usd, "error": reply.error}
         with lock:
             append_jsonl(out, record)
-            counts["ok" if error is None else "failed"] += 1
-            print(f"{item.id:<24} {len(item.sentences)} sentences  {reply.latency_ms / 1000:.1f}s  "
-                  f"{cost}{'' if error is None else '  ' + error}", flush=True)
+            counts["ok" if reply.error is None else "failed"] += 1
+            print(f"{item.id:<24} {len(item.sentences)} sentences  {format_outcome(reply)}", flush=True)
 
-    run_all([lambda item=item: judge(item) for item in items
-             if item.id not in done and (only is None or any(item.id.startswith(prefix) for prefix in only))],
+    run_all([lambda item=item: judge(item) for item in items if item.id not in done and is_selected(item.id, only)],
             workers)
     return counts
+
+
+def _support_request(item: Item) -> Request:
+    """A first round of support on the sentences of an item, each citing the document as the one report."""
+    statements = [Statement(i, text, (1,)) for i, text in enumerate(item.sentences)]
+    return support_request(statements, {s.index: [REPORT_ID] for s in statements},
+                           {REPORT_ID: f"[{REPORT_ID}] Title: Source document\n{item.document}"})
 
 
 # --- scores ---
@@ -169,9 +178,9 @@ class Scores:
     kappa: float | None
 
 
-def scores(records: Iterable[Mapping[str, Any]], group: str | None = None, *, factual: bool = False) -> Scores:
-    """Over the records without error, of one group or of all; with `factual`, only over the sentences the judge took
-    to state news facts."""
+def scores(records: Iterable[Mapping[str, Any]], group: str | None = None, *, factual_only: bool = False) -> Scores:
+    """Over the records without error, of one group or of all; with `factual_only`, only over the sentences the judge
+    took to state news facts."""
     pairs: list[tuple[bool, bool]] = []
     precision: dict[str, list[tuple[float, float]]] = {}
     recall: dict[str, list[tuple[float, float]]] = {}
@@ -179,19 +188,31 @@ def scores(records: Iterable[Mapping[str, Any]], group: str | None = None, *, fa
     for record in records:
         if record["error"] is not None or (group is not None and record["group"] != group):
             continue
-        judged = {item["index"]: item for item in record["output"]["statements"]}
-        kept = [(judged[i], consistent) for i, consistent in enumerate(record["labels"])
-                if judged[i]["factual"] or not factual]
-        found = [(item["factual"] and not item["supported"], not consistent) for item, consistent in kept]
-        not_factual += sum(not item["factual"] for item, _ in kept)
-        both = sum(judge and person for judge, person in found)
-        precision.setdefault(record["unit"], []).append((both, sum(judge for judge, _ in found)))
-        recall.setdefault(record["unit"], []).append((both, sum(person for _, person in found)))
-        pairs += found
-    by_person = sum(person for _, person in pairs)
-    clean = len(pairs) - by_person
-    rates = [sum(judge for judge, person in pairs if person) / by_person if by_person else None,
-             sum(not judge for judge, person in pairs if not person) / clean if clean else None]
-    return Scores(sentences=len(pairs), by_person=by_person, by_judge=sum(judge for judge, _ in pairs),
-                  not_factual=not_factual, precision=estimate(precision), recall=estimate(recall),
-                  balanced_accuracy=None if None in rates else sum(rates) / 2, kappa=cohen_kappa(pairs))
+        sentences = _scored_sentences(record, factual_only)
+        flags = [(item["factual"] and not item["supported"], not consistent) for item, consistent in sentences]
+        not_factual += sum(not item["factual"] for item, _ in sentences)
+        flagged_by_both = sum(judge and person for judge, person in flags)
+        precision.setdefault(record["unit"], []).append((flagged_by_both, sum(judge for judge, _ in flags)))
+        recall.setdefault(record["unit"], []).append((flagged_by_both, sum(person for _, person in flags)))
+        pairs += flags
+    return Scores(sentences=len(pairs), by_person=sum(person for _, person in pairs),
+                  by_judge=sum(judge for judge, _ in pairs), not_factual=not_factual, precision=estimate(precision),
+                  recall=estimate(recall), balanced_accuracy=_balanced_accuracy(pairs), kappa=cohen_kappa(pairs))
+
+
+def _scored_sentences(record: Mapping[str, Any], factual_only: bool) -> list[tuple[dict[str, Any], bool]]:
+    """Each sentence of a record that is scored, as the judge's item about it and whether the person found it
+    consistent; with `factual_only`, only the sentences the judge took to state news facts are."""
+    item_by_index = {item["index"]: item for item in record["output"]["statements"]}
+    return [(item_by_index[i], consistent) for i, consistent in enumerate(record["labels"])
+            if item_by_index[i]["factual"] or not factual_only]
+
+
+def _balanced_accuracy(pairs: Sequence[tuple[bool, bool]]) -> float | None:
+    """The mean of the judge's rate on the sentences the person flagged and on the others, flagging the first and not
+    the second; None when the person flagged every sentence or none."""
+    by_person = [judge for judge, person in pairs if person]
+    not_by_person = [judge for judge, person in pairs if not person]
+    if not by_person or not not_by_person:
+        return None
+    return (sum(by_person) / len(by_person) + sum(not judge for judge in not_by_person) / len(not_by_person)) / 2

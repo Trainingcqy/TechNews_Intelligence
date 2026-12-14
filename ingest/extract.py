@@ -73,7 +73,7 @@ _SHORT_COST = 3
 _LABEL_COST = 100
 # Score from which the article counts as found, so that a section label, a stretch without text or what follows an
 # article ends it.
-_FOUND = 40
+_FOUND_SCORE = 40
 _STATEMENT_WORDS = 3
 _DIVERSITY_TOKENS, _MIN_DIVERSITY = 40, 0.5
 _REPEATED = 3
@@ -91,28 +91,35 @@ def extract_article(content: str, title: str | None) -> str:
     what follows the notice is the site's, such as teasers of other articles.
     """
     lines = content.splitlines()
-    paywall = next((i for i, line in enumerate(lines) if _PAYWALL.search(line)), None)
-    if paywall is not None:
-        lines = lines[:paywall]
+    paywall_line = next((i for i, line in enumerate(lines) if _PAYWALL.search(line)), None)
+    if paywall_line is not None:
+        lines = lines[:paywall_line]
     span = _article_span(lines, title)
     if span is None:
-        return "" if paywall is not None else content.strip()
+        return "" if paywall_line is not None else content.strip()
     start, end = span
-    kept, seen = [], set()
-    for line in lines[start:end + 1]:
-        key = _text(line).lower()
-        if _MEDIA.fullmatch(line.strip()) or (len(key) >= _KEY_CHARS and key in seen):
-            continue
-        if not line.strip() and kept and not kept[-1].strip():
-            continue
-        seen.add(key)
-        kept.append(line)
+    kept = _drop_repeats([line for line in lines[start:end + 1] if not _MEDIA.fullmatch(line.strip())])
     # A horizontal rule or other line of markup only does not open or close the article.
     while kept and not _text(kept[0]):
         kept.pop(0)
     while kept and not _text(kept[-1]):
         kept.pop()
     return "\n".join(kept)
+
+
+def _drop_repeats(lines: list[str]) -> list[str]:
+    """The lines without the paragraphs that repeat an earlier one and the blank lines after a blank line."""
+    kept: list[str] = []
+    seen: set[str] = set()
+    for line in lines:
+        key = _text(line).lower()
+        is_repeat = len(key) >= _KEY_CHARS and key in seen
+        is_second_blank = not line.strip() and bool(kept) and not kept[-1].strip()
+        if is_repeat or is_second_blank:
+            continue
+        seen.add(key)
+        kept.append(line)
+    return kept
 
 
 def is_paywalled(content: str) -> bool:
@@ -133,42 +140,48 @@ def _is_notice(text: str) -> bool:
     return bool(_COOKIE.search(text)) or len({m.lower() for m in _PRIVACY.findall(text)}) >= 2
 
 
-def _line_score(line: str, in_code: bool, repeated: bool) -> int:
-    stripped = line.strip()
-    if not stripped or in_code or stripped.startswith("|"):
-        return 0
-    text = _text(stripped)
+def _line_score(line: str, is_repeated: bool) -> int:
+    """The score of a line outside code blocks and tables."""
+    text = _text(line.strip())
     if not text:
         return 0
-    tokens = _WORD.findall(text)
-    words = len(tokens)
+    words = _WORD.findall(text)
+    word_count = len(words)
     label = text.rstrip(":")
     if _SECTION_END.fullmatch(label) or _READ_MORE.fullmatch(label):
         return -_LABEL_COST
-    if repeated or _is_notice(text) or (
-            words < _LONG_WORDS and (_BOILERPLATE.search(text) or _CALL_TO_ACTION.search(text))):
-        return -max(words, _SHORT_COST)
-    head = [token.lower() for token in tokens[:_DIVERSITY_TOKENS]]
-    if len(head) >= _PROSE_WORDS and len(set(head)) / len(head) < _MIN_DIVERSITY:
-        # A row of repeated link labels, such as "Share on Facebook Share on X".
+    if is_repeated or _is_notice(text) or _is_short_boilerplate(text, word_count):
+        return -max(word_count, _SHORT_COST)
+    if _is_link_row(words):
         return -_SHORT_COST
-    terminal = bool(_TERMINAL.search(text))
-    if words >= _LONG_WORDS or (words >= _SHORT_WORDS and terminal):
-        return words
-    if words >= _PROSE_WORDS:
+    is_sentence = word_count >= _SHORT_WORDS and bool(_TERMINAL.search(text))
+    if word_count >= _LONG_WORDS or is_sentence:
+        return word_count
+    if word_count >= _PROSE_WORDS:
         return 0
     return -_SHORT_COST
 
 
+def _is_short_boilerplate(text: str, word_count: int) -> bool:
+    return word_count < _LONG_WORDS and bool(_BOILERPLATE.search(text) or _CALL_TO_ACTION.search(text))
+
+
+def _is_link_row(words: list[str]) -> bool:
+    """A row of repeated link labels, such as "Share on Facebook Share on X"."""
+    head = [word.lower() for word in words[:_DIVERSITY_TOKENS]]
+    return len(head) >= _PROSE_WORDS and len(set(head)) / len(head) < _MIN_DIVERSITY
+
+
 def _title_line(lines: list[str], title: str | None) -> int | None:
     """Index of the first heading that repeats the title, or a part of it when the title also carries the site name."""
-    parts = [words for part in _TITLE_SEPARATOR.split(title or "")
-             if len(words := set(_TITLE_WORD.findall(part.lower()))) >= 2]
+    part_words = [set(_TITLE_WORD.findall(part.lower())) for part in _TITLE_SEPARATOR.split(title or "")]
+    title_parts = [words for words in part_words if len(words) >= 2]
     for i, line in enumerate(lines):
-        if line.lstrip().startswith("#"):
-            found = set(_TITLE_WORD.findall(line.lower()))
-            if any(len(words & found) / len(words) >= 0.8 for words in parts):
-                return i
+        if not line.lstrip().startswith("#"):
+            continue
+        heading_words = set(_TITLE_WORD.findall(line.lower()))
+        if any(len(words & heading_words) / len(words) >= 0.8 for words in title_parts):
+            return i
     return None
 
 
@@ -190,74 +203,133 @@ def _list_blocks(lines: list[str]) -> list[list[int]]:
 
 def _score_lines(lines: list[str]) -> tuple[list[int], list[bool | None]]:
     """Each line's score, and whether it is filler: text that is not the article. Blank lines are neither (None)."""
-    counts: dict[str, int] = {}
+    repeated_keys = _repeated_keys(lines)
+    table_lines = {i for i, line in enumerate(lines) if line.strip().startswith("|")}
+    non_filler_lines = _code_lines(lines) | table_lines
+    scores = [0 if i in non_filler_lines else _line_score(line, is_repeated=_text(line).lower() in repeated_keys)
+              for i, line in enumerate(lines)]
+    # The items of a list of statements belong to the article; a list of short items is more likely navigation.
+    for i in _statement_items(lines):
+        if scores[i] == -_SHORT_COST:
+            scores[i] = 0
+        if scores[i] == 0:
+            non_filler_lines.add(i)
+    filler_flags = [None if not line.strip() or not _text(line) else i not in non_filler_lines and scores[i] <= 0
+                    for i, line in enumerate(lines)]
+    return scores, filler_flags
+
+
+def _repeated_keys(lines: list[str]) -> set[str]:
+    count_by_key: dict[str, int] = {}
     for line in lines:
         key = _text(line).lower()
         if len(key) >= _KEY_CHARS:
-            counts[key] = counts.get(key, 0) + 1
-    scores, neutral, in_code = [], [], False
-    for line in lines:
-        fence = line.strip().startswith("```")
-        repeated = counts.get(_text(line).lower(), 0) >= _REPEATED
-        scores.append(0 if fence else _line_score(line, in_code, repeated))
-        neutral.append(fence or in_code or line.strip().startswith("|"))
-        if fence:
-            in_code = not in_code
-    # The items of a list of statements belong to the article; a list of short items is more likely navigation.
+            count_by_key[key] = count_by_key.get(key, 0) + 1
+    return {key for key, count in count_by_key.items() if count >= _REPEATED}
+
+
+def _code_lines(lines: list[str]) -> set[int]:
+    """Indices of the lines of fenced code blocks, the fences included."""
+    code_lines: set[int] = set()
+    is_in_code = False
+    for i, line in enumerate(lines):
+        is_fence = line.strip().startswith("```")
+        if is_fence or is_in_code:
+            code_lines.add(i)
+        if is_fence:
+            is_in_code = not is_in_code
+    return code_lines
+
+
+def _statement_items(lines: list[str]) -> list[int]:
+    items: list[int] = []
     for block in _list_blocks(lines):
-        sizes = sorted(len(_WORD.findall(_text(lines[i]))) for i in block)
-        if len(block) < 2 or sizes[len(sizes) // 2] < _STATEMENT_WORDS:
-            continue
-        for i in block:
-            if scores[i] == -_SHORT_COST:
-                scores[i] = 0
-            if scores[i] == 0:
-                neutral[i] = True
-    filler = [None if not line.strip() or not _text(line) else not neutral[i] and scores[i] <= 0
-              for i, line in enumerate(lines)]
-    return scores, filler
+        word_counts = sorted(len(_WORD.findall(_text(lines[i]))) for i in block)
+        median_words = word_counts[len(word_counts) // 2]
+        if len(block) >= 2 and median_words >= _STATEMENT_WORDS:
+            items.extend(block)
+    return items
 
 
 def _article_span(lines: list[str], title: str | None) -> tuple[int, int] | None:
-    scores, filler = _score_lines(lines)
-    first = _title_line(lines, title)
+    scores, filler_flags = _score_lines(lines)
+    title_line = _title_line(lines, title)
     # The title heading starts the article only when little prose comes before it.
-    if first is not None and sum(s for s in scores[:first] if s > 0) >= _PREFIX_WORDS:
-        first = None
-    begin = 0 if first is None else first + 1
-    best, span, run, start, streak = 0, None, 0, begin, 0
-    for i in range(begin, len(lines)):
-        if filler[i] is not None:
-            streak = streak + 1 if filler[i] else 0
-        # After the title heading, the article found so far ends at a section label or a long stretch without text.
-        # Without the heading the run is not cut, since a long table can separate an article from its later parts.
-        section_end = scores[i] == -_LABEL_COST and _SECTION_END.fullmatch(_text(lines[i]).rstrip(":"))
-        if first is not None and best >= _FOUND and (streak >= _MAX_FILLER or section_end):
-            break
-        if run <= 0:
-            run, start = 0, i
-        run += scores[i]
-        if run > best:
-            best, span = run, (start, i)
-    if span is None:
+    starts_after_title = title_line is not None and sum(s for s in scores[:title_line] if s > 0) < _PREFIX_WORDS
+    begin = title_line + 1 if starts_after_title else 0
+    # After the title heading, the article found so far ends at a section label or a long stretch without text.
+    # Without the heading the run is not cut, since a long table can separate an article from its later parts.
+    end_lines = _article_end_lines(lines, scores, filler_flags, begin) if starts_after_title else set()
+    run = _best_run(scores, begin, end_lines)
+    if run is None:
         return None
-    start, end = span
-    # Lines next to the run that cost nothing, such as a standfirst, a table or a list of statements, belong to it.
-    taken = 0
-    while start - 1 >= begin and scores[start - 1] >= 0 and taken < _EXTEND_FILLER:
+    start, end = _extend_run(run, scores, filler_flags, begin)
+    return _cut_at_attachment(lines, scores, start, end)
+
+
+def _article_end_lines(lines: list[str], scores: list[int], filler_flags: list[bool | None], begin: int) -> set[int]:
+    """Indices of the lines that end an article found before them: section labels, and each line of a stretch
+    without article text from its _MAX_FILLER-th filler line on."""
+    end_lines: set[int] = set()
+    filler_streak = 0
+    for i in range(begin, len(lines)):
+        if filler_flags[i] is not None:
+            filler_streak = filler_streak + 1 if filler_flags[i] else 0
+        is_section_end = scores[i] == -_LABEL_COST and bool(_SECTION_END.fullmatch(_text(lines[i]).rstrip(":")))
+        if filler_streak >= _MAX_FILLER or is_section_end:
+            end_lines.add(i)
+    return end_lines
+
+
+def _best_run(scores: list[int], begin: int, end_lines: set[int]) -> tuple[int, int] | None:
+    """The run of lines from begin with the highest total score, or None when no line scores above zero. Once the
+    best run scores _FOUND_SCORE, the search stops at the next of end_lines."""
+    best_score = 0
+    best_span = None
+    run_score = 0
+    run_start = begin
+    for i in range(begin, len(scores)):
+        if best_score >= _FOUND_SCORE and i in end_lines:
+            break
+        if run_score <= 0:
+            run_score = 0
+            run_start = i
+        run_score += scores[i]
+        if run_score > best_score:
+            best_score = run_score
+            best_span = (run_start, i)
+    return best_span
+
+
+def _extend_run(
+    run: tuple[int, int], scores: list[int], filler_flags: list[bool | None], begin: int
+) -> tuple[int, int]:
+    """Lines next to the run that cost nothing, such as a standfirst, a table or a list of statements, belong to it."""
+    start, end = run
+    fillers_before = 0
+    while start - 1 >= begin and scores[start - 1] >= 0 and fillers_before < _EXTEND_FILLER:
         start -= 1
-        taken += bool(filler[start])
-    taken = 0
-    while end + 1 < len(lines) and scores[end + 1] >= 0 and taken < _EXTEND_FILLER:
+        fillers_before += bool(filler_flags[start])
+    fillers_after = 0
+    while end + 1 < len(scores) and scores[end + 1] >= 0 and fillers_after < _EXTEND_FILLER:
         end += 1
-        taken += bool(filler[end])
-    # What follows the article ends it, although it can score as prose. A heading does not end like a sentence.
-    found = 0
-    for i in range(start, end + 1):
-        text = _text(lines[i])
-        label = text.rstrip(":")
-        heading = _ATTACHMENT.fullmatch(label) and not _TERMINAL.search(label)
-        if found >= _FOUND and (heading or _AUTHOR_BIO.match(text)):
-            return start, i - 1
-        found += max(scores[i], 0)
+        fillers_after += bool(filler_flags[end])
     return start, end
+
+
+def _cut_at_attachment(lines: list[str], scores: list[int], start: int, end: int) -> tuple[int, int]:
+    """What follows the article ends it, although it can score as prose."""
+    prose_score = 0
+    for i in range(start, end + 1):
+        if prose_score >= _FOUND_SCORE and _is_attachment_start(lines[i]):
+            return start, i - 1
+        prose_score += max(scores[i], 0)
+    return start, end
+
+
+def _is_attachment_start(line: str) -> bool:
+    """An attachment heading or an author bio. A heading does not end like a sentence."""
+    text = _text(line)
+    label = text.rstrip(":")
+    is_heading = bool(_ATTACHMENT.fullmatch(label)) and not _TERMINAL.search(label)
+    return is_heading or bool(_AUTHOR_BIO.match(text))

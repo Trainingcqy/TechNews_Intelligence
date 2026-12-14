@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import importlib
 import sys
-from contextlib import contextmanager
 from datetime import datetime, timezone
 
 import pytest
@@ -24,27 +23,16 @@ class _FakeCursor:
     def __init__(self, handler):  # noqa: ANN001
         self.handler = handler
         self.calls: list[tuple[str, tuple]] = []
-        self.description = []
-        self.rows = []
 
-    def execute(self, sql, params=()):  # noqa: ANN001
+    def fetch_dicts(self, sql, params=()):  # noqa: ANN001
         self.calls.append((" ".join(str(sql).split()), tuple(params or ())))
         columns, rows = self.handler(self.calls[-1][0], self.calls[-1][1])
-        self.description = [(column,) for column in columns]
-        self.rows = rows
-
-    def fetchall(self):  # noqa: ANN001
-        return self.rows
+        return [dict(zip(columns, row)) for row in rows]
 
 
 def _install_db(monkeypatch: pytest.MonkeyPatch, trace_api_mod, handler) -> _FakeCursor:  # noqa: ANN001
     cursor = _FakeCursor(handler)
-
-    @contextmanager
-    def _ctx():
-        yield None, cursor
-
-    monkeypatch.setattr(trace_api_mod, "db_cursor", _ctx)
+    monkeypatch.setattr(trace_api_mod, "fetch_dicts", cursor.fetch_dicts)
     return cursor
 
 

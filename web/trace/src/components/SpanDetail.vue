@@ -1,8 +1,8 @@
 <script setup>
 import { computed } from "vue";
-import { compactArgs, formatDate, formatMs, formatScore, formatTime } from "../format";
+import { compactArgs, formatMs, formatScore, formatTime } from "../format";
 import { DISPOSITION, REASON } from "../labels";
-import { articleTitle, candidateRows, durationMs, nodeTitle, parentOf, rerankScores } from "../trace";
+import { articleMeta, articleTitle, candidateRows, durationMs, nodeTitle, parentOf, rerankScores } from "../trace";
 import WarningList from "./WarningList.vue";
 
 const props = defineProps({
@@ -32,7 +32,7 @@ const stories = computed(() => {
     ...story,
     eid: props.trace.evidenceByArticle.get(story.lead)?.eid || "",
     title: articleTitle(props.trace, story.lead),
-    meta: articleMeta(story.lead),
+    meta: articleMeta(props.trace, story.lead),
     rerank: scores.get(story.lead)
   }));
 });
@@ -58,11 +58,6 @@ const follows = computed(() =>
 const search = computed(() => (isRetrievalStage.value ? parentOf(props.trace, props.node) : null));
 const candidates = computed(() => (search.value ? candidateRows(props.trace, search.value) : []));
 const retrieval = computed(() => search.value?.children.find((child) => child.kind === "retrieval") || null);
-
-function articleMeta(articleId) {
-  const article = props.trace.articles[String(articleId)];
-  return article ? `${article.publisher} ${formatDate(article.event_at)}` : "";
-}
 
 function itemLabel(item) {
   if (item.article_id != null) return props.trace.evidenceByArticle.get(item.article_id)?.eid || item.target;

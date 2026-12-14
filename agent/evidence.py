@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import date
 
-from agent.config import user_zone
+from agent.config import local_day
 from agent.types import Article, Evidence, StoryStats
 from common.urls import url_key
 
@@ -28,10 +28,10 @@ class EvidenceRegistry:
         self._items: dict[str, Evidence] = {}
         self._eid_by_key: dict[str, str] = {}
         # url_key to the day of the latest past answer that cites it; empty unless a tool read the past answers.
-        self.told: dict[str, date] = {}
+        self.told_on_by_key: dict[str, date] = {}
         # Written by check_follows: the follows and windows that found each story lead, by evidence id, and the follows
         # it checked without finding new reports.
-        self.follows: dict[str, list[str]] = {}
+        self.follows_by_eid: dict[str, list[str]] = {}
         self.follows_without_news: list[str] = []
 
     def add_article(self, article: Article, level: str, stats: StoryStats | None = None, *,
@@ -86,31 +86,32 @@ def render_for_synthesis(registry: EvidenceRegistry, max_chars: int) -> tuple[st
     leads the brief outside max_chars.
     """
     citable = [evidence for evidence in registry.items() if evidence.level != "listed"]
-    current = [e for e in citable if not e.history]
-    history = [e for e in citable if e.history]
+    current = [evidence for evidence in citable if not evidence.history]
+    history = [evidence for evidence in citable if evidence.history]
     # Popped from the end: history items, then this turn's reports that were not read.
-    removable = [e for e in current if e.level != "fulltext"] + history
-    fulltext = [e.eid for e in current if e.level == "fulltext"]
+    removable = [evidence for evidence in current if evidence.level != "fulltext"] + history
+    read_eids = [evidence.eid for evidence in current if evidence.level == "fulltext"]
     kept = list(removable)
-    with_body = list(fulltext)
+    with_body = list(read_eids)
     while True:
-        whole = {e.eid for e in removable[len(kept):]}
-        shown = set(with_body)
-        text = "\n\n".join(_render(e, e.eid in shown, registry.told.get(url_key(e.article.url)),
-                                   registry.follows.get(e.eid))
-                           for e in current + history if e.eid not in whole)
+        left_out_whole = {evidence.eid for evidence in removable[len(kept):]}
+        text = "\n\n".join(_render(evidence, evidence.eid in with_body, registry)
+                           for evidence in current + history if evidence.eid not in left_out_whole)
         if len(text) <= max_chars or not (kept or with_body):
-            if registry.follows_without_news:
-                text = f"Follows without new reports: {', '.join(registry.follows_without_news)}\n\n{text}"
-            return text, [e.eid for e in citable if e.eid in whole] + [eid for eid in fulltext if eid not in shown]
+            break
         if kept:
             kept.pop()
         else:
             with_body.pop()
+    if registry.follows_without_news:
+        text = f"Follows without new reports: {', '.join(registry.follows_without_news)}\n\n{text}"
+    bodies_left_out = [eid for eid in read_eids if eid not in with_body]
+    return text, [evidence.eid for evidence in citable if evidence.eid in left_out_whole] + bodies_left_out
 
 
-def _render(evidence: Evidence, with_body: bool, told_on: date | None, follows: list[str] | None) -> str:
-    lines = _render_article(evidence, told_on, follows)
+def _render(evidence: Evidence, with_body: bool, registry: EvidenceRegistry) -> str:
+    told_on = registry.told_on_by_key.get(url_key(evidence.article.url))
+    lines = _render_article(evidence, told_on, registry.follows_by_eid.get(evidence.eid))
     if with_body:
         text = evidence.fulltext or ""
         if evidence.truncated:
@@ -127,7 +128,7 @@ def _render_article(evidence: Evidence, told_on: date | None, follows: list[str]
     article = evidence.article
     # The publisher sits beside the id so that the writer does not take one report's publisher for another's.
     lines = [f"[{evidence.eid}] Publisher: {article.publisher}, {PUBLISHER_KIND_LABELS[article.publisher_kind]} | "
-             f"Date: {article.published_at.astimezone(user_zone()):%Y-%m-%d}",
+             f"Date: {local_day(article.published_at)}",
              f"Title: {article.title}"]
     if article.title_zh:
         lines.append(f"Chinese title: {article.title_zh}")
@@ -154,6 +155,6 @@ def _render_stats(stats: StoryStats) -> str:
     parts = [counted(stats.report_count, "report", "reports"), counted(stats.publisher_count, "publisher", "publishers")]
     if "official" in stats.publisher_kinds:
         parts.append("including an official publisher")
-    parts.append(f"first {stats.first_at.astimezone(user_zone()):%Y-%m-%d}")
-    parts.append(f"latest {stats.last_at.astimezone(user_zone()):%Y-%m-%d}")
+    parts.append(f"first {local_day(stats.first_at)}")
+    parts.append(f"latest {local_day(stats.last_at)}")
     return "Coverage: " + ", ".join(parts)

@@ -8,12 +8,19 @@ calibrate command calibration.jsonl.
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any, TypedDict
 
+RUN_FILE = "run.json"
+TURNS_FILE = "turns.jsonl"
+RETRIEVAL_FILE = "retrieval.jsonl"
+JUDGMENTS_FILE = "judgments.jsonl"
+
 # Warnings of a turn whose retrieval ran without a channel or without the reranker because Jina failed.
 DEGRADED_WARNINGS = frozenset({"semantic_skipped", "rerank_fallback"})
+# Statuses of a turn that ended without an answer: it failed or was stopped.
+ABORTED_STATUSES = frozenset({"error", "stopped"})
 
 
 class SourceRecord(TypedDict):
@@ -159,6 +166,11 @@ def append_jsonl(path: Path, record: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8", newline="\n") as out:
         out.write(json.dumps(record, ensure_ascii=False, default=str) + "\n")
+
+
+def is_selected(item_id: str, prefixes: Sequence[str] | None) -> bool:
+    """Whether --only selects the id: it starts with one of the prefixes, or no prefixes were given."""
+    return prefixes is None or any(item_id.startswith(prefix) for prefix in prefixes)
 
 
 def current_judgments(judgments: Iterator[dict[str, Any]], turns: list[dict[str, Any]]) -> list[dict[str, Any]]:

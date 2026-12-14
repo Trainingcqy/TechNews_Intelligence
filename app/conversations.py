@@ -60,7 +60,7 @@ def create_thread(
 
     if row is None:
         raise RuntimeError("failed to create conversation thread")
-    return _thread_row_to_dict(row, default_message_count=0)
+    return _thread_row_to_dict(row)
 
 
 def append_message_for_token(
@@ -206,7 +206,7 @@ def load_messages_for_token(token_id: int | str, *, limit: int) -> list[dict[str
     ]
 
 
-def last_turn_for_token(thread_id: str, token_id: int | str) -> tuple[int, int] | None:
+def load_last_turn_for_token(thread_id: str, token_id: int | str) -> tuple[int, int] | None:
     """Return the ids of the user and model messages that end a web thread owned by the given token.
 
     None when the thread does not end with a user message followed by a model message.
@@ -249,7 +249,7 @@ def replace_last_turn_for_token(
     """
     thread_key = _normalize_thread_id(thread_id, generate_if_missing=False)
     token_key = _normalize_token_id(token_id)
-    normalized = [_normalize_message(message) for message in messages]
+    normalized_messages = [_normalize_message(message) for message in messages]
     metadata_value = _normalize_metadata(metadata)
     user_id, model_id = turn_ids
 
@@ -298,7 +298,7 @@ def replace_last_turn_for_token(
             (user_id, model_id),
         )
         created_at = None
-        for role, parts, payload in normalized:
+        for role, parts, payload in normalized_messages:
             cur.execute(
                 """
                 INSERT INTO public.conversation_messages (
@@ -356,15 +356,8 @@ def _history_item_from_row(row: tuple[Any, Any, Any]) -> dict[str, Any]:
     }
 
 
-def _thread_row_to_dict(
-    row: tuple[Any, ...], *, default_message_count: int | None = None,
-) -> dict[str, Any]:
-    thread_id, channel, subject, metadata, created_at, updated_at, last_message_at = row[:7]
-    if len(row) >= 8:
-        message_count = int(row[7] or 0)
-    else:
-        message_count = int(default_message_count or 0)
-
+def _thread_row_to_dict(row: tuple[Any, ...]) -> dict[str, Any]:
+    thread_id, channel, subject, metadata, created_at, updated_at, last_message_at = row
     return {
         "thread_id": str(thread_id),
         "channel": str(channel),
@@ -373,7 +366,7 @@ def _thread_row_to_dict(
         "created_at": created_at,
         "updated_at": updated_at,
         "last_message_at": last_message_at,
-        "message_count": message_count,
+        "message_count": 0,
     }
 
 

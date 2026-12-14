@@ -57,7 +57,7 @@ def fake(monkeypatch):
         return ranked
 
     def search_stories(*, query, semantic=True, **kwargs):
-        vec = rs._get_query_embedding(query) if semantic else None
+        vec = rs.get_query_embedding(query) if semantic else None
         state.calls.append({"query": query, "semantic": semantic, "vec": vec,
                             "mode": os.environ.get("NEWS_RERANK_MODE"), "now": now_utc(), **kwargs})
         rows = rs.fetch_hybrid_rows(None, query=query)
@@ -67,7 +67,7 @@ def fake(monkeypatch):
             rs.rerank_candidates(query, [{**candidate_from_row(r), "payload": r} for r in rows], top_k=45)
         return SimpleNamespace(hits=[SimpleNamespace(stats=SimpleNamespace(story_id=s)) for s in state.stories])
 
-    monkeypatch.setattr(rs, "_get_query_embedding", embed)
+    monkeypatch.setattr(rs, "get_query_embedding", embed)
     monkeypatch.setattr(rs, "fetch_hybrid_rows", fetch)
     monkeypatch.setattr(rs, "rerank_candidates", rerank)
     monkeypatch.setattr(tool_search, "search_stories", search_stories)
@@ -76,7 +76,7 @@ def fake(monkeypatch):
 
 
 def _wrapped_names():
-    return rs._get_query_embedding, rs.fetch_hybrid_rows, rs.rerank_candidates, tool_search.search_stories
+    return rs.get_query_embedding, rs.fetch_hybrid_rows, rs.rerank_candidates, tool_search.search_stories
 
 
 SEARCH_QUESTIONS = {

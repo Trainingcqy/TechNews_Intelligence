@@ -75,21 +75,21 @@ hosts = ["org"]
     ],
 )
 def test_resolve_registered_publisher(url: str, expected: str) -> None:
-    assert resolve_publisher(url, _SOURCES.hosts).name == expected
+    assert resolve_publisher(url, _SOURCES.publisher_by_host).name == expected
 
 
 def test_unmatched_host_yields_auto_publisher() -> None:
-    assert resolve_publisher("https://www.Blog.Example.com/post", _SOURCES.hosts) == Publisher(
+    assert resolve_publisher("https://www.Blog.Example.com/post", _SOURCES.publisher_by_host) == Publisher(
         name="blog.example.com", kind="unknown", hosts=(("blog.example.com", ""),)
     )
 
 
 def test_parent_domain_matches_path_prefix() -> None:
-    assert resolve_publisher("https://sub.example.org/a/x", _SOURCES.hosts).name == "Example"
-    assert resolve_publisher("https://sub.example.org/b", _SOURCES.hosts).name == "sub.example.org"
-    assert resolve_publisher("https://example.org/b", _SOURCES.hosts).name == "example.org"
+    assert resolve_publisher("https://sub.example.org/a/x", _SOURCES.publisher_by_host).name == "Example"
+    assert resolve_publisher("https://sub.example.org/b", _SOURCES.publisher_by_host).name == "sub.example.org"
+    assert resolve_publisher("https://example.org/b", _SOURCES.publisher_by_host).name == "example.org"
 
 
 def test_resolve_rejects_url_without_host() -> None:
     with pytest.raises(ValueError):
-        resolve_publisher("not a url", _SOURCES.hosts)
+        resolve_publisher("not a url", _SOURCES.publisher_by_host)

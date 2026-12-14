@@ -119,9 +119,9 @@ def test_sampling_is_fixed_and_limited_per_turn():
     assert {p.index for p in chosen if p.kind == "citation"} == {0, 1, 2}
     assert not {"r60", "r61"} & {p.turn["request_id"] for p in chosen}
     number = next(p for p in chosen if p.kind == "number" and p.index == 0)
-    assert number.input == {"original": "甲卖出 120 台。[1]", "changed": "甲卖出 220 台。[1]", "reports": ["E1"]}
+    assert number.request.input == {"original": "甲卖出 120 台。[1]", "changed": "甲卖出 220 台。[1]", "reports": ["E1"]}
     citation = next(p for p in chosen if p.kind == "citation" and p.index == 2)
-    assert citation.input == {"original": "丙增长 75%。[1][2]", "changed": "丙增长 75%。[3]", "reports": ["E3"]}
+    assert citation.request.input == {"original": "丙增长 75%。[1][2]", "changed": "丙增长 75%。[3]", "reports": ["E3"]}
     assert "[E3] Title: Gamma" in citation.request.material and "[E1]" not in citation.request.material
 
     repeated = [turn["request_id"] for turn in repeat_turns(turns, judgments)]

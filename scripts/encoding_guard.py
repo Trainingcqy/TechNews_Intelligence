@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -102,17 +103,17 @@ def _is_candidate_file(
     if path.suffix.lower() not in extensions:
         return False
     try:
-        rel = path.resolve().relative_to(root.resolve())
+        relative_path = path.resolve().relative_to(root.resolve())
     except Exception:
-        rel = path
-    parts = {part.lower() for part in rel.parts}
-    for part in exclude_parts:
-        if part.lower() in parts:
+        relative_path = path
+    path_parts = {part.lower() for part in relative_path.parts}
+    for excluded_part in exclude_parts:
+        if excluded_part.lower() in path_parts:
             return False
     return True
 
 
-def _iter_files(
+def _list_candidate_files(
     *,
     root: Path,
     include_dirs: tuple[str, ...],
@@ -120,40 +121,31 @@ def _iter_files(
     exclude_parts: tuple[str, ...],
     explicit_paths: tuple[str, ...] | None = None,
 ) -> list[Path]:
-    candidates: list[Path] = []
     if explicit_paths is not None:
-        for raw in explicit_paths:
-            path = (root / raw).resolve()
-            if not path.exists():
-                continue
-            if path.is_file():
-                if _is_candidate_file(path, root=root, extensions=extensions, exclude_parts=exclude_parts):
-                    candidates.append(path)
-                continue
-            for file_path in path.rglob("*"):
-                if _is_candidate_file(file_path, root=root, extensions=extensions, exclude_parts=exclude_parts):
-                    candidates.append(file_path.resolve())
-        return sorted(set(candidates))
+        start_paths = [(root / raw).resolve() for raw in explicit_paths]
+    else:
+        start_paths = [root / raw for raw in include_dirs or (".",)]
+    candidates: set[Path] = set()
+    for start_path in start_paths:
+        for path in _walk(start_path):
+            if _is_candidate_file(path, root=root, extensions=extensions, exclude_parts=exclude_parts):
+                candidates.add(path.resolve())
+    return sorted(candidates)
 
-    includes = include_dirs or (".",)
-    for raw in includes:
-        start = root / raw
-        if not start.exists():
-            continue
-        if start.is_file():
-            if _is_candidate_file(start, root=root, extensions=extensions, exclude_parts=exclude_parts):
-                candidates.append(start.resolve())
-            continue
-        for file_path in start.rglob("*"):
-            if _is_candidate_file(file_path, root=root, extensions=extensions, exclude_parts=exclude_parts):
-                candidates.append(file_path.resolve())
-    return sorted(set(candidates))
+
+def _walk(start_path: Path) -> Iterable[Path]:
+    """start_path itself when it is a file, every path under it when it is a directory."""
+    if not start_path.exists():
+        return []
+    if start_path.is_file():
+        return [start_path]
+    return start_path.rglob("*")
 
 
 def _relative_posix(path: Path, root: Path) -> str:
     try:
-        rel = path.resolve().relative_to(root.resolve())
-        return rel.as_posix()
+        relative_path = path.resolve().relative_to(root.resolve())
+        return relative_path.as_posix()
     except Exception:
         return path.as_posix()
 
@@ -164,15 +156,15 @@ def _trim_snippet(line: str, *, max_len: int = 220) -> str:
 
 
 def _scan_utf8_text(path: Path, *, root: Path, text: str, findings: list[Finding]) -> None:
-    rel = _relative_posix(path, root)
-    for idx, line in enumerate(text.splitlines(), 1):
+    relative_path = _relative_posix(path, root)
+    for line_number, line in enumerate(text.splitlines(), 1):
         if "encoding-guard: ignore" in line:
             continue
         if "\ufffd" in line:
             findings.append(
                 Finding(
-                    path=rel,
-                    line=idx,
+                    path=relative_path,
+                    line=line_number,
                     kind="replacement_char",
                     message="Line contains Unicode replacement character (U+FFFD).",
                     snippet=_trim_snippet(line),
@@ -182,13 +174,42 @@ def _scan_utf8_text(path: Path, *, root: Path, text: str, findings: list[Finding
         if marker_hits:
             findings.append(
                 Finding(
-                    path=rel,
-                    line=idx,
+                    path=relative_path,
+                    line=line_number,
                     kind="mojibake_marker",
                     message=f"Suspicious mojibake markers detected: {', '.join(marker_hits[:4])}",
                     snippet=_trim_snippet(line),
                 )
             )
+
+
+def _scan_file(path: Path, *, root: Path, check_bom: bool, findings: list[Finding]) -> None:
+    raw = path.read_bytes()
+    relative_path = _relative_posix(path, root)
+    if check_bom and raw.startswith(b"\xef\xbb\xbf"):
+        findings.append(
+            Finding(
+                path=relative_path,
+                line=1,
+                kind="utf8_bom",
+                message="File starts with UTF-8 BOM; prefer UTF-8 without BOM.",
+                snippet="",
+            )
+        )
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        findings.append(
+            Finding(
+                path=relative_path,
+                line=max(1, int(exc.start)),
+                kind="non_utf8",
+                message=f"File is not valid UTF-8: {exc}",
+                snippet="",
+            )
+        )
+        return
+    _scan_utf8_text(path, root=root, text=text, findings=findings)
 
 
 def scan_repository(
@@ -202,8 +223,8 @@ def scan_repository(
     check_bom: bool = False,
 ) -> dict[str, Any]:
     findings: list[Finding] = []
-    scanned = 0
-    files = _iter_files(
+    scanned_count = 0
+    files = _list_candidate_files(
         root=root,
         include_dirs=include_dirs,
         extensions=extensions,
@@ -211,53 +232,25 @@ def scan_repository(
         explicit_paths=explicit_paths,
     )
     for path in files:
-        scanned += 1
-        raw = path.read_bytes()
-        rel = _relative_posix(path, root)
-        if check_bom and raw.startswith(b"\xef\xbb\xbf"):
-            findings.append(
-                Finding(
-                    path=rel,
-                    line=1,
-                    kind="utf8_bom",
-                    message="File starts with UTF-8 BOM; prefer UTF-8 without BOM.",
-                    snippet="",
-                )
-            )
-        try:
-            text = raw.decode("utf-8")
-        except UnicodeDecodeError as exc:
-            findings.append(
-                Finding(
-                    path=rel,
-                    line=max(1, int(exc.start)),
-                    kind="non_utf8",
-                    message=f"File is not valid UTF-8: {exc}",
-                    snippet="",
-                )
-            )
-            if len(findings) >= max_findings:
-                break
-            continue
-
-        _scan_utf8_text(path, root=root, text=text, findings=findings)
+        scanned_count += 1
+        _scan_file(path, root=root, check_bom=check_bom, findings=findings)
         if len(findings) >= max_findings:
             break
 
     count_by_kind: dict[str, int] = {}
     files_with_findings: set[str] = set()
-    for item in findings:
-        count_by_kind[item.kind] = count_by_kind.get(item.kind, 0) + 1
-        files_with_findings.add(item.path)
+    for finding in findings:
+        count_by_kind[finding.kind] = count_by_kind.get(finding.kind, 0) + 1
+        files_with_findings.add(finding.path)
 
     return {
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
         "root": str(root.resolve()),
-        "scanned_files": scanned,
+        "scanned_files": scanned_count,
         "findings_count": len(findings),
         "files_with_findings_count": len(files_with_findings),
         "counts_by_kind": count_by_kind,
-        "findings": [asdict(item) for item in findings],
+        "findings": [asdict(finding) for finding in findings],
     }
 
 
@@ -287,10 +280,10 @@ def _print_summary(report: dict[str, Any], *, preview_limit: int = 20) -> None:
         f"{report.get('scanned_files', 0)} findings={report.get('findings_count', 0)} "
         f"files_with_findings={report.get('files_with_findings_count', 0)}"
     )
-    counts = report.get("counts_by_kind", {})
-    if isinstance(counts, dict) and counts:
+    count_by_kind = report.get("counts_by_kind", {})
+    if isinstance(count_by_kind, dict) and count_by_kind:
         _safe_print(
-            f"[EncodingGuard] counts_by_kind={json.dumps(counts, ensure_ascii=False)}"
+            f"[EncodingGuard] counts_by_kind={json.dumps(count_by_kind, ensure_ascii=False)}"
         )
     findings = report.get("findings", [])
     if not isinstance(findings, list):
@@ -375,6 +368,21 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _read_paths_file(paths_file: Path | None) -> tuple[str, ...] | None:
+    """The paths listed in paths_file, or none when the file does not exist. None without a paths file, which scans
+    the include dirs instead."""
+    if paths_file is None:
+        return None
+    paths_file = paths_file.resolve()
+    if not paths_file.exists():
+        return ()
+    return tuple(
+        line.strip()
+        for line in paths_file.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = _build_arg_parser()
     args = parser.parse_args(argv)
@@ -384,17 +392,7 @@ def main(argv: list[str] | None = None) -> int:
     extensions = tuple(token.lower() for token in _parse_csv_list(args.extensions))
     exclude_parts = _parse_csv_list(args.exclude_parts)
     max_findings = max(1, int(args.max_findings))
-    explicit_paths: tuple[str, ...] | None = None
-    if args.paths_file is not None:
-        paths_file = args.paths_file.resolve()
-        if paths_file.exists():
-            explicit_paths = tuple(
-                line.strip()
-                for line in paths_file.read_text(encoding="utf-8").splitlines()
-                if line.strip()
-            )
-        else:
-            explicit_paths = ()
+    explicit_paths = _read_paths_file(args.paths_file)
 
     report = scan_repository(
         root=root,

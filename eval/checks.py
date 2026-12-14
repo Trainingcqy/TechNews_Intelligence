@@ -9,16 +9,16 @@ scenario that needs sources adds sources_count.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from typing import Any
 
-from agent.citations import _EID_MARKER_RE, _EID_RE, contains_cjk
+from agent.citations import EID_MARKER_RE, EID_RE, has_cjk
 from agent.config import DEFAULT_ZONE
 from common.urls import url_key
 from eval.cases import Ask, Case, Check, Precondition
-from eval.records import Judgment, TurnRecord
+from eval.records import ABORTED_STATUSES, Judgment, TurnRecord
 
 _MISSING = object()
 _SNIPPET = 80
@@ -29,7 +29,7 @@ def _clip(text: str, width: int = _SNIPPET) -> str:
     return text if len(text) <= width else text[: width - 3] + "..."
 
 
-def _executed(turn: TurnRecord) -> list[dict[str, Any]]:
+def _executed_calls(turn: TurnRecord) -> list[dict[str, Any]]:
     calls = [call for call in turn["calls"] if call["disposition"] == "executed"]
     return sorted(calls, key=lambda call: (call["step"], call["index"]))
 
@@ -68,7 +68,7 @@ def route(*, decision: str | None = None, via: str | None = None, reply: str | N
 
 def called(tool: str, *, at_least: int = 1, at_most: int | None = None) -> Check:
     def run(turn: TurnRecord, earlier: Sequence[TurnRecord]) -> str | None:
-        count = sum(call["name"] == tool for call in _executed(turn))
+        count = sum(call["name"] == tool for call in _executed_calls(turn))
         if count < at_least or (at_most is not None and count > at_most):
             return f"{tool} was executed {count} times"
         return None
@@ -79,7 +79,7 @@ def called(tool: str, *, at_least: int = 1, at_most: int | None = None) -> Check
 
 def not_called(*tools: str) -> Check:
     def run(turn: TurnRecord, earlier: Sequence[TurnRecord]) -> str | None:
-        names = [call["name"] for call in _executed(turn) if not tools or call["name"] in tools]
+        names = [call["name"] for call in _executed_calls(turn) if not tools or call["name"] in tools]
         return f"executed {', '.join(names)}" if names else None
 
     return Check(f"not called {{{', '.join(tools)}}}" if tools else "no tool called", run)
@@ -87,7 +87,7 @@ def not_called(*tools: str) -> Check:
 
 def only_called(*tools: str) -> Check:
     def run(turn: TurnRecord, earlier: Sequence[TurnRecord]) -> str | None:
-        names = [call["name"] for call in _executed(turn) if call["name"] not in tools]
+        names = [call["name"] for call in _executed_calls(turn) if call["name"] not in tools]
         return f"executed {', '.join(names)}" if names else None
 
     return Check(f"only called {{{', '.join(tools)}}}", run)
@@ -95,7 +95,7 @@ def only_called(*tools: str) -> Check:
 
 def called_in_order(*tools: str) -> Check:
     def run(turn: TurnRecord, earlier: Sequence[TurnRecord]) -> str | None:
-        names = [call["name"] for call in _executed(turn)]
+        names = [call["name"] for call in _executed_calls(turn)]
         positions = []
         for tool in tools:
             if tool not in names:
@@ -108,44 +108,44 @@ def called_in_order(*tools: str) -> Check:
     return Check("called in order " + " -> ".join(tools), run)
 
 
-def arg(tool: str, name: str, *, equals: Any = _MISSING, absent: bool = False, present: bool = False,
+def _is_given(value: Any) -> bool:
+    return value is not _MISSING and value is not None
+
+
+def _arg_condition(equals: Any, is_absent: bool, is_present: bool, matches: str | None
+                   ) -> tuple[str, Callable[[Any], bool]]:
+    """The description of the condition given and its test on an argument value, _MISSING when the call lacks it."""
+    if equals is not _MISSING:
+        return f"equals {equals}", lambda value: value == equals
+    if is_absent:
+        return "is absent", lambda value: not _is_given(value)
+    if is_present:
+        return "is present", _is_given
+    pattern = re.compile(matches)
+    return f"matches /{matches}/", lambda value: _is_given(value) and bool(pattern.search(str(value)))
+
+
+def arg(tool: str, name: str, *, equals: Any = _MISSING, is_absent: bool = False, is_present: bool = False,
         matches: str | None = None, quantifier: str = "every") -> Check:
-    """The raw arguments of the executed calls of `tool`: exactly one of equals, absent, present and matches is given.
-    With `every` all executions satisfy it, with `some` at least one. A tool that was not executed fails."""
-    if sum((equals is not _MISSING, absent, present, matches is not None)) != 1:
-        raise ValueError("arg takes exactly one of equals, absent, present, matches")
+    """The raw arguments of the executed calls of `tool`: exactly one of equals, is_absent, is_present and matches is
+    given. With `every` all executions satisfy it, with `some` at least one. A tool that was not executed fails."""
+    if sum((equals is not _MISSING, is_absent, is_present, matches is not None)) != 1:
+        raise ValueError("arg takes exactly one of equals, is_absent, is_present, matches")
     if quantifier not in ("every", "some"):
         raise ValueError(f"unknown quantifier {quantifier!r}")
-    pattern = re.compile(matches) if matches is not None else None
-
-    def holds(value: Any) -> bool:
-        if equals is not _MISSING:
-            return value == equals
-        if absent:
-            return value is _MISSING or value is None
-        if present:
-            return value is not _MISSING and value is not None
-        return value is not _MISSING and value is not None and bool(pattern.search(str(value)))
+    condition, holds = _arg_condition(equals, is_absent, is_present, matches)
 
     def run(turn: TurnRecord, earlier: Sequence[TurnRecord]) -> str | None:
-        calls = [call for call in _executed(turn) if call["name"] == tool]
-        if not calls:
+        values = [call["args"].get(name, _MISSING) for call in _executed_calls(turn) if call["name"] == tool]
+        if not values:
             return f"{tool} was not executed"
-        values = [call["args"].get(name, _MISSING) for call in calls]
         passed = [holds(value) for value in values]
-        if quantifier == "every" and all(passed) or quantifier == "some" and any(passed):
+        is_satisfied = all(passed) if quantifier == "every" else any(passed)
+        if is_satisfied:
             return None
         shown = ["<absent>" if value is _MISSING else repr(value) for value in values]
         return f"{name} was {', '.join(shown)}"
 
-    if equals is not _MISSING:
-        condition = f"equals {equals}"
-    elif absent:
-        condition = "is absent"
-    elif present:
-        condition = "is present"
-    else:
-        condition = f"matches /{matches}/"
     return Check(f"{tool}.{name} {condition} ({quantifier})", run)
 
 
@@ -295,7 +295,7 @@ def language(code: str) -> Check:
         raise ValueError(f"unknown language {code!r}")
 
     def run(turn: TurnRecord, earlier: Sequence[TurnRecord]) -> str | None:
-        has_chinese = contains_cjk(turn["text"])
+        has_chinese = has_cjk(turn["text"])
         if has_chinese == (code == "zh"):
             return None
         return "the text has no Chinese" if code == "zh" else "the text contains Chinese"
@@ -326,13 +326,13 @@ def _no_url(turn: TurnRecord, earlier: Sequence[TurnRecord]) -> str | None:
 
 
 def _no_evidence_id(turn: TurnRecord, earlier: Sequence[TurnRecord]) -> str | None:
-    # _EID_RE alone misses the members of a bracketed list such as [E1, E2].
-    found = _EID_MARKER_RE.search(turn["text"]) or _EID_RE.search(turn["text"])
+    # EID_RE alone misses the members of a bracketed list such as [E1, E2].
+    found = EID_MARKER_RE.search(turn["text"]) or EID_RE.search(turn["text"])
     return f"the text has an evidence id: {found.group(0)}" if found else None
 
 
 def _answers_in_chinese(turn: TurnRecord, earlier: Sequence[TurnRecord]) -> str | None:
-    if contains_cjk(turn["question"]) and not contains_cjk(turn["text"]):
+    if has_cjk(turn["question"]) and not has_cjk(turn["text"]):
         return f"the question is Chinese and the text has no Chinese: {_clip(turn['text'])}"
     return None
 
@@ -358,6 +358,26 @@ class Result:
     reason: str | None
 
 
+def _repetition_turns(records: Sequence[TurnRecord], count: int) -> list[TurnRecord] | None:
+    """The records of turns 0 to count - 1; None when one is missing, ended in error or stop, or ran degraded."""
+    record_by_turn = {record["turn"]: record for record in records}
+    if any(turn not in record_by_turn for turn in range(count)):
+        return None
+    turns = [record_by_turn[turn] for turn in range(count)]
+    if any(record["status"] in ABORTED_STATUSES or record["degraded"] for record in turns):
+        return None
+    return turns
+
+
+def _check_result(case_id: str, record: TurnRecord, index: int, check: Check,
+                  earlier: Sequence[TurnRecord]) -> Result:
+    """A check without a run is a rubric, which waits for the judge."""
+    if check.run is None:
+        return Result(case_id, record["rep"], index, check.name, None, None)
+    reason = check.run(record, earlier)
+    return Result(case_id, record["rep"], index, check.name, reason is None, reason)
+
+
 def evaluate(case: Case, records: Sequence[TurnRecord]) -> list[Result] | None:
     """The results of one repetition, or None when the repetition is void: a turn has no record, a turn ended in
     error or stop, or retrieval ran degraded."""
@@ -365,38 +385,29 @@ def evaluate(case: Case, records: Sequence[TurnRecord]) -> list[Result] | None:
     if unknown:
         raise ValueError(f"unknown global checks in skip_global: {sorted(unknown)}")
     asks = [step for step in case.steps if isinstance(step, Ask)]
-    by_turn = {record["turn"]: record for record in records}
-    if any(turn not in by_turn for turn in range(len(asks))):
+    turns = _repetition_turns(records, len(asks))
+    if turns is None:
         return None
-    turns = [by_turn[turn] for turn in range(len(asks))]
-    if any(record["status"] in ("error", "stopped") or record["degraded"] for record in turns):
-        return None
-    globals_ = [check for check in GLOBAL_CHECKS if check.name not in case.skip_global]
-    results = []
-    for index, (ask, record) in enumerate(zip(asks, turns, strict=True)):
-        for check in (*ask.checks, *globals_):
-            reason = check.run(record, turns[:index]) if check.run is not None else None
-            passed = None if check.run is None else reason is None
-            results.append(Result(case.id, record["rep"], index, check.name, passed, reason))
-    return results
+    global_checks = [check for check in GLOBAL_CHECKS if check.name not in case.skip_global]
+    return [_check_result(case.id, record, index, check, turns[:index])
+            for index, (ask, record) in enumerate(zip(asks, turns, strict=True))
+            for check in (*ask.checks, *global_checks)]
+
+
+def _filled(result: Result, output: Mapping[str, Any] | None) -> Result:
+    if result.passed is not None or output is None:
+        return result
+    passed = bool(output["answer"])
+    return Result(result.case, result.rep, result.turn, result.check, passed, None if passed else output.get("quote"))
 
 
 def with_rubrics(results: Sequence[Result], judgments: Sequence[Judgment]) -> list[Result]:
     """Fill the pending results from the rubric judgments of the same case, repetition and turn; a result without a
     judgment, or whose judgment failed, stays pending. Of repeated judgments the latest one with an output counts."""
-    judged: dict[tuple[str, int, int, str], dict[str, Any]] = {}
-    for judgment in judgments:
-        if judgment["kind"] == "rubric" and judgment["output"] is not None:
-            judged[(judgment["case"], judgment["rep"], judgment["turn"], judgment["key"])] = judgment["output"]
-    filled = []
-    for result in results:
-        output = judged.get((result.case, result.rep, result.turn, f"rubric:{result.check}"))
-        if result.passed is None and output is not None:
-            passed = bool(output["answer"])
-            result = Result(result.case, result.rep, result.turn, result.check, passed,
-                            None if passed else output.get("quote"))
-        filled.append(result)
-    return filled
+    output_by_key = {(j["case"], j["rep"], j["turn"], j["key"]): j["output"] for j in judgments
+                     if j["kind"] == "rubric" and j["output"] is not None}
+    return [_filled(result, output_by_key.get((result.case, result.rep, result.turn, f"rubric:{result.check}")))
+            for result in results]
 
 
 def repetition_passed(results: Sequence[Result]) -> bool | None:
@@ -511,7 +522,7 @@ def window(start: str | int, end: str | int, *, at_least: int) -> Precondition:
     return Precondition(f"window {names[0]}..{names[1]} has at least {at_least} stories", holds)
 
 
-def unmet(case: Case, cur: Any, snapshot: Any) -> list[str]:
+def fetch_unmet(case: Case, cur: Any, snapshot: Any) -> list[str]:
     """The preconditions of the case that do not hold, each with what was found instead."""
     failed: list[str] = []
     for precondition in case.requires:

@@ -30,7 +30,7 @@ def titles_match(expected: str, actual: str) -> bool:
     return len(words & set(_TITLE_WORD.findall(actual.lower()))) / len(words) >= _TITLE_MATCH
 
 
-def same_page(requested: str, final: str | None) -> bool:
+def is_same_page(requested: str, final: str | None) -> bool:
     """Whether Reader ended on the URL it was asked for: the same host, with or without www, and the same path."""
     if not final:
         return False
@@ -39,8 +39,8 @@ def same_page(requested: str, final: str | None) -> bool:
     return host(first) == host(last) and first.path.rstrip("/") == last.path.rstrip("/")
 
 
-def _failure(error_kind: str, title=None, published_at=None, body: str = "", warning=None) -> ReaderResult:
-    return ReaderResult(False, error_kind, title, published_at, body, warning, {})
+def _failure(error_kind: str, body: str) -> ReaderResult:
+    return ReaderResult(False, error_kind, None, None, body, None, {})
 
 
 def parse_reader_response(status: int, text: str, *, url: str, expected_title: str | None) -> ReaderResult:
@@ -48,35 +48,44 @@ def parse_reader_response(status: int, text: str, *, url: str, expected_title: s
     none to compare, as for a sitemap entry."""
     if status != 200:
         return _failure("reader_http", body=text)
-    try:
-        data = json.loads(text).get("data")
-    except (ValueError, AttributeError):
-        data = None
-    if not isinstance(data, dict):
+    data = _parse_data_object(text)
+    if data is None:
         return _failure("reader_invalid", body=text)
 
     content = (data.get("content") or "").strip()
     title = (data.get("title") or "").strip() or None
     published_at = parse_datetime(data.get("publishedTime"))
     warning = (data.get("warning") or "").strip() or None
-    site_status = data.get("httpStatus")
-    lowered = (warning or "").lower()
-    retry_headers = {header: value for hint, header, value in _RETRY_HINTS if hint in lowered}
+    lowered_warning = (warning or "").lower()
+    retry_headers = {header: value for hint, header, value in _RETRY_HINTS if hint in lowered_warning}
     body = extract_article(content, title or expected_title)
-    # Reader can end on another page, such as a redirect target or an interstitial. On the page it was asked for, a
-    # title unlike the feed's is a headline changed after publication.
-    elsewhere = not same_page(url, data.get("finalUrl"))
-
-    if isinstance(site_status, int) and site_status >= 400:
-        error_kind = "reader_site_status"
-    elif "captcha" in lowered:
-        error_kind = "reader_blocked"
-    elif len(body) < _EMPTY_BODY_CHARS:
-        error_kind = "reader_empty"
-    elif expected_title and title and elsewhere and not titles_match(expected_title, title):
-        error_kind = "reader_title_mismatch"
-    else:
-        error_kind = None
+    error_kind = _error_kind(data, lowered_warning, body, url=url, title=title, expected_title=expected_title)
     if error_kind is not None:
         return ReaderResult(False, error_kind, title, published_at, content, warning, retry_headers)
     return ReaderResult(True, None, title, published_at, body, warning, retry_headers, is_paywalled(content))
+
+
+def _parse_data_object(text: str) -> dict | None:
+    try:
+        data = json.loads(text).get("data")
+    except (ValueError, AttributeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _error_kind(
+    data: dict, lowered_warning: str, body: str, *, url: str, title: str | None, expected_title: str | None
+) -> str | None:
+    site_status = data.get("httpStatus")
+    # Reader can end on another page, such as a redirect target or an interstitial. On the page it was asked for, a
+    # title unlike the feed's is a headline changed after publication.
+    ended_elsewhere = not is_same_page(url, data.get("finalUrl"))
+    if isinstance(site_status, int) and site_status >= 400:
+        return "reader_site_status"
+    if "captcha" in lowered_warning:
+        return "reader_blocked"
+    if len(body) < _EMPTY_BODY_CHARS:
+        return "reader_empty"
+    if expected_title and title and ended_elsewhere and not titles_match(expected_title, title):
+        return "reader_title_mismatch"
+    return None

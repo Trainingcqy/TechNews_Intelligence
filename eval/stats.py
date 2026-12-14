@@ -70,33 +70,34 @@ def _percentile_interval(draws: Sequence[float], level: float) -> tuple[float | 
 def estimate(metric: Metric, *, samples: int = 2000, seed: int = 0, level: float = 0.95) -> Estimate:
     numerator = sum(n for pairs in metric.values() for n, _ in pairs)
     denominator = sum(d for pairs in metric.values() for _, d in pairs)
-    units = []
-    single_binary = True
-    for pairs in metric.values():
-        n = sum(p[0] for p in pairs)
-        d = sum(p[1] for p in pairs)
-        if d == 0:
-            continue
-        units.append((n, d))
-        if len(pairs) != 1 or tuple(pairs[0]) not in ((0, 1), (1, 1)):
-            single_binary = False
-
+    counted = [pairs for pairs in metric.values() if sum(p[1] for p in pairs) != 0]
+    units = [(sum(p[0] for p in pairs), sum(p[1] for p in pairs)) for pairs in counted]
     if not units:
         return Estimate(None, None, None, numerator, denominator, 0, "none")
     value = numerator / denominator
     if len(units) == 1:
         return Estimate(value, None, None, numerator, denominator, 1, "none")
-    if single_binary:
+    if all(_is_single_binary(pairs) for pairs in counted):
         low, high = wilson(numerator, len(units), level)
         return Estimate(value, low, high, numerator, denominator, len(units), "wilson")
+    low, high = _bootstrap_interval(units, samples, seed, level)
+    return Estimate(value, low, high, numerator, denominator, len(units), "bootstrap")
 
+
+def _is_single_binary(pairs: Sequence[tuple[float, float]]) -> bool:
+    """Whether a question has one run, which scores 0 or 1 out of 1."""
+    return len(pairs) == 1 and tuple(pairs[0]) in ((0, 1), (1, 1))
+
+
+def _bootstrap_interval(units: Sequence[tuple[float, float]], samples: int, seed: int,
+                        level: float) -> tuple[float | None, float | None]:
+    """The percentile interval of the ratio of sums over resamples of the questions."""
     rng = random.Random(seed)
     draws = []
     for _ in range(samples):
         picked = rng.choices(units, k=len(units))
         draws.append(sum(n for n, _ in picked) / sum(d for _, d in picked))
-    low, high = _percentile_interval(draws, level)
-    return Estimate(value, low, high, numerator, denominator, len(units), "bootstrap")
+    return _percentile_interval(draws, level)
 
 
 def _question_values(metric: Metric) -> dict[str, float]:

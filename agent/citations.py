@@ -4,10 +4,10 @@ import re
 from dataclasses import dataclass, replace
 from datetime import date
 
-from agent.config import user_zone
+from agent.config import local_day
 from agent.evidence import EvidenceRegistry
 from agent.types import Answer, Evidence, Source
-from common.urls import _URL_RE
+from common.urls import URL_RE
 
 NOT_FOUND_TEXT = {
     "zh": "新闻库中没有找到相关报道。新闻库只收录固定的科技媒体和公司官方渠道的文章，"
@@ -52,11 +52,11 @@ _STATUS_RE = re.compile(r"^\s*STATUS:\s*(answered|insufficient)\s*$", re.IGNOREC
 _LOOSE_STATUS_RE = re.compile(r"^\s*(?:STATUS|状态)[:：](.*)$", re.IGNORECASE)
 _MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
            "November", "December")
-_NUMERIC_CITATION_RE = re.compile(r"\[(\d{1,3})\]")
+NUMERIC_CITATION_RE = re.compile(r"\[(\d{1,3})\]")
 _EID_LIST_RE = re.compile(r"\[(E\d{1,3}(?:\s*[,，、]\s*E\d{1,3})+)\]")
-_EID_RE = re.compile(r"\[E(\d{1,3})\]|(?<![A-Za-z0-9_\[])E(\d{1,3})(?![A-Za-z0-9_\]-])")
-_EID_MARKER_RE = re.compile(r"\[E\d{1,3}(?:\s*[,，、]\s*E\d{1,3})*\]")
-# Deletions leave a placeholder so that the cleanup in step 5 touches only the spots
+EID_RE = re.compile(r"\[E(\d{1,3})\]|(?<![A-Za-z0-9_\[])E(\d{1,3})(?![A-Za-z0-9_\]-])")
+EID_MARKER_RE = re.compile(r"\[E\d{1,3}(?:\s*[,，、]\s*E\d{1,3})*\]")
+# Deletions leave a placeholder so that the cleanup at the end of resolve_citations touches only the spots
 # where something was removed, never brackets or spacing the model wrote itself.
 _DELETED = "\x00"
 _DUPLICATE_MARKER_RE = re.compile(r"(\[\d{1,3}\])(?:[ \t\x00]*\1)+")
@@ -80,8 +80,12 @@ class CitationCheck:
         return bool(self.removed_eids or self.removed_urls or self.removed_numeric)
 
 
-def contains_cjk(text: str) -> bool:
+def has_cjk(text: str) -> bool:
     return bool(_CJK_BASIC_RE.search(text or ""))
+
+
+def reply_language(text: str) -> str:
+    return "zh" if has_cjk(text) else "en"
 
 
 def strip_emoji(text: str) -> str:
@@ -101,63 +105,64 @@ def strip_source_section(text: str) -> str:
 
 
 def split_status(raw: str) -> tuple[str | None, str]:
+    """The status and the body without its status line: a well-formed status line anywhere, else a loose one on the
+    first non-blank line, which is removed even when its value is not recognized."""
     lines = raw.splitlines(keepends=True)
-    for i, line in enumerate(lines):
-        match = _STATUS_RE.match(line)
-        if match is not None:
-            return match.group(1).lower(), "".join(lines[:i] + lines[i + 1 :])
-    i = next((i for i, line in enumerate(lines) if line.strip()), None)
-    match = _LOOSE_STATUS_RE.match(lines[i]) if i is not None else None
-    if match is None:
+    for index, line in enumerate(lines):
+        strict = _STATUS_RE.match(line)
+        if strict is not None:
+            return strict.group(1).lower(), "".join(lines[:index] + lines[index + 1 :])
+    first = next((index for index, line in enumerate(lines) if line.strip()), None)
+    loose = _LOOSE_STATUS_RE.match(lines[first]) if first is not None else None
+    if loose is None:
         return None, raw
-    value = match.group(1).strip()
+    return _loose_status(loose.group(1).strip()), "".join(lines[:first] + lines[first + 1 :])
+
+
+def _loose_status(value: str) -> str | None:
     if "insufficient" in value.lower() or "不足" in value:
-        status = "insufficient"
-    elif value.lower() == "answered" or any(word in value for word in ("回答", "答复", "解答", "作答")):
-        status = "answered"
-    else:
-        status = None
-    return status, "".join(lines[:i] + lines[i + 1 :])
+        return "insufficient"
+    if value.lower() == "answered" or any(word in value for word in ("回答", "答复", "解答", "作答")):
+        return "answered"
+    return None
 
 
 def resolve_citations(body: str, registry: EvidenceRegistry) -> tuple[str, tuple[Source, ...], CitationCheck]:
-    text, removed_numeric = _NUMERIC_CITATION_RE.subn(_DELETED, body)
+    text, removed_numeric = NUMERIC_CITATION_RE.subn(_DELETED, body)
     text = _EID_LIST_RE.sub(lambda m: "".join(f"[{eid.strip()}]" for eid in re.split(r"[,，、]", m.group(1))), text)
-    text, removed_urls = _URL_RE.subn(_DELETED, text)
+    text, removed_urls = URL_RE.subn(_DELETED, text)
 
-    citable = registry.citable_ids()
-    numbers: dict[str, int] = {}
-    removed: dict[str, None] = {}
+    citable_ids = registry.citable_ids()
+    number_by_eid: dict[str, int] = {}
+    removed_eids: dict[str, None] = {}
 
     def renumber(match: re.Match[str]) -> str:
         bracketed = match.group(1) is not None
         eid = f"E{match.group(1) if bracketed else match.group(2)}"
-        if eid not in citable:
-            if not bracketed:
-                return match.group(0)
-            removed[eid] = None
-            return _DELETED
-        numbers.setdefault(eid, len(numbers) + 1)
-        return f"[{numbers[eid]}]"
+        if eid in citable_ids:
+            number_by_eid.setdefault(eid, len(number_by_eid) + 1)
+            return f"[{number_by_eid[eid]}]"
+        # A bare id that cannot be cited is ordinary text.
+        if not bracketed:
+            return match.group(0)
+        removed_eids[eid] = None
+        return _DELETED
 
-    text = _EID_RE.sub(renumber, text)
+    text = EID_RE.sub(renumber, text)
     text = _DUPLICATE_MARKER_RE.sub(r"\1", text)
     text = _EMPTY_BRACKETS_RE.sub(_DELETED, text)
     text = _DELETED_RUN_RE.sub(_close_gap, text)
 
-    sources = []
-    for eid, n in numbers.items():
-        evidence = registry.get(eid)
-        sources.append(_source(n, evidence))
-    check = CitationCheck(cited=tuple(numbers.items()), removed_eids=tuple(removed),
+    sources = tuple(_source(n, registry.get(eid)) for eid, n in number_by_eid.items())
+    check = CitationCheck(cited=tuple(number_by_eid.items()), removed_eids=tuple(removed_eids),
                           removed_urls=removed_urls, removed_numeric=removed_numeric)
-    return text, tuple(sources), check
+    return text, sources, check
 
 
 def finalize_answer(raw: str, registry: EvidenceRegistry, question: str) -> tuple[Answer, CitationCheck]:
-    lang = "zh" if contains_cjk(question) else "en"
+    language = reply_language(question)
     if not raw.strip():
-        return Answer(status="error", text=ERROR_TEXT[lang], error_code="empty_synthesis"), CitationCheck()
+        return Answer(status="error", text=ERROR_TEXT[language], error_code="empty_synthesis"), CitationCheck()
     status, body = split_status(raw)
     text, sources, check = resolve_citations(strip_emoji(body), registry)
     check = replace(check, status_line=status)
@@ -165,32 +170,43 @@ def finalize_answer(raw: str, registry: EvidenceRegistry, question: str) -> tupl
     if status == "insufficient":
         return Answer(status="insufficient", text=text, sources=sources), check
     if not sources:
-        return Answer(status="blocked", text=BLOCKED_TEXT[lang], error_code="no_valid_citation"), check
+        return Answer(status="blocked", text=BLOCKED_TEXT[language], error_code="no_valid_citation"), check
     return Answer(status="answered", text=text, sources=sources), check
 
 
 def clean_direct_reply(text: str, question: str) -> str:
-    cleaned = _URL_RE.sub("", strip_emoji(text))
-    cleaned = _EID_MARKER_RE.sub("", cleaned).strip()
+    cleaned = URL_RE.sub("", strip_emoji(text))
+    cleaned = EID_MARKER_RE.sub("", cleaned).strip()
     if cleaned:
         return cleaned
-    return GREETING_TEXT["zh" if contains_cjk(question) else "en"]
+    return GREETING_TEXT[reply_language(question)]
 
 
 def no_new_reports_text(language: str, follows: list[tuple[str, date | None, int]]) -> str:
     """The reply when no follow has new reports. Each follow is its name, the day of its last check in the user's
     zone, None when it was never checked, and the days searched."""
     if language == "en":
-        clauses = [f"{name} since {_MONTHS[checked.month - 1]} {checked.day}" if checked
-                   else f"{name} in the last {days} days" for name, checked, days in follows]
+        clauses = [_english_clause(name, checked_on, days) for name, checked_on, days in follows]
         if len(clauses) == 1:
             return f"There are no new reports on {clauses[0]}."
         return f"None of your follows has new reports: {', '.join(clauses)}."
-    clauses = [name + _space(name[-1]) + (f"自 {checked.month} 月 {checked.day} 日以来" if checked else f"最近 {days} 天里")
-               for name, checked, days in follows]
+    clauses = [_chinese_clause(name, checked_on, days) for name, checked_on, days in follows]
     if len(clauses) == 1:
-        return f"你关注的{_space(follows[0][0][0])}{clauses[0]}没有新报道。"
+        first_name = follows[0][0]
+        return f"你关注的{_space(first_name[0])}{clauses[0]}没有新报道。"
     return f"你关注的各项都没有新报道：{'，'.join(clause + '没有' for clause in clauses)}。"
+
+
+def _english_clause(name: str, checked_on: date | None, days: int) -> str:
+    if checked_on:
+        return f"{name} since {_MONTHS[checked_on.month - 1]} {checked_on.day}"
+    return f"{name} in the last {days} days"
+
+
+def _chinese_clause(name: str, checked_on: date | None, days: int) -> str:
+    if checked_on:
+        return f"{name}{_space(name[-1])}自 {checked_on.month} 月 {checked_on.day} 日以来"
+    return f"{name}{_space(name[-1])}最近 {days} 天里"
 
 
 def rewrite_history_citations(text: str, sources: list[dict], registry: EvidenceRegistry) -> str:
@@ -201,7 +217,7 @@ def rewrite_history_citations(text: str, sources: list[dict], registry: Evidence
         evidence = registry.by_url(sources[n - 1]["url"])
         return f"[{evidence.eid}]" if evidence else ""
 
-    return _NUMERIC_CITATION_RE.sub(rewrite, text)
+    return NUMERIC_CITATION_RE.sub(rewrite, text)
 
 
 def _close_gap(match: re.Match[str]) -> str:
@@ -224,5 +240,5 @@ def _source(n: int, evidence: Evidence) -> Source:
         title=article.title,
         title_zh=article.title_zh,
         source=article.publisher,
-        published_at=f"{article.published_at.astimezone(user_zone()):%Y-%m-%d}",
+        published_at=local_day(article.published_at),
     )

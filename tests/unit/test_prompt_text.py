@@ -45,8 +45,8 @@ def test_the_synthesis_prompt_and_the_evidence_block_use_the_same_wording():
                       first_seen_at=published, body_level="excerpt", story_id=1)
     registry = EvidenceRegistry()
     evidence = registry.add_article(article, "summary", StoryStats(1, 1, 1, ("official",), published, published))
-    registry.told[url_key(article.url)] = date(2026, 11, 10)
-    registry.follows[evidence.eid] = ["OpenAI, since 2026-11-01", "Google, last 14 days"]
+    registry.told_on_by_key[url_key(article.url)] = date(2026, 11, 10)
+    registry.follows_by_eid[evidence.eid] = ["OpenAI, since 2026-11-01", "Google, last 14 days"]
     registry.follows_without_news.append("Anthropic (last 14 days)")
     read = registry.add_article(replace(article, article_id=2, url="https://example.com/b", body_level="full"), "summary")
     registry.set_fulltext(read.eid, "text", 9, truncated=True)

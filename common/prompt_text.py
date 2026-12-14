@@ -8,7 +8,7 @@ from functools import cache
 from pathlib import Path
 
 PROMPTS_DIR = Path(__file__).resolve().parents[1] / "config" / "prompts"
-_PLACEHOLDER_RE = re.compile(r"\{([a-z_]+)\}")
+PLACEHOLDER_RE = re.compile(r"\{([a-z_]+)\}")
 
 
 @cache
@@ -31,7 +31,7 @@ def text(key: str) -> str:
 def render(key: str, **values: str) -> str:
     """Fill every placeholder in one pass, so that braces inside a value are never substituted."""
     template = text(key)
-    names = set(_PLACEHOLDER_RE.findall(template))
+    names = set(PLACEHOLDER_RE.findall(template))
     if names != values.keys():
         raise ValueError(f"prompt {key} takes {sorted(names)}, got {sorted(values)}")
-    return _PLACEHOLDER_RE.sub(lambda match: values[match.group(1)], template)
+    return PLACEHOLDER_RE.sub(lambda match: values[match.group(1)], template)

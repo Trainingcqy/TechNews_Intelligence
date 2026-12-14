@@ -69,7 +69,7 @@ class _CaptureCursor:
 
 def _browse(rows: tuple = (), **kwargs) -> tuple[str, dict, dict]:
     cur = _CaptureCursor(rows)
-    result = stories.browse_stories(cur, start_at=_at(1), end_at=_at(1) + timedelta(days=14), topic=None,
+    result = stories.fetch_browsed_stories(cur, start_at=_at(1), end_at=_at(1) + timedelta(days=14), topic=None,
                                     kinds=None, publisher_kind=None, sort="importance", limit=8, **kwargs)
     return cur.sql, cur.params, result
 

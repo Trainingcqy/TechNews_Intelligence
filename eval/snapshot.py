@@ -27,7 +27,7 @@ class Snapshot:
 
 def connect(db: str) -> Snapshot:
     """Point the process at database `db` and return its snapshot row; exit unless it is a snapshot."""
-    if common.db._pool is not None:
+    if common.db.is_pool_open():
         raise SystemExit(
             f"cannot connect to {db}: the database pool is already open, so the process is connected to "
             "another database"

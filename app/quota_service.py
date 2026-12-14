@@ -21,6 +21,7 @@ ADMIN_EMAIL = os.getenv("ADMIN_EMAIL", "")
 DEFAULT_QUOTA = 10
 QUOTA_TIERS = [10, 50, 100, 200]
 TOP_TIER = len(QUOTA_TIERS) - 1
+QUOTA_EXHAUSTED_DETAIL = "quota_exhausted"
 
 
 def reserve_quota_or_403(token_info: dict) -> dict:
@@ -41,7 +42,7 @@ def reserve_quota_or_403(token_info: dict) -> dict:
         if not row:
             conn.rollback()
             cur.close()
-            raise HTTPException(status_code=403, detail="quota_exhausted")
+            raise HTTPException(status_code=403, detail=QUOTA_EXHAUSTED_DETAIL)
 
         used, quota, tier, notified, unlimited = row
         conn.commit()
@@ -68,8 +69,8 @@ def reserve_quota_or_notify_403(token_info: dict) -> dict:
     try:
         return reserve_quota_or_403(token_info)
     except HTTPException as exc:
-        if exc.status_code == 403 and exc.detail == "quota_exhausted":
-            maybe_send_quota_exhausted_notifications(token_info, {"remaining": 0})
+        if exc.status_code == 403 and exc.detail == QUOTA_EXHAUSTED_DETAIL:
+            mark_quota_exhausted_and_notify(token_info, {"remaining": 0})
         raise
 
 
@@ -104,13 +105,31 @@ def refund_reserved_quota(token_info: dict) -> None:
         put_conn(conn)
 
 
-def maybe_send_quota_exhausted_notifications(token_info: dict, reservation: dict) -> None:
-    """Handle one-time pending or capped notifications when a quota tier is exhausted."""
+def mark_quota_exhausted_and_notify(token_info: dict, reservation: dict) -> None:
+    """When the reservation used up a limited tier, mark the token pending or capped and notify once."""
     if bool(reservation.get("unlimited") or token_info.get("unlimited")):
         return
     if int(reservation.get("remaining", 0)) > 0:
         return
+    claimed = _claim_exhausted_notification(token_info)
+    if claimed is None:
+        return
 
+    email, tier, quota = claimed
+    sent = False
+    try:
+        sent = _send_exhausted_notifications(token_info["id"], email, tier, quota)
+    finally:
+        if not sent:
+            _release_notification(token_info["id"], tier)
+
+
+def _claim_exhausted_notification(token_info: dict) -> tuple[str, int, int] | None:
+    """Mark the used-up token pending or capped and claim its notification for this request.
+
+    Returns the email, tier and quota to notify about; None when the quota is not used up, another request claimed
+    the notification first, or the update failed.
+    """
     conn = get_conn()
     row = None
     try:
@@ -121,8 +140,8 @@ def maybe_send_quota_exhausted_notifications(token_info: dict, reservation: dict
             "SELECT notified FROM access_tokens WHERE id = %s AND used >= quota FOR UPDATE",
             (token_info["id"],),
         )
-        claimed = cur.fetchone()
-        if claimed is not None:
+        exhausted = cur.fetchone()
+        if exhausted is not None:
             cur.execute(
                 """
                 UPDATE access_tokens
@@ -132,32 +151,25 @@ def maybe_send_quota_exhausted_notifications(token_info: dict, reservation: dict
                 """,
                 (TOP_TIER, token_info["id"]),
             )
-            row = (*cur.fetchone(), bool(claimed[0]))
+            row = (*cur.fetchone(), bool(exhausted[0]))
         conn.commit()
         cur.close()
     except Exception as e:
         conn.rollback()
         logger.error("[%s] quota exhaustion status update failed: %s", token_info["email"], e)
-        return
+        return None
     finally:
         put_conn(conn)
 
     if not row:
-        return
-
+        return None
     email = str(row[0] or token_info["email"])
     tier = int(row[1])
     quota = int(row[2])
     already_notified = bool(row[3])
     if already_notified:
-        return
-
-    sent = False
-    try:
-        sent = _send_exhausted_notifications(token_info["id"], email, tier, quota)
-    finally:
-        if not sent:
-            _release_notification(token_info["id"], tier)
+        return None
+    return email, tier, quota
 
 
 def _send_exhausted_notifications(record_id: int, email: str, tier: int, quota: int) -> bool:
@@ -166,19 +178,25 @@ def _send_exhausted_notifications(record_id: int, email: str, tier: int, quota: 
     if not admin_email:
         logger.error("ADMIN_EMAIL is empty; quota notification remains pending: %s", email)
         return False
-
     if tier >= TOP_TIER:
-        capped_sent = send_quota_capped_to_admin(admin_email, email, quota)
-        if not capped_sent:
-            logger.error(
-                "quota capped admin notice failed; notified remains false: admin=%s user=%s",
-                admin_email,
-                email,
-            )
-            return False
-        logger.info("quota capped notice sent: admin=%s user=%s", admin_email, email)
-        return True
+        return _send_capped_notice(admin_email, email, quota)
+    return _send_approval_request(admin_email, record_id, email, tier)
 
+
+def _send_capped_notice(admin_email: str, email: str, quota: int) -> bool:
+    capped_sent = send_quota_capped_to_admin(admin_email, email, quota)
+    if not capped_sent:
+        logger.error(
+            "quota capped admin notice failed; notified remains false: admin=%s user=%s",
+            admin_email,
+            email,
+        )
+        return False
+    logger.info("quota capped notice sent: admin=%s user=%s", admin_email, email)
+    return True
+
+
+def _send_approval_request(admin_email: str, record_id: int, email: str, tier: int) -> bool:
     approve_url = security.build_signed_approve_url(record_id, tier)
     if not approve_url:
         logger.error("approval link secret is empty; quota notification remains pending: %s", email)

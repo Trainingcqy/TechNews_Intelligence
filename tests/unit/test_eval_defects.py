@@ -58,7 +58,7 @@ def test_prompt_defects_drop_their_section_only_inside_the_block():
 
 def test_search_defects_change_the_result_and_are_undone_after_an_exception(monkeypatch):
     monkeypatch.setattr(tool_search, "search_stories",
-                        lambda **kwargs: SearchResult(hits=["a", "b", "c"], weak_match=False, browsed={1: [2]}))
+                        lambda **kwargs: SearchResult(hits=["a", "b", "c"], is_weak_match=False, browsed={1: [2]}))
     monkeypatch.setattr(retrieval_search, "rerank_candidates", lambda query, candidates, **kwargs: [1, 2, 3])
     window = retrieval_search.time_window
 

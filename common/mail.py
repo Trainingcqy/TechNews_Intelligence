@@ -20,7 +20,7 @@ def _get_smtp_config() -> dict:
     }
 
 
-def _send(to: str, subject: str, html_body: str) -> bool:
+def send_email(to: str, subject: str, html_body: str) -> bool:
     """发送 HTML 邮件。"""
     recipient = str(to or "").strip()
     if not recipient:
@@ -52,7 +52,7 @@ def _send(to: str, subject: str, html_body: str) -> bool:
 
 def send_token_email(to: str, token: str, quota: int) -> bool:
     """向访客发送 Token。"""
-    return _send(
+    return send_email(
         to,
         "TechNews Agent - 您的访问 Token",
         f"""
@@ -73,7 +73,7 @@ def send_token_email(to: str, token: str, quota: int) -> bool:
 
 def send_quota_exhausted_to_admin(admin_email: str, user_email: str, request_id: int, approve_url: str) -> bool:
     """向管理员发送审批邮件。"""
-    return _send(
+    return send_email(
         admin_email,
         f"TechNews Agent - 限额审批请求 ({user_email})",
         f"""
@@ -95,7 +95,7 @@ def send_quota_exhausted_to_admin(admin_email: str, user_email: str, request_id:
 
 def send_quota_capped_to_admin(admin_email: str, user_email: str, quota: int) -> bool:
     """向管理员发送封顶通知。"""
-    return _send(
+    return send_email(
         admin_email,
         f"TechNews Agent - 已达最高额度档位 ({user_email})",
         f"""
@@ -110,7 +110,7 @@ def send_quota_capped_to_admin(admin_email: str, user_email: str, quota: int) ->
 
 def send_quota_exhausted_to_user(to: str) -> bool:
     """向访客发送等待审批通知。"""
-    return _send(
+    return send_email(
         to,
         "TechNews Agent - 额度已用完，等待审批",
         """
@@ -125,7 +125,7 @@ def send_quota_exhausted_to_user(to: str) -> bool:
 
 def send_quota_upgraded(to: str, new_quota: int) -> bool:
     """向访客发送审批通过通知。"""
-    return _send(
+    return send_email(
         to,
         "TechNews Agent - 额度已提升",
         f"""

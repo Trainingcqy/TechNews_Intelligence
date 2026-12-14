@@ -7,26 +7,19 @@ from collections import Counter
 from datetime import date
 from urllib.parse import urlsplit
 
-from agent.config import user_zone
+from agent.config import local_day
 from agent.evidence import EvidenceRegistry
 from agent.tools.follows import FollowCheck
 from agent.tools.history import HistoryResult
-from agent.tools.registry import (
-    BrowseNewsArgs,
-    PreparedCall,
-    ReadArticlesArgs,
-    ReadHistoryArgs,
-    SearchNewsArgs,
-    ToolPayload,
-    story_hits,
-)
+from agent.tools.read import ReadResult
+from agent.tools.registry import SEARCH_TOOLS, ToolPayload, story_hits
+from agent.tools.types import BrowseNewsArgs, PreparedCall, ReadArticlesArgs, ReadHistoryArgs, SearchNewsArgs
 from agent.types import Article, Process, ProcessItem, Progress
 from common.taxonomy import KINDS, TOPICS
 
 UNDERSTANDING = Progress("正在理解问题")
 
 CHECK, SEARCH, READ = "查看", "检索", "阅读"
-SEARCH_TOOLS = ("search_news", "browse_news")
 
 
 def window(args: SearchNewsArgs | BrowseNewsArgs, today: date) -> str:
@@ -54,10 +47,10 @@ def step(calls: list[PreparedCall], registry: EvidenceRegistry, today: date) -> 
     searches = [call.args for call in calls if call.name in SEARCH_TOOLS]
     reads = [call.args for call in calls if call.name == "read_articles"]
     histories = [call.args for call in calls if call.name == "read_history"]
-    checking = any(call.name == "check_follows" for call in calls)
+    checks_follows = any(call.name == "check_follows" for call in calls)
     keywords = [keyword for args in histories for keyword in args.keywords]
     actions = []
-    if checking:
+    if checks_follows:
         actions.append("查看关注项" + ("、之前的回答" if histories else ""))
     elif histories:
         actions.append("查看之前的回答")
@@ -81,22 +74,16 @@ def found(payloads: list[ToolPayload]) -> str:
     A read, or a browse, finishes in about no time, so the status line of its step is replaced before it is seen; its
     result shows here instead.
     """
-    stories: set[int] | None = None
-    reads: set[int] | None = None
-    for payload in payloads:
-        if payload.name == "read_articles":
-            reads = set() if reads is None else reads
-            if payload.ok:
-                reads.update(item.article.article_id for item in payload.data.items if item.error is None)
-        elif payload.name in (*SEARCH_TOOLS, "check_follows"):
-            stories = set() if stories is None else stories
-            if payload.ok:
-                stories.update(hit.stats.story_id for hit in story_hits(payload))
+    story_payloads = [payload for payload in payloads if payload.name in (*SEARCH_TOOLS, "check_follows")]
+    read_payloads = [payload for payload in payloads if payload.name == "read_articles"]
     parts = []
-    if stories is not None:
-        parts.append(f"找到 {len(stories)} 条新闻" if stories else "没有找到新闻")
-    if reads is not None:
-        parts.append(f"读到 {len(reads)} 篇全文" if reads else "没有读到全文")
+    if story_payloads:
+        story_ids = {hit.stats.story_id for payload in story_payloads if payload.ok for hit in story_hits(payload)}
+        parts.append(f"找到 {len(story_ids)} 条新闻" if story_ids else "没有找到新闻")
+    if read_payloads:
+        article_ids = {item.article.article_id for payload in read_payloads if payload.ok
+                       for item in payload.data.items if item.error is None}
+        parts.append(f"读到 {len(article_ids)} 篇全文" if article_ids else "没有读到全文")
     return "，".join(parts)
 
 
@@ -104,34 +91,24 @@ def analyzing(found_text: str) -> Progress:
     return Progress("正在分析结果", found_text)
 
 
-def writing(reports: int) -> Progress:
-    return Progress("正在撰写回答", f"依据 {reports} 篇报道")
+def writing(report_count: int) -> Progress:
+    return Progress("正在撰写回答", f"依据 {report_count} 篇报道")
 
 
-def record(payload: ToolPayload, today: date, read_ids: set[int]) -> list[ProcessItem]:
+def process_items(payload: ToolPayload, today: date, read_ids: set[int]) -> list[ProcessItem]:
     """The process items of an executed call. read_ids holds the articles listed so far, so a second read of one is
     left out."""
     if payload.name in SEARCH_TOOLS:
-        args = payload.args
-        # A browse names its window in the subject.
-        span = window(args, today) if isinstance(args, SearchNewsArgs) else ""
-        outcome = _outcome(span, payload.data.hits if payload.ok else [], not payload.ok)
-        filters = _filters(args)
-        meta = f"仅{'、'.join(filters)}，{outcome}" if filters else outcome
-        return [ProcessItem(SEARCH, subject(args, today), meta)]
+        return [_searched(payload, today)]
     if not payload.ok:
         return []
     if payload.name == "check_follows":
         return [_checked(check) for check in payload.data.checks]
     if payload.name == "read_history":
         return [_recalled(payload.args, payload.data)]
-    items = []
     if payload.name == "read_articles":
-        for item in payload.data.items:
-            if item.error is None and item.article.article_id not in read_ids:
-                read_ids.add(item.article.article_id)
-                items.append(ProcessItem(READ, _title(item.article), _published(item.article)))
-    return items
+        return _first_reads(payload.data, read_ids)
+    return []
 
 
 def process(items: list[tuple[str, ProcessItem]]) -> Process | None:
@@ -140,15 +117,16 @@ def process(items: list[tuple[str, ProcessItem]]) -> Process | None:
     if not items:
         return None
     counts = Counter(name for name, _ in items)
-    follows, histories = counts["check_follows"], counts["read_history"]
-    searches = sum(counts[name] for name in SEARCH_TOOLS)
+    follow_count = counts["check_follows"]
+    history_count = counts["read_history"]
+    search_count = sum(counts[name] for name in SEARCH_TOOLS)
     parts = []
-    if follows:
-        parts.append(f"查看 {follows} 个关注项" + (f"、之前的回答 {histories} 次" if histories else ""))
-    elif histories:
-        parts.append(f"查看之前的回答 {histories} 次")
-    if searches:
-        parts.append(f"检索 {searches} 次")
+    if follow_count:
+        parts.append(f"查看 {follow_count} 个关注项" + (f"、之前的回答 {history_count} 次" if history_count else ""))
+    elif history_count:
+        parts.append(f"查看之前的回答 {history_count} 次")
+    if search_count:
+        parts.append(f"检索 {search_count} 次")
     if counts["read_articles"]:
         parts.append(f"阅读 {counts['read_articles']} 篇报道")
     return Process("，".join(parts), tuple(item for _, item in items))
@@ -186,10 +164,21 @@ def _outcome(span: str, hits: list, failed: bool) -> str:
     return f"{span}找到 {len(hits)} 条新闻" if hits else f"{span}没有找到"
 
 
+def _searched(payload: ToolPayload, today: date) -> ProcessItem:
+    args = payload.args
+    # A browse names its window in the subject.
+    span = window(args, today) if isinstance(args, SearchNewsArgs) else ""
+    outcome = _outcome(span, payload.data.hits if payload.ok else [], not payload.ok)
+    filters = _filters(args)
+    meta = f"仅{'、'.join(filters)}，{outcome}" if filters else outcome
+    return ProcessItem(SEARCH, subject(args, today), meta)
+
+
 def _checked(check: FollowCheck) -> ProcessItem:
     # The English search terms are a translation of the follow and stay in the trace.
-    name, checked = check.follow.query, check.follow.last_checked_at
-    span = f"{checked.astimezone(user_zone()):%Y-%m-%d} 以来" if checked else f"最近 {check.days} 天"
+    name = check.follow.query
+    checked_at = check.follow.last_checked_at
+    span = f"{local_day(checked_at)} 以来" if checked_at else f"最近 {check.days} 天"
     outcome = _outcome(span, check.result.hits if check.result else [], check.error is not None)
     return ProcessItem(CHECK, f"{name}{_joint(name)}的新动态", outcome)
 
@@ -203,6 +192,16 @@ def _recalled(args: ReadHistoryArgs, result: HistoryResult) -> ProcessItem:
     return ProcessItem("", f"查看最近 {count} 次回答" if count else "未找到之前的回答", "")
 
 
+def _first_reads(result: ReadResult, read_ids: set[int]) -> list[ProcessItem]:
+    """The process items of the articles read in full and not listed yet; their ids are added to read_ids."""
+    listed = []
+    for item in result.items:
+        if item.error is None and item.article.article_id not in read_ids:
+            read_ids.add(item.article.article_id)
+            listed.append(ProcessItem(READ, _title(item.article), _published(item.article)))
+    return listed
+
+
 def _joint(text: str) -> str:
     """The space that separates a date ending text from the Chinese that follows."""
     return " " if text and text[-1].isascii() else ""
@@ -213,4 +212,4 @@ def _title(article: Article) -> str:
 
 
 def _published(article: Article) -> str:
-    return f"{article.publisher} {article.published_at.astimezone(user_zone()):%Y-%m-%d}"
+    return f"{article.publisher} {local_day(article.published_at)}"

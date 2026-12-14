@@ -23,7 +23,7 @@ _LINK_RE = re.compile(r"\[([^\]]+)\]\(http.*?\)")
 
 
 def clean_body(text: str) -> str:
-    # PostgreSQL text cannot hold NUL; the old workflow removed it before storing the raw Reader output.
+    # PostgreSQL text cannot hold NUL.
     return _LINK_RE.sub(r"\1", _IMAGE_RE.sub("", text)).replace("\x00", "")
 
 
@@ -89,9 +89,11 @@ def fetch_article(item: store.FetchItem, *, transaction: store.Transaction, conf
 
 def run_fetch(config: IngestConfig, *, transaction: store.Transaction) -> None:
     with transaction() as cur:
-        items = store.take_fetch(cur, limit=config.fetch_limit)
+        items = store.load_fetch_items(cur, limit=config.fetch_limit)
     with ThreadPoolExecutor(config.fetch_workers) as pool:
-        futures = {pool.submit(fetch_article, item, transaction=transaction, config=config): item for item in items}
-    for future, item in futures.items():
+        item_by_future = {
+            pool.submit(fetch_article, item, transaction=transaction, config=config): item for item in items
+        }
+    for future, item in item_by_future.items():
         if future.exception() is not None:
             logger.error("fetch %s: recording the failure failed", item.url, exc_info=future.exception())

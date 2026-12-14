@@ -57,8 +57,8 @@ def _patch(monkeypatch, *, candidates=(), members=None, browse=None):
         calls["members"] = list(story_ids)
         return {sid: group for sid, group in (members or {}).items() if sid in story_ids}
 
-    monkeypatch.setattr(search, "lookup_candidates_by_query", lookup)
-    monkeypatch.setattr(search, "browse_stories", browse_stories)
+    monkeypatch.setattr(search, "fetch_candidates_by_query", lookup)
+    monkeypatch.setattr(search, "fetch_browsed_stories", browse_stories)
     monkeypatch.setattr(search, "fetch_story_members", fetch_story_members)
     monkeypatch.setattr(search, "get_conn", _Conn)
     monkeypatch.setattr(search, "put_conn", lambda conn: None)
@@ -103,7 +103,7 @@ def test_importance_query_puts_multi_source_stories_about_it_first_then_fills_by
     assert [hit.stats.story_id for hit in result.hits] == [5, 3, 1, 2]
     assert [hit.lead.article_id for hit in result.hits] == [51, 3, 1, 2]
     assert [hit.match_score for hit in result.hits] == [None, 0.1, 0.1, 0.1]
-    assert result.weak_match is False
+    assert result.is_weak_match is False
     assert result.browsed == {5: [50, 51], 3: [30]}
     browse = calls["browse"]
     assert (browse["about"], browse["min_publishers"], browse["kinds"], browse["sort"], browse["limit"]) == (
@@ -119,7 +119,7 @@ def test_importance_query_without_multi_source_stories_is_the_relevance_result(m
 
     assert importance == _search("x", sort="relevance")
     assert [hit.stats.story_id for hit in importance.hits] == [1, 2, 3]
-    assert importance.weak_match is True
+    assert importance.is_weak_match is True
 
 
 @pytest.mark.parametrize(("scores", "weak"), [((0.29, 0.9), True), ((0.30, 0.1), False)])
@@ -130,7 +130,7 @@ def test_weak_match_uses_the_first_candidate(monkeypatch, scores, weak):
 
     result = _search("x")
 
-    assert result.weak_match is weak
+    assert result.is_weak_match is weak
     assert result.hits[0].match_score == scores[0]
 
 
@@ -146,7 +146,7 @@ def test_no_query_browses_event_kinds_by_default_and_picks_lead(monkeypatch):
     assert (calls["browse"]["about"], calls["browse"]["min_publishers"]) == (None, 1)
     assert result.hits[0].lead.article_id == 2
     assert result.hits[0].match_score is None
-    assert result.weak_match is False
+    assert result.is_weak_match is False
 
     _search(None, sort="importance", kinds=("opinion",))
     assert calls["browse"]["kinds"] == ("opinion",)

@@ -20,16 +20,16 @@ def new_rate_log_cache(*, maxsize: int | None = None, ttl: int | None = None) ->
     return TTLCache(maxsize=max(1, cache_maxsize), ttl=max(1, cache_ttl), timer=time.time)
 
 
-request_log: TTLCache[str, list[float]] = new_rate_log_cache()
+request_times_by_ip: TTLCache[str, list[float]] = new_rate_log_cache()
 rate_lock = Lock()
 
 
 def check_rate_limit(client_ip: str) -> None:
     now = time.time()
     with rate_lock:
-        timestamps = [t for t in request_log.get(client_ip, []) if now - t < RATE_WINDOW]
+        timestamps = [t for t in request_times_by_ip.get(client_ip, []) if now - t < RATE_WINDOW]
         if len(timestamps) >= RATE_LIMIT:
-            request_log[client_ip] = timestamps
+            request_times_by_ip[client_ip] = timestamps
             raise HTTPException(status_code=429, detail="请求过于频繁，请稍后重试")
         timestamps.append(now)
-        request_log[client_ip] = timestamps
+        request_times_by_ip[client_ip] = timestamps

@@ -17,7 +17,7 @@ class _DescriptionParser(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.anchors: list[dict] = []  # href, title, text, bold
-        self._open: dict | None = None
+        self._open_anchor: dict | None = None
         self._bold_depth = 0
 
     def handle_starttag(self, tag, attrs):
@@ -25,18 +25,20 @@ class _DescriptionParser(HTMLParser):
             self._bold_depth += 1
         elif tag == "a":
             attr = dict(attrs)
-            self._open = {"href": attr.get("href"), "title": attr.get("title"), "text": "", "bold": self._bold_depth > 0}
-            self.anchors.append(self._open)
+            self._open_anchor = {
+                "href": attr.get("href"), "title": attr.get("title"), "text": "", "bold": self._bold_depth > 0
+            }
+            self.anchors.append(self._open_anchor)
 
     def handle_endtag(self, tag):
         if tag == "b":
             self._bold_depth -= 1
         elif tag == "a":
-            self._open = None
+            self._open_anchor = None
 
     def handle_data(self, data):
-        if self._open is not None:
-            self._open["text"] += data
+        if self._open_anchor is not None:
+            self._open_anchor["text"] += data
 
 
 def parse_techmeme_item(description: str) -> tuple[str | None, str | None, str | None]:
@@ -47,15 +49,15 @@ def parse_techmeme_item(description: str) -> tuple[str | None, str | None, str |
     anchors = parser.anchors
     # The original URL is the headline link inside <B>. The first HREF is not it for items without a picture:
     # there it is the permalink.
-    headline = next((a for a in anchors if a["bold"]), None)
+    headline_anchor = next((a for a in anchors if a["bold"]), None)
     outlet = None
     for i, anchor in enumerate(anchors[:-1]):
         if anchor["title"] == _PERMALINK_TITLE:
             outlet = anchors[i + 1]["text"].strip() or None
             break
-    if headline is None:
+    if headline_anchor is None:
         return None, None, outlet
-    return headline["href"], headline["text"].strip() or None, outlet
+    return headline_anchor["href"], headline_anchor["text"].strip() or None, outlet
 
 
 def parse_reference_feed(content: bytes, *, now: datetime) -> list[ReferenceHeadline]:

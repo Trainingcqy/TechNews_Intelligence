@@ -83,12 +83,12 @@ def test_arg_conditions():
     passes(checks.arg("s", "sort", equals="importance", quantifier="some"), record)
     fails(checks.arg("s", "sort", equals="importance"), record)
     fails(checks.arg("s", "days", equals=None, quantifier="some"), record)
-    passes(checks.arg("s", "days", absent=True), record)
-    passes(checks.arg("s", "q", absent=True, quantifier="some"), record)
-    fails(checks.arg("s", "q", absent=True), record)
-    passes(checks.arg("s", "q", present=True, quantifier="some"), record)
-    fails(checks.arg("s", "q", present=True), record)
-    fails(checks.arg("s", "days", present=True, quantifier="some"), record)
+    passes(checks.arg("s", "days", is_absent=True), record)
+    passes(checks.arg("s", "q", is_absent=True, quantifier="some"), record)
+    fails(checks.arg("s", "q", is_absent=True), record)
+    passes(checks.arg("s", "q", is_present=True, quantifier="some"), record)
+    fails(checks.arg("s", "q", is_present=True), record)
+    fails(checks.arg("s", "days", is_present=True, quantifier="some"), record)
     passes(checks.arg("s", "sort", matches="^(time|importance)$"), record)
     fails(checks.arg("s", "sort", matches="^time$"), record)
     fails(checks.arg("s", "q", matches="^None$", quantifier="some"), turn(calls=[call("s", q=None)]))
@@ -97,7 +97,7 @@ def test_arg_conditions():
 
 def test_arg_fails_when_the_tool_was_not_executed():
     record = turn(calls=[call("s", disposition="rejected")])
-    for condition in ({"absent": True}, {"equals": 1}, {"present": True}, {"matches": "x"}):
+    for condition in ({"is_absent": True}, {"equals": 1}, {"is_present": True}, {"matches": "x"}):
         for quantifier in ("every", "some"):
             fails(checks.arg("s", "k", quantifier=quantifier, **condition), record)
 
@@ -106,9 +106,9 @@ def test_arg_requires_exactly_one_condition():
     with pytest.raises(ValueError):
         checks.arg("s", "k")
     with pytest.raises(ValueError):
-        checks.arg("s", "k", equals=1, absent=True)
+        checks.arg("s", "k", equals=1, is_absent=True)
     with pytest.raises(ValueError):
-        checks.arg("s", "k", present=True, matches="x")
+        checks.arg("s", "k", is_present=True, matches="x")
     with pytest.raises(ValueError):
         checks.arg("s", "k", equals=1, quantifier="most")
 
@@ -399,9 +399,9 @@ def test_unmet_lists_each_failing_precondition_with_what_was_found():
 
     target = Case("c", "g", (), requires=(
         Precondition("p1", holds(None)), Precondition("p2", holds("3 found")), Precondition("p3", holds("none"))))
-    assert checks.unmet(target, "cur", snapshot) == ["p2: 3 found", "p3: none"]
+    assert checks.fetch_unmet(target, "cur", snapshot) == ["p2: 3 found", "p3: none"]
     assert seen == [("cur", snapshot)] * 3
-    assert checks.unmet(case(), "cur", snapshot) == []
+    assert checks.fetch_unmet(case(), "cur", snapshot) == []
 
 
 class FakeCursor:

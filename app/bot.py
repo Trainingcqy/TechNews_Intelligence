@@ -5,7 +5,6 @@ import re
 import asyncio
 import logging
 import time
-from dataclasses import asdict
 from urllib.parse import urlparse, unquote
 
 from cachetools import TTLCache
@@ -20,6 +19,8 @@ from telegram.ext import (
 
 from agent import memory, run_turn
 from agent.config import load_config
+from agent.context import model_history_item, user_history_item
+from app import access_token_service
 from common import model_settings
 from common.db import init_db_pool, close_db_pool, get_conn, put_conn
 from common.script_env import load_env
@@ -32,21 +33,19 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-# 按 chat_id 存储对话历史
-# 格式: { chat_id: [{"role": "user"/"model", "parts": [{"text": "..."}]}, ...] }
 SESSION_CACHE_MAX_CHATS = max(1, int(os.getenv("BOT_SESSION_MAX_CHATS", "5000")))
 SESSION_CACHE_TTL_SEC = max(60, int(os.getenv("BOT_SESSION_TTL_SEC", "86400")))
 RATE_TRACK_MAX_CHATS = max(100, int(os.getenv("BOT_RATE_TRACK_MAX_CHATS", str(SESSION_CACHE_MAX_CHATS))))
 
-conversation_histories: TTLCache[int, list[dict]] = TTLCache(
+history_by_chat: TTLCache[int, list[dict]] = TTLCache(
     maxsize=SESSION_CACHE_MAX_CHATS,
     ttl=SESSION_CACHE_TTL_SEC,
 )
-chat_history_limits: TTLCache[int, int] = TTLCache(
+history_limit_by_chat: TTLCache[int, int] = TTLCache(
     maxsize=SESSION_CACHE_MAX_CHATS,
     ttl=SESSION_CACHE_TTL_SEC,
 )
-chat_request_log: TTLCache[int, list[float]] = TTLCache(
+request_times_by_chat: TTLCache[int, list[float]] = TTLCache(
     maxsize=RATE_TRACK_MAX_CHATS,
     ttl=SESSION_CACHE_TTL_SEC,
 )
@@ -104,40 +103,34 @@ def _consume_chat_rate_token(chat_id: int) -> tuple[bool, int]:
     now = time.time()
     window = _rate_limit_window_sec()
     maximum = _rate_limit_max_requests()
-    logs = [t for t in chat_request_log.get(chat_id, []) if now - t < window]
-    if len(logs) >= maximum:
-        retry_after = max(1, int(window - (now - logs[0])) + 1)
-        chat_request_log[chat_id] = logs
+    request_times = [t for t in request_times_by_chat.get(chat_id, []) if now - t < window]
+    if len(request_times) >= maximum:
+        retry_after = max(1, int(window - (now - request_times[0])) + 1)
+        request_times_by_chat[chat_id] = request_times
         return False, retry_after
-    logs.append(now)
-    chat_request_log[chat_id] = logs
+    request_times.append(now)
+    request_times_by_chat[chat_id] = request_times
     return True, 0
 
 
 def _parse_admin_ids() -> set[int]:
-    raw = os.getenv("TELEGRAM_ADMIN_IDS", "").strip()
-    if not raw:
-        return set()
-    ids: set[int] = set()
-    for part in re.split(r"[,\s]+", raw):
-        p = part.strip()
-        if not p:
-            continue
+    admin_ids: set[int] = set()
+    for part in re.split(r"[,\s]+", os.getenv("TELEGRAM_ADMIN_IDS", "")):
         try:
-            ids.add(int(p))
-        except Exception:
+            admin_ids.add(int(part))
+        except ValueError:
             continue
-    return ids
+    return admin_ids
 
 
 def _is_admin(update: Update) -> bool:
     user = update.effective_user
     if user is None:
         return False
-    admins = _parse_admin_ids()
-    if not admins:
+    admin_ids = _parse_admin_ids()
+    if not admin_ids:
         return False
-    return int(user.id) in admins
+    return int(user.id) in admin_ids
 
 
 def _is_private_chat(update: Update) -> bool:
@@ -164,9 +157,9 @@ def _schedule_delete_messages(context: ContextTypes.DEFAULT_TYPE, chat_id: int, 
 
     async def _job():
         await asyncio.sleep(delay_sec)
-        for mid in message_ids:
+        for message_id in message_ids:
             try:
-                await context.bot.delete_message(chat_id=chat_id, message_id=mid)
+                await context.bot.delete_message(chat_id=chat_id, message_id=message_id)
             except Exception:
                 pass
 
@@ -180,83 +173,61 @@ _LINK_PATTERN = re.compile(r"\[([^\]]+)\]\((https?://[^\s<>\]\)\}`]+)\)|(https?:
 
 
 def _fallback_title_from_url(url: str) -> str:
+    """A title made from the URL's last path segment, or its host when the path has none."""
     try:
-        p = urlparse(url)
-        host = (p.netloc or "").lower()
-        if host.startswith("www."):
-            host = host[4:]
-        path = (p.path or "").strip("/")
-        if not path:
+        parsed = urlparse(url)
+        host = parsed.netloc.lower().removeprefix("www.")
+        last_segment = unquote(parsed.path.strip("/").split("/")[-1]).strip()
+        title = re.sub(r"\.(html?|php)$", "", last_segment, flags=re.IGNORECASE)
+        title = re.sub(r"[-_]+", " ", title).strip()
+        if not title:
             return host or url
-        tail = unquote(path.split("/")[-1]).strip()
-        tail = re.sub(r"\.(html?|php)$", "", tail, flags=re.IGNORECASE)
-        tail = re.sub(r"[-_]+", " ", tail).strip()
-        if not tail:
-            return host or url
-        if len(tail) > 80:
-            tail = tail[:77] + "..."
-        return tail
+        return title if len(title) <= 80 else title[:77] + "..."
     except Exception:
         return url
 
 
-def _escape_and_linkify(text: str, url_title_map: dict[str, str]) -> str:
-    if not text:
-        return ""
-    out: list[str] = []
+def _render_anchor(url: str, text: str) -> str:
+    return f'<a href="{html_mod.escape(url, quote=True)}">{html_mod.escape(text)}</a>'
+
+
+def _render_link(match: re.Match[str], title_by_url: dict[str, str]) -> str:
+    """The anchor for a markdown link or a bare URL; punctuation that ends a bare URL stays outside the anchor."""
+    if match.group(1) is not None:
+        return _render_anchor(match.group(2), match.group(1).strip())
+    matched = match.group(3)
+    url = matched.rstrip(".,;:!?")
+    title = (title_by_url.get(url) or "").strip() or _fallback_title_from_url(url)
+    return _render_anchor(url, title) + html_mod.escape(matched[len(url):])
+
+
+def _escape_and_linkify(text: str, title_by_url: dict[str, str]) -> str:
+    html_parts: list[str] = []
     cursor = 0
-    for m in _LINK_PATTERN.finditer(text):
-        start, end = m.span()
-        out.append(html_mod.escape(text[cursor:start]))
-        
-        if m.group(1) is not None:
-            title = m.group(1).strip()
-            raw = m.group(2).strip()
-            suffix = ""
-        else:
-            matched = (m.group(3) or "").strip()
-            raw = matched.rstrip(".,;:!?")
-            if not raw:
-                continue
-            suffix = matched[len(raw):]
-            title = (url_title_map.get(raw) or "").strip() or _fallback_title_from_url(raw)
-            
-        safe_url = html_mod.escape(raw, quote=True)
-        safe_title = html_mod.escape(title)
-        out.append(f'<a href="{safe_url}">{safe_title}</a>')
-        if suffix:
-            out.append(html_mod.escape(suffix))
-        cursor = end
-    out.append(html_mod.escape(text[cursor:]))
-    return "".join(out)
+    for match in _LINK_PATTERN.finditer(text):
+        html_parts.append(html_mod.escape(text[cursor:match.start()]))
+        html_parts.append(_render_link(match, title_by_url))
+        cursor = match.end()
+    html_parts.append(html_mod.escape(text[cursor:]))
+    return "".join(html_parts)
 
 
-def _linkify_numeric_citations_html(html_text: str, citation_url_map: dict[str, str]) -> str:
-    if not html_text or not citation_url_map:
+def _linkify_numeric_citations_html(html_text: str, url_by_citation: dict[str, str]) -> str:
+    if not html_text or not url_by_citation:
         return html_text
 
-    chunks = re.split(r"(<[^>]+>)", html_text)
+    def link(match: re.Match[str]) -> str:
+        url = url_by_citation.get(match.group(1))
+        return _render_anchor(url, match.group(0)) if url else match.group(0)
 
-    def _replace(match: re.Match[str]) -> str:
-        idx = match.group(1)
-        url = citation_url_map.get(idx)
-        if not url:
-            return match.group(0)
-        safe_url = html_mod.escape(url, quote=True)
-        return f'<a href="{safe_url}">[{idx}]</a>'
-
-    for i, chunk in enumerate(chunks):
-        if i % 2 == 1:
-            continue
-        chunks[i] = re.sub(r"\[(\d{1,3})\]", _replace, chunk)
-    return "".join(chunks)
+    # With a capturing group, re.split puts the tags at the odd indexes.
+    parts = re.split(r"(<[^>]+>)", html_text)
+    for index in range(0, len(parts), 2):
+        parts[index] = re.sub(r"\[(\d{1,3})\]", link, parts[index])
+    return "".join(parts)
 
 
-def _render_limited_bold_line(
-    line: str,
-    url_title_map: dict[str, str],
-    citation_url_map: dict[str, str] | None = None,
-) -> str:
+def _render_body_line(line: str, title_by_url: dict[str, str]) -> str:
     """Keep bold only for short segment-summary labels, plain text otherwise.
 
     Supported bold patterns:
@@ -264,137 +235,91 @@ def _render_limited_bold_line(
     - **Summary**: detail
     - **Summary**：detail
     """
-    # Case 1: full-line summary label: **Summary**
-    m = re.match(r"^(\s*)\*\*(.+?)\*\*\s*$", line)
-    if m:
-        indent, label = m.group(1), m.group(2)
-        rendered = f"{html_mod.escape(indent)}<b>{html_mod.escape(label)}</b>"
-        if citation_url_map:
-            return _linkify_numeric_citations_html(rendered, citation_url_map)
-        return rendered
+    # Telegram renders asterisk lists unreliably, so every markdown bullet becomes "-".
+    line = re.sub(r"^(\s*)[\*\u2022]\s+", r"\1- ", line)
 
-    # Case 2: prefix summary label: **Summary**: detail
-    m = re.match(r"^(\s*)\*\*(.+?)\*\*\s*([:：])\s*(.*)$", line)
-    if m:
-        indent, label, colon, rest = m.groups()
+    label_match = re.match(r"^(\s*)\*\*(.+?)\*\*\s*$", line)
+    if label_match:
+        indent, label = label_match.groups()
+        return f"{html_mod.escape(indent)}<b>{html_mod.escape(label)}</b>"
+
+    prefix_match = re.match(r"^(\s*)\*\*(.+?)\*\*\s*([:：])\s*(.*)$", line)
+    if prefix_match:
+        indent, label, colon, detail = prefix_match.groups()
         prefix = f"{html_mod.escape(indent)}<b>{html_mod.escape(label)}</b>{html_mod.escape(colon)}"
-        if rest:
-            rendered = f"{prefix} {_escape_and_linkify(rest, url_title_map)}"
-            if citation_url_map:
-                return _linkify_numeric_citations_html(rendered, citation_url_map)
-            return rendered
-        if citation_url_map:
-            return _linkify_numeric_citations_html(prefix, citation_url_map)
-        return prefix
+        return f"{prefix} {_escape_and_linkify(detail, title_by_url)}" if detail else prefix
 
-    # Other lines: strip markdown bold markers and keep plain text.
     plain = re.sub(r"\*\*(.+?)\*\*", r"\1", line)
     plain = re.sub(r"`(https?://[^`]+)`", r"\1", plain)
-    rendered = _escape_and_linkify(plain, url_title_map)
-    if citation_url_map:
-        return _linkify_numeric_citations_html(rendered, citation_url_map)
-    return rendered
+    return _escape_and_linkify(plain, title_by_url)
+
+
+def _render_line(line: str, title_by_url: dict[str, str]) -> str | None:
+    """One answer line as HTML whose citations are not linked yet; None for a heading without text."""
+    stripped = line.strip()
+    if stripped.startswith("#"):
+        title = re.sub(r"\*\*(.+?)\*\*", r"\1", stripped.lstrip("#").strip())
+        return f"<b>{html_mod.escape(title)}</b>" if title else None
+    return _render_body_line(line, title_by_url)
 
 
 def _chunk_by_lines(text: str, max_len: int = 4096) -> list[str]:
-    """Split text into Telegram-safe chunks without breaking HTML tags mid-line."""
-    lines = text.split("\n")
+    """Split text at line ends into chunks of at most max_len characters, so that no HTML tag is cut.
+
+    A longer line is cut into pieces that are chunks of their own.
+    """
     chunks: list[str] = []
-    current: list[str] = []
-    cur_len = 0
-
-    for line in lines:
+    can_extend_last = False
+    for line in text.split("\n"):
         if len(line) > max_len:
-            if current:
-                chunks.append("\n".join(current))
-                current = []
-                cur_len = 0
-            for i in range(0, len(line), max_len):
-                chunks.append(line[i:i + max_len])
-            continue
-
-        add_len = len(line) + (1 if current else 0)
-        if current and (cur_len + add_len > max_len):
-            chunks.append("\n".join(current))
-            current = [line]
-            cur_len = len(line)
-            continue
-
-        current.append(line)
-        cur_len += add_len
-
-    if current:
-        chunks.append("\n".join(current))
+            chunks += [line[start:start + max_len] for start in range(0, len(line), max_len)]
+            can_extend_last = False
+        elif can_extend_last and len(chunks[-1]) + 1 + len(line) <= max_len:
+            chunks[-1] += "\n" + line
+        else:
+            chunks.append(line)
+            can_extend_last = True
     return chunks
 
 
 def _format_for_telegram(text: str, sources=()) -> str:
-    """将回答的 Markdown 转换为 Telegram HTML 格式。
+    """Convert the answer's markdown to Telegram HTML.
 
-    策略：
-    - # / ## / ### 标题 → <b>粗体</b>
-    - **正文加粗** → 去除星号，保留纯文本
-    - 正文里的 [n] 链到对应来源，来源行追加在正文之后
-    - 其余内容 HTML 转义，防止解析错误
+    - # / ## / ### headings become <b>bold</b> lines
+    - **bold** in the body loses its asterisks, except for segment-summary labels
+    - each [n] links to its source, and the source lines follow the text
+    - everything else is HTML-escaped, so that Telegram can parse it
     """
-    citation_url_map = {str(s.n): s.url for s in sources}
-    title_map = {s.url: s.title_zh or s.title for s in sources}
-    result = []
+    url_by_citation = {str(s.n): s.url for s in sources}
+    title_by_url = {s.url: s.title_zh or s.title for s in sources}
+    html_lines = []
     for line in text.split("\n"):
-        stripped = line.strip()
-        # 处理 Markdown 标题行
-        if stripped.startswith("#"):
-            title = stripped.lstrip("#").strip()
-            title = re.sub(r"\*\*(.+?)\*\*", r"\1", title)
-            title = html_mod.escape(title)
-            if title:
-                heading = f"<b>{title}</b>"
-                if citation_url_map:
-                    heading = _linkify_numeric_citations_html(heading, citation_url_map)
-                result.append(heading)
-            continue
-
-        # 将 markdown 无序列表统一为 "-"，避免 TG 中星号列表不稳定。
-        line = re.sub(r"^(\s*)[\*\u2022]\s+", r"\1- ", line)
-
-        # 正文：只允许分段综述标签加粗；其余正文全部普通文本。
-        result.append(
-            _render_limited_bold_line(
-                line,
-                title_map,
-                citation_url_map=citation_url_map,
-            )
-        )
+        html_line = _render_line(line, title_by_url)
+        if html_line is not None:
+            html_lines.append(_linkify_numeric_citations_html(html_line, url_by_citation))
     if sources:
-        result.append("")
-        result.append("<b>来源</b>")
-        for s in sources:
-            title = html_mod.escape(s.title_zh or s.title)
-            url = html_mod.escape(s.url, quote=True)
-            result.append(f'- [{s.n}] <a href="{url}">{title}</a>')
-    return "\n".join(result)
+        html_lines += ["", "<b>来源</b>"]
+        html_lines += [f"- [{s.n}] {_render_anchor(s.url, s.title_zh or s.title)}" for s in sources]
+    return "\n".join(html_lines)
 
 
 async def _reply_text_with_retry(message, text: str, parse_mode: str | None = None):
-    attempts = _send_retry_attempts()
+    """Reply with text, retrying a failed send with exponential backoff; the last failure propagates."""
+    retries = _send_retry_attempts()
     base_delay = _send_retry_base_delay_sec()
-    last_error = None
-    for attempt in range(attempts + 1):
+    send_options = {"disable_web_page_preview": True}
+    if parse_mode:
+        send_options["parse_mode"] = parse_mode
+    for attempt in range(retries):
         try:
-            kwargs = {"disable_web_page_preview": True}
-            if parse_mode:
-                kwargs["parse_mode"] = parse_mode
-            return await message.reply_text(text, **kwargs)
+            return await message.reply_text(text, **send_options)
         except Exception as e:
-            last_error = e
-            if attempt >= attempts:
-                break
             wait_sec = base_delay * (2 ** attempt)
             logger.warning(
-                f"Message send failed (attempt {attempt + 1}/{attempts + 1}), retry in {wait_sec:.1f}s: {e}"
+                f"Message send failed (attempt {attempt + 1}/{retries + 1}), retry in {wait_sec:.1f}s: {e}"
             )
             await asyncio.sleep(wait_sec)
-    raise last_error if last_error else RuntimeError("send failed")
+    return await message.reply_text(text, **send_options)
 
 
 async def _send_reply(message, answer):
@@ -413,7 +338,7 @@ async def _send_reply(message, answer):
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
-    conversation_histories[chat_id] = []  # 清空历史
+    history_by_chat[chat_id] = []
     await update.message.reply_text(
         "你好！我是 TechNews 智能分析助手。\n"
         "发送任意问题开始对话。\n"
@@ -423,7 +348,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def clear(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
-    conversation_histories[chat_id] = []
+    history_by_chat[chat_id] = []
     await update.message.reply_text("对话历史已清空，可以重新开始。")
 
 
@@ -535,64 +460,62 @@ async def whoami(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
-def _model_text(use: str) -> str:
+def _format_model(use: str) -> str:
     spec = model_settings.get(use)
     temperature = "默认" if spec.temperature is None else spec.temperature
     return f"{spec.provider} / {spec.model}，temperature {temperature}"
 
 
-async def settings(update: Update, context: ContextTypes.DEFAULT_TYPE):
+_SETTINGS_USAGE = (
+    "用法：\n"
+    "/settings                    查看当前设置\n"
+    "/settings history <1-100>    设置历史轮数上限"
+)
+
+
+async def settings_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await _require_admin(update, "/settings", private_only=True):
         return
     chat_id = update.effective_chat.id
-
-    def _usage() -> str:
-        return (
-            "用法：\n"
-            "/settings                    查看当前设置\n"
-            "/settings history <1-100>    设置历史轮数上限"
-        )
-
     arg = _extract_command_arg(update.message.text or "")
     if not arg:
-        chat_limit = chat_history_limits.get(chat_id, MAX_HISTORY_TURNS)
+        history_limit = history_limit_by_chat.get(chat_id, MAX_HISTORY_TURNS)
         await update.message.reply_text(
             "当前设置：\n"
             f"- 运行时: Custom LangGraph Agent\n"
             f"- 取证步数上限: {load_config().max_steps}\n"
-            f"- 取证模型: {_model_text('gather')}\n"
-            f"- 综合模型: {_model_text('final')}\n"
-            f"- 当前 chat 历史轮数上限: {chat_limit}\n"
+            f"- 取证模型: {_format_model('gather')}\n"
+            f"- 综合模型: {_format_model('final')}\n"
+            f"- 当前 chat 历史轮数上限: {history_limit}\n"
             f"- 默认历史轮数上限: {MAX_HISTORY_TURNS}\n"
             "- 消息格式: HTML（仅标题/分段综述加粗）\n\n"
-            + _usage()
+            + _SETTINGS_USAGE
         )
         return
 
-    parts = arg.split()
-    key = parts[0].lower()
-
-    if key == "history":
-        if len(parts) < 2:
-            await update.message.reply_text("参数错误。\n" + _usage())
-            return
-        try:
-            n = int(parts[1])
-        except Exception:
-            await update.message.reply_text("history 需为整数。\n" + _usage())
-            return
-        n = max(1, min(100, n))
-        chat_history_limits[chat_id] = n
-        # 仅裁剪当前 chat 的历史，避免影响其他用户
-        hist = conversation_histories.get(chat_id, [])
-        conversation_histories[chat_id] = _trim_history(hist, max_turns=n)
-        await update.message.reply_text(f"已更新：当前 chat history = {n}")
+    name, *values = arg.split()
+    if name.lower() == "history":
+        await _history_setting_cmd(update, chat_id, values)
         return
+    await update.message.reply_text("不支持的设置项。\n" + _SETTINGS_USAGE)
 
-    await update.message.reply_text("不支持的设置项。\n" + _usage())
+
+async def _history_setting_cmd(update: Update, chat_id: int, values: list[str]) -> None:
+    if not values:
+        await update.message.reply_text("参数错误。\n" + _SETTINGS_USAGE)
+        return
+    try:
+        requested_turns = int(values[0])
+    except Exception:
+        await update.message.reply_text("history 需为整数。\n" + _SETTINGS_USAGE)
+        return
+    max_turns = max(1, min(100, requested_turns))
+    history_limit_by_chat[chat_id] = max_turns
+    history_by_chat[chat_id] = _trim_history(history_by_chat.get(chat_id, []), max_turns=max_turns)
+    await update.message.reply_text(f"已更新：当前 chat history = {max_turns}")
 
 
-async def quota(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def quota_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await _require_admin(update, "/quota", private_only=True):
         return
     chat_id = update.effective_chat.id
@@ -610,22 +533,9 @@ async def quota(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
-    conn = get_conn()
     try:
-        cur = conn.cursor()
-        cur.execute(
-            """
-            SELECT quota, used, status
-            FROM access_tokens
-            WHERE token = %s
-            ORDER BY created_at DESC
-            LIMIT 1
-            """,
-            (token,),
-        )
-        row = cur.fetchone()
-        cur.close()
-        if not row:
+        info = access_token_service.find_quota(token)
+        if info is None:
             msg = await update.message.reply_text("未找到该 token，请检查后重试。")
             _schedule_delete_messages(
                 context,
@@ -635,14 +545,12 @@ async def quota(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
             return
 
-        total, used, status = int(row[0]), int(row[1]), str(row[2] or "")
-        remaining = max(0, total - used)
         msg = await update.message.reply_text(
             "配额信息：\n"
-            f"- 总配额: {total}\n"
-            f"- 已使用: {used}\n"
-            f"- 剩余: {remaining}\n"
-            f"- 状态: {status}"
+            f"- 总配额: {info.quota}\n"
+            f"- 已使用: {info.used}\n"
+            f"- 剩余: {info.remaining}\n"
+            f"- 状态: {info.status}"
         )
         _schedule_delete_messages(
             context,
@@ -659,17 +567,15 @@ async def quota(update: Update, context: ContextTypes.DEFAULT_TYPE):
             [update.message.message_id, msg.message_id],
             _auto_delete_seconds(),
         )
-    finally:
-        put_conn(conn)
 
 
 async def status_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await _require_admin(update, "/status", private_only=True):
         return
 
-    active_sessions = sum(1 for h in conversation_histories.values() if h)
-    total_sessions = len(conversation_histories)
-    per_chat_override = len(chat_history_limits)
+    active_sessions = sum(1 for h in history_by_chat.values() if h)
+    total_sessions = len(history_by_chat)
+    override_count = len(history_limit_by_chat)
     window = _rate_limit_window_sec()
     limit = _rate_limit_max_requests()
 
@@ -693,11 +599,11 @@ async def status_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "系统状态：",
         "- runtime: Custom LangGraph Agent",
         f"- max_steps: {load_config().max_steps}",
-        f"- gather_model: {_model_text('gather')}",
-        f"- final_model: {_model_text('final')}",
+        f"- gather_model: {_format_model('gather')}",
+        f"- final_model: {_format_model('final')}",
         f"- db: {'ok' if db_ok else 'error'}",
         f"- sessions(active/total): {active_sessions}/{total_sessions}",
-        f"- chat_history_overrides: {per_chat_override}",
+        f"- chat_history_overrides: {override_count}",
         f"- rate_limit: {limit} req / {window}s",
     ]
     if db_err:
@@ -712,63 +618,52 @@ async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
     user_text = (update.message.text or "").strip()
-
     if not user_text:
         return
 
-    allowed, retry_after = _consume_chat_rate_token(chat_id)
-    if not allowed:
+    is_allowed, retry_after = _consume_chat_rate_token(chat_id)
+    if not is_allowed:
         await _reply_text_with_retry(update.message, f"请求过于频繁，请在 {retry_after} 秒后重试。")
         return
 
-    # 初始化该用户的历史
-    if chat_id not in conversation_histories:
-        conversation_histories[chat_id] = []
-
-    # 发送“正在分析”提示
-    thinking_msg = await _reply_text_with_retry(update.message, "正在分析，请稍后")
-
+    if chat_id not in history_by_chat:
+        history_by_chat[chat_id] = []
+    placeholder = await _reply_text_with_retry(update.message, "正在分析，请稍后")
     try:
-        history = conversation_histories[chat_id]
-        answer = await asyncio.to_thread(
-            run_turn, user_text, history, channel="telegram", user_key="tg:" + str(chat_id)
-        )
-
-        if answer.status == "error":
-            try:
-                await thinking_msg.edit_text(answer.text)
-            except Exception:
-                await _reply_text_with_retry(update.message, answer.text)
-            return
-
-        history.append({"role": "user", "parts": [{"text": user_text}]})
-        history.append(
-            {
-                "role": "model",
-                "parts": [{"text": answer.text}],
-                "status": answer.status,
-                "sources": [asdict(s) for s in answer.sources],
-            }
-        )
-        history_limit = chat_history_limits.get(chat_id, MAX_HISTORY_TURNS)
-        conversation_histories[chat_id] = _trim_history(history, max_turns=history_limit)
-        if answer.status == "answered":
-            await asyncio.to_thread(memory.record_turn, _user_key(update), answer)
-
-        # 删除“正在分析”，发送最终回复
-        try:
-            await thinking_msg.delete()
-        except Exception:
-            pass
-
-        await _send_reply(update.message, answer)
+        await _answer_in_place_of(placeholder, update, user_text)
     except Exception as e:
         logger.error(f"[chat_id={chat_id}] message handling error: {e}")
-        fallback = "抱歉，系统暂时不可用，请稍后重试。"
-        try:
-            await thinking_msg.edit_text(fallback)
-        except Exception:
-            await _reply_text_with_retry(update.message, fallback)
+        await _replace_placeholder(placeholder, update.message, "抱歉，系统暂时不可用，请稍后重试。")
+
+
+async def _answer_in_place_of(placeholder, update: Update, user_text: str) -> None:
+    """Run the turn, keep it in the chat's history and send the answer in place of the placeholder."""
+    chat_id = update.effective_chat.id
+    history = history_by_chat[chat_id]
+    answer = await asyncio.to_thread(run_turn, user_text, history, channel="telegram", user_key=_user_key(update))
+    if answer.status == "error":
+        await _replace_placeholder(placeholder, update.message, answer.text)
+        return
+
+    history.append(user_history_item(user_text))
+    history.append(model_history_item(answer))
+    history_limit = history_limit_by_chat.get(chat_id, MAX_HISTORY_TURNS)
+    history_by_chat[chat_id] = _trim_history(history, max_turns=history_limit)
+    if answer.status == "answered":
+        await asyncio.to_thread(memory.record_turn, _user_key(update), answer)
+    try:
+        await placeholder.delete()
+    except Exception:
+        pass
+    await _send_reply(update.message, answer)
+
+
+async def _replace_placeholder(placeholder, message, text: str) -> None:
+    """Edit the placeholder to text, or reply with text when the edit fails."""
+    try:
+        await placeholder.edit_text(text)
+    except Exception:
+        await _reply_text_with_retry(message, text)
 
 
 async def _post_shutdown(app) -> None:
@@ -817,8 +712,8 @@ def main():
     app.add_handler(CommandHandler("menu", menu))
     app.add_handler(CommandHandler("whoami", whoami))
     app.add_handler(CommandHandler("status", status_cmd))
-    app.add_handler(CommandHandler("settings", settings))
-    app.add_handler(CommandHandler("quota", quota))
+    app.add_handler(CommandHandler("settings", settings_cmd))
+    app.add_handler(CommandHandler("quota", quota_cmd))
     app.add_handler(CommandHandler("follow", follow_cmd))
     app.add_handler(CommandHandler("unfollow", unfollow_cmd))
     app.add_handler(CommandHandler("follows", follows_cmd))

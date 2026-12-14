@@ -209,7 +209,7 @@ Boundaries:
 
 ### Tools
 
-The gather model uses tools to search and read reports, check memory, or reply directly. Tools are defined in `agent/tools/registry.py`, and their descriptions are in `config/prompts/tools.toml`.
+The gather model uses tools to search and read reports, check memory, or reply directly. Tools are registered in `agent/tools/registry.py`, their argument models are in `agent/tools/types.py`, and their descriptions are in `config/prompts/tools.toml`.
 
 | Tool | Purpose |
 | --- | --- |
@@ -282,7 +282,7 @@ Memory decides what a turn searches and annotates, and comes in three kinds:
 
 1. The sources of the latest answer with sources in these turns are registered at `summary` in the turn's registry. A follow-up can read them directly by ID, and the synthesis stage can cite them.
 2. The sources section is removed from model messages, `[n]` in the history is replaced by `[E…]` from the turn's registry, marks of unregistered sources are removed, and the first 6,000 characters are kept.
-3. URLs that appear in the current question and in earlier user messages are recorded in `user_urls`, which `read_articles` uses to check where a link came from.
+3. URLs that appear in the current question and in earlier user messages are recorded in `user_url_keys`, which `read_articles` uses to check where a link came from.
 4. When the database query fails, registration is skipped with a warning, and the messages are returned as usual.
 
 When the history has more turns than are brought in, the gather system prompt states how many were omitted. References in a follow-up, such as "tell me more about the second one", are resolved by the gather model when it fills in tool arguments. The thread context is truncated only by turn count, with no summary of long conversations. When the user asks to translate, shorten, or tabulate an earlier answer, the gather model writes only DONE, and the synthesis model reworks the answer from earlier evidence.

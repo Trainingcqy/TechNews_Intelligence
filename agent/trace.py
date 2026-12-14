@@ -17,6 +17,8 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any, Iterator
 
+from agent import trace_store
+
 logger = logging.getLogger(__name__)
 
 SPAN_KINDS = frozenset({"context", "step", "llm", "tool", "search", "embedding", "retrieval", "rerank"})
@@ -243,17 +245,17 @@ def _count(value: Any) -> int:
 
 
 def _sum_usage(spans: list[Span]) -> dict[str, Any] | None:
-    calls = [span for span in spans if span.kind == "llm" and span.attributes.get("usage")]
-    if not calls:
+    llm_spans = [span for span in spans if span.kind == "llm" and span.attributes.get("usage")]
+    if not llm_spans:
         return None
     total = dict.fromkeys(USAGE_KEYS, 0)
-    by_model: dict[str, dict[str, int]] = {}
-    for span in calls:
-        bucket = by_model.setdefault(str(span.attributes.get("model") or ""), dict.fromkeys(USAGE_KEYS, 0))
+    usage_by_model: dict[str, dict[str, int]] = {}
+    for span in llm_spans:
+        model_usage = usage_by_model.setdefault(str(span.attributes.get("model") or ""), dict.fromkeys(USAGE_KEYS, 0))
         for key in USAGE_KEYS:
             total[key] += span.attributes["usage"][key]
-            bucket[key] += span.attributes["usage"][key]
-    return {**total, "by_model": by_model}
+            model_usage[key] += span.attributes["usage"][key]
+    return {**total, "by_model": usage_by_model}
 
 
 def _serialize(value: Any) -> Any:
@@ -313,8 +315,6 @@ def _redact(value: Any) -> Any:
 
 
 def _insert_running(trace: RequestTrace) -> None:
-    from agent import trace_store
-
     try:
         trace_store.insert_running(trace)
     except Exception:  # noqa: BLE001
@@ -323,8 +323,6 @@ def _insert_running(trace: RequestTrace) -> None:
 
 
 def _persist(trace: RequestTrace) -> None:
-    from agent import trace_store
-
     try:
         trace_store.persist(trace)
     except Exception:  # noqa: BLE001

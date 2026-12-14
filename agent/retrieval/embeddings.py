@@ -13,12 +13,12 @@ from . import jina
 logger = logging.getLogger(__name__)
 
 JINA_EMBED_URL = "https://api.jina.ai/v1/embeddings"
-JINA_MODEL = model_settings.get("embedding").model
+JINA_EMBED_MODEL = model_settings.get("embedding").model
 
 
 def get_query_embedding(query: str) -> list[float] | None:
     """Get the query embedding from Jina. Return None on failure; semantic recall is then skipped."""
-    with trace_span("embedding", attributes={"model": JINA_MODEL}) as span:
+    with trace_span("embedding", attributes={"model": JINA_EMBED_MODEL}) as span:
         jina_key = os.getenv("JINA_API_KEY", "")
         if not jina_key:
             logger.warning("JINA_API_KEY not set, semantic recall skipped")
@@ -33,7 +33,7 @@ def get_query_embedding(query: str) -> list[float] | None:
                     "Content-Type": "application/json",
                 },
                 json={
-                    "model": JINA_MODEL,
+                    "model": JINA_EMBED_MODEL,
                     "task": "retrieval.query",
                     "input": [query],
                 },

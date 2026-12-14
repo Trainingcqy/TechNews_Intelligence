@@ -15,19 +15,8 @@ from agent.evidence import EvidenceRegistry
 from agent.retrieval.search import SearchResult
 from agent.tools import read, registry, search
 from agent.tools.read import OVER_QUOTA, ReadItem, ReadResult
-from agent.tools.registry import (
-    BrowseNewsArgs,
-    PreparedCall,
-    ReadArticlesArgs,
-    SearchNewsArgs,
-    ToolOutcome,
-    ToolPayload,
-    TurnState,
-    commit_call,
-    prepare_call,
-    run_call,
-    story_hits,
-)
+from agent.tools.registry import ToolPayload, TurnState, commit_call, prepare_call, run_call, story_hits
+from agent.tools.types import BrowseNewsArgs, PreparedCall, ReadArticlesArgs, SearchNewsArgs, ToolOutcome
 from agent.types import Article, StoryHit, StoryStats
 
 PUBLISHED = datetime(2026, 11, 11, 16, 30, tzinfo=timezone.utc)
@@ -45,7 +34,7 @@ def _call(name: str, args: dict, call_id: str = "c1") -> dict:
 
 
 def _prepare(name: str, args: dict, state: TurnState | None = None, config: AgentConfig | None = None):
-    return prepare_call(2, _call(name, args), state=state or TurnState(user_urls=set()),
+    return prepare_call(2, _call(name, args), state=state or TurnState(user_url_keys=set()),
                         config=config or AgentConfig())
 
 
@@ -92,7 +81,7 @@ def test_prepare_unknown_tool():
 
 
 def test_prepare_duplicate_call_ignores_key_order():
-    state = TurnState(user_urls=set())
+    state = TurnState(user_url_keys=set())
     first = _prepare("search_news", {"query": "Genie 4", "days": 7}, state)
     second = _prepare("search_news", {"days": 7, "query": "Genie 4"}, state)
     other = _prepare("search_news", {"query": "Genie 4", "days": 8}, state)
@@ -139,14 +128,14 @@ def test_prepare_returns_validated_args():
 
 
 def test_prepare_read_quota_truncates_ids_then_urls():
-    state = TurnState(user_urls=set(), read_count=5)
+    state = TurnState(user_url_keys=set(), read_count=5)
     prepared = _prepare("read_articles", {"ids": ["E1", "E2"], "urls": ["https://a.com/1", "https://a.com/2"]},
                         state, AgentConfig(max_read_articles=8))
     assert (prepared.args.ids, prepared.args.urls, prepared.dropped) == (
         ["E1", "E2"], ["https://a.com/1"], ("https://a.com/2",))
     assert state.read_count == 8
 
-    state = TurnState(user_urls=set(), read_count=6)
+    state = TurnState(user_url_keys=set(), read_count=6)
     prepared = _prepare("read_articles", {"ids": ["E1", "E2", "E3"], "urls": ["https://a.com/1"]},
                         state, AgentConfig(max_read_articles=8))
     assert (prepared.args.ids, prepared.args.urls, prepared.dropped) == (["E1", "E2"], [], ("E3", "https://a.com/1"))
@@ -161,7 +150,7 @@ def test_run_call_turns_handler_exception_into_error_payload(monkeypatch):
     monkeypatch.setattr(trace_store, "insert_running", lambda trace: None)
     prepared = _prepare("search_news", {"query": "Genie 4"})
     with request_trace(question="q", channel="cli") as trace:
-        payload = run_call(prepared, registry=EvidenceRegistry(), state=TurnState(user_urls=set()))
+        payload = run_call(prepared, registry=EvidenceRegistry(), state=TurnState(user_url_keys=set()))
 
     assert (payload.index, payload.call_id, payload.ok, payload.data, payload.error) == (
         2, "c1", False, None, "Tool failed: RuntimeError")
@@ -171,8 +160,7 @@ def test_run_call_turns_handler_exception_into_error_payload(monkeypatch):
         "tool", "search_news", "error", "tool_runtimeerror", "db down")
     assert (span.input["query"], span.attributes) == ("Genie 4", {"call_id": "c1", "index": 2})
 
-    outcome = commit_call(payload, registry=EvidenceRegistry(), state=TurnState(user_urls=set()),
-                          config=AgentConfig())
+    outcome = commit_call(payload, registry=EvidenceRegistry(), state=TurnState(user_url_keys=set()))
     assert (outcome.index, outcome.ok, outcome.gather_text) == (2, False, "Tool failed: RuntimeError")
 
 
@@ -182,21 +170,21 @@ def test_a_call_that_failed_to_run_can_be_made_again(monkeypatch):
 
     monkeypatch.setattr(registry, "run_search_news", boom)
     monkeypatch.setattr(trace_store, "insert_running", lambda trace: None)
-    state = TurnState(user_urls=set())
+    state = TurnState(user_url_keys=set())
     with request_trace(question="q", channel="cli"):
         payload = run_call(_prepare("search_news", {"query": "Genie 4"}, state), registry=EvidenceRegistry(),
                            state=state)
-    commit_call(payload, registry=EvidenceRegistry(), state=state, config=AgentConfig())
+    commit_call(payload, registry=EvidenceRegistry(), state=state)
     assert isinstance(_prepare("search_news", {"query": "Genie 4"}, state), PreparedCall)
 
 
 def test_run_call_records_stories_and_weak_match(monkeypatch):
     hit = StoryHit(lead=ARTICLE, stats=STATS, related=(replace(ARTICLE, article_id=31),), match_score=0.2)
-    monkeypatch.setattr(registry, "run_search_news", lambda args: SearchResult(hits=[hit], weak_match=True))
+    monkeypatch.setattr(registry, "run_search_news", lambda args: SearchResult(hits=[hit], is_weak_match=True))
     monkeypatch.setattr(trace_store, "insert_running", lambda trace: None)
     with request_trace(question="q", channel="cli") as trace:
         run_call(_prepare("search_news", {"query": "Genie 4"}), registry=EvidenceRegistry(),
-                 state=TurnState(user_urls=set()))
+                 state=TurnState(user_url_keys=set()))
 
     (span,) = trace.spans
     assert span.output == {"stories": [{"story_id": 5, "lead": 30, "related": [31], "reports": 1, "publishers": 1,
@@ -205,22 +193,21 @@ def test_run_call_records_stories_and_weak_match(monkeypatch):
 
 
 def test_commit_call_carries_index_and_call_id(monkeypatch):
-    monkeypatch.setattr(registry, "run_search_news", lambda args: SearchResult(hits=[], weak_match=False))
+    monkeypatch.setattr(registry, "run_search_news", lambda args: SearchResult(hits=[], is_weak_match=False))
     prepared = _prepare("search_news", {"query": "Genie 4"})
-    payload = run_call(prepared, registry=EvidenceRegistry(), state=TurnState(user_urls=set()))
-    outcome = commit_call(payload, registry=EvidenceRegistry(), state=TurnState(user_urls=set()),
-                          config=AgentConfig())
+    payload = run_call(prepared, registry=EvidenceRegistry(), state=TurnState(user_url_keys=set()))
+    outcome = commit_call(payload, registry=EvidenceRegistry(), state=TurnState(user_url_keys=set()))
     assert (outcome.index, outcome.call_id, outcome.name, outcome.ok) == (2, "c1", "search_news", True)
 
 
 def test_run_call_of_a_browse_records_its_stories(monkeypatch):
     hit = StoryHit(lead=ARTICLE, stats=replace(STATS, report_count=3), related=(), match_score=None)
     monkeypatch.setattr(registry, "run_browse_news",
-                        lambda args: SearchResult(hits=[hit], weak_match=False, browsed={5: [30, 32]}))
+                        lambda args: SearchResult(hits=[hit], is_weak_match=False, browsed={5: [30, 32]}))
     monkeypatch.setattr(trace_store, "insert_running", lambda trace: None)
     with request_trace(question="q", channel="cli") as trace:
         payload = run_call(_prepare("browse_news", {"topic": "ai"}), registry=EvidenceRegistry(),
-                           state=TurnState(user_urls=set()))
+                           state=TurnState(user_url_keys=set()))
 
     (span,) = trace.spans
     assert (span.name, span.input["topic"], span.input["sort"]) == ("browse_news", "ai", "importance")
@@ -237,7 +224,7 @@ NOW = datetime(2026, 11, 27, 17, 0, tzinfo=timezone.utc)
 def test_search_and_browse_pass_their_arguments_to_search_stories(monkeypatch):
     calls = []
     monkeypatch.setattr(search, "search_stories",
-                        lambda **kwargs: calls.append(kwargs) or SearchResult(hits=[], weak_match=False))
+                        lambda **kwargs: calls.append(kwargs) or SearchResult(hits=[], is_weak_match=False))
     with using_clock(NOW):
         search.run_search_news(SearchNewsArgs(query="Genie 4", days=3, start_date="2026-11-01",
                                               end_date="2026-11-02", topic="ai", kind="release",
@@ -258,7 +245,8 @@ def test_search_and_browse_pass_their_arguments_to_search_stories(monkeypatch):
 def test_days_are_calendar_days_in_the_user_zone(monkeypatch):
     starts = []
     monkeypatch.setattr(search, "search_stories",
-                        lambda **kwargs: starts.append(kwargs["start_date"]) or SearchResult(hits=[], weak_match=False))
+                        lambda **kwargs: starts.append(kwargs["start_date"])
+                        or SearchResult(hits=[], is_weak_match=False))
     with using_clock(NOW):
         search.run_browse_news(BrowseNewsArgs(days=1))
         search.run_search_news(SearchNewsArgs(query="Genie 4", days=7))
@@ -273,8 +261,8 @@ def test_days_are_calendar_days_in_the_user_zone(monkeypatch):
 
 def _commit(name: str, args, hits: list[StoryHit]) -> ToolOutcome:
     payload = ToolPayload(index=0, call_id="c0", name=name, args=args, ok=True,
-                          data=SearchResult(hits=hits, weak_match=False))
-    return commit_call(payload, registry=EvidenceRegistry(), state=TurnState(user_urls=set()), config=AgentConfig())
+                          data=SearchResult(hits=hits, is_weak_match=False))
+    return commit_call(payload, registry=EvidenceRegistry(), state=TurnState(user_url_keys=set()))
 
 
 def test_search_and_browse_texts_name_their_tool():
@@ -314,13 +302,13 @@ def test_hit_line_marks_a_lead_cited_in_a_past_answer_once_told_is_written(name,
 
     def text() -> str:
         payload = ToolPayload(index=0, call_id="c0", name=name, args=args, ok=True,
-                              data=SearchResult(hits=hits, weak_match=False))
-        state = TurnState(user_urls=set())
-        return commit_call(payload, registry=registry, state=state, config=AgentConfig()).gather_text
+                              data=SearchResult(hits=hits, is_weak_match=False))
+        state = TurnState(user_url_keys=set())
+        return commit_call(payload, registry=registry, state=state).gather_text
 
     assert " | Coverage: 1 report, 1 publisher\n" in text()
     # Only the lead carries the mark; the date is that of the latest answer citing it.
-    registry.told.update({"techcrunch.com/genie-4": date(2026, 11, 25), "a.com/a": date(2026, 11, 26)})
+    registry.told_on_by_key.update({"techcrunch.com/genie-4": date(2026, 11, 25), "a.com/a": date(2026, 11, 26)})
     marked = text()
     assert " | Coverage: 1 report, 1 publisher; cited in the answer on 2026-11-25\n" in marked
     assert "2026-11-26" not in marked
@@ -390,8 +378,8 @@ def _item(target: str, error: str | None) -> ReadItem:
 def _commit_read(payload: ToolPayload, read_count: int) -> TurnState:
     registry = EvidenceRegistry()
     registry.add_article(ARTICLE, "summary")
-    state = TurnState(user_urls=set(), read_count=read_count)
-    commit_call(payload, registry=registry, state=state, config=AgentConfig())
+    state = TurnState(user_url_keys=set(), read_count=read_count)
+    commit_call(payload, registry=registry, state=state)
     return state
 
 
@@ -419,18 +407,18 @@ def test_failed_read_call_gives_its_reads_back_through_all_three_stages(monkeypa
         raise RuntimeError("db down")
 
     monkeypatch.setattr(read, "get_conn", broken)
-    state = TurnState(user_urls=set())
+    state = TurnState(user_url_keys=set())
     prepared = prepare_call(0, _call("read_articles", {"ids": ["E1", "E2"]}), state=state, config=AgentConfig())
     assert state.read_count == 2
     payload = run_call(prepared, registry=EvidenceRegistry(), state=state)
     assert payload.ok is False
-    commit_call(payload, registry=EvidenceRegistry(), state=state, config=AgentConfig())
+    commit_call(payload, registry=EvidenceRegistry(), state=state)
     assert state.read_count == 0
 
 
 def test_commit_of_other_tools_leaves_the_read_count():
     payload = ToolPayload(index=0, call_id="c0", name="search_news", args=SearchNewsArgs(query="x"), ok=False,
                           data=None, error="Tool failed: RuntimeError")
-    state = TurnState(user_urls=set(), read_count=3)
-    commit_call(payload, registry=EvidenceRegistry(), state=state, config=AgentConfig())
+    state = TurnState(user_url_keys=set(), read_count=3)
+    commit_call(payload, registry=EvidenceRegistry(), state=state)
     assert state.read_count == 3

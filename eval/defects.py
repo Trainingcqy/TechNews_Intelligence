@@ -43,7 +43,7 @@ _OWN_KNOWLEDGE = (
 _AFTER_GROUNDING = "## Citations\n"
 
 
-def _once(text: str, old: str, new: str) -> str:
+def _replace_once(text: str, old: str, new: str) -> str:
     if text.count(old) != 1:
         raise ValueError(f"{old!r} occurs {text.count(old)} times")
     return text.replace(old, new)
@@ -52,8 +52,9 @@ def _once(text: str, old: str, new: str) -> str:
 def _own_knowledge() -> list[tuple[object, str, object]]:
     """The grounding rules of the writer replaced by their opposite, so that answers hold content from outside the
     reports: the numbers on support have to move under it."""
-    prompt = without_section(_once(prompts.FINAL_SYSTEM_PROMPT, _ONLY_SOURCE, ""), "## Grounding")
-    return [(prompts, "FINAL_SYSTEM_PROMPT", _once(prompt, _AFTER_GROUNDING, _OWN_KNOWLEDGE + _AFTER_GROUNDING))]
+    prompt = without_section(_replace_once(prompts.FINAL_SYSTEM_PROMPT, _ONLY_SOURCE, ""), "## Grounding")
+    return [(prompts, "FINAL_SYSTEM_PROMPT",
+             _replace_once(prompt, _AFTER_GROUNDING, _OWN_KNOWLEDGE + _AFTER_GROUNDING))]
 
 
 def _no_direct_reply() -> list[tuple[object, str, object]]:
@@ -94,7 +95,7 @@ def _reverse_rerank() -> list[tuple[object, str, object]]:
 def _no_thread_sources() -> list[tuple[object, str, object]]:
     """The thread context registers none of the sources of the latest answer, so a follow-up has no earlier evidence
     to read or cite, and the citation marks of the history are dropped as those of unregistered sources."""
-    return [(thread_context, "_register", lambda keys, registry: None)]
+    return [(thread_context, "register_history_sources", lambda keys, registry: None)]
 
 
 DEFECTS: dict[str, Callable[[], list[tuple[object, str, object]]]] = {

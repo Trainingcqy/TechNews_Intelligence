@@ -11,33 +11,31 @@ from __future__ import annotations
 import json
 import random
 import re
-import threading
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 from eval import sheets
 from eval.judge import (
-    PROMPTS,
-    SCHEMAS,
+    DEFAULT_MODEL,
     Reply,
     Request,
     Statement,
     call_judge,
-    check_output,
     cited_reports,
     current,
     evidence_ids,
+    recording_judge,
+    run_support_rounds,
     split_brief,
     split_statements,
     support_request,
-    support_rounds,
 )
 from eval.metrics import verdicts
 from eval.parallel import run_all
-from eval.records import CalibrationJudgment, TurnRecord, append_jsonl, read_jsonl
+from eval.records import JUDGMENTS_FILE, TURNS_FILE, CalibrationJudgment, TurnRecord, read_jsonl
 from eval.stats import cohen_kappa
 
 SEED = 0
@@ -53,6 +51,7 @@ SHEET_FILE = "blind.md"
 KEY_FILE = "blind_key.json"
 REPORTS_DIR = "blind"
 LABEL = "有依据"
+NOTE_LABEL = "备注"
 REVIEW_FILE = "blind_review.md"
 REVIEW_LABEL = "同意判官"
 
@@ -67,17 +66,26 @@ _CITE_GROUP_RE = re.compile(r"\[\d+\](?:[ \t]*\[\d+\])*")
 def change_number(text: str, reports: str) -> str | None:
     """The text with one number changed: the first number outside the [n] markers that occurs as a whole number in
     the reports gets another first digit, such that the new number does not; None when no number qualifies."""
-    whole = set(_NUMBER_RE.findall(reports))
-    markers = [m.span() for m in _CITE_RE.finditer(text)]
+    report_numbers = set(_NUMBER_RE.findall(reports))
+    marker_spans = [m.span() for m in _CITE_RE.finditer(text)]
     for match in _NUMBER_RE.finditer(text):
-        number = match.group()
-        if any(start <= match.start() < end for start, end in markers) or number not in whole:
+        in_marker = any(start <= match.start() < end for start, end in marker_spans)
+        if in_marker or match.group() not in report_numbers:
             continue
-        first = int(number[0])
-        for digit in [*range(first + 1, 10), *range(1, first)]:
-            changed = f"{digit}{number[1:]}"
-            if changed not in whole:
-                return text[:match.start()] + changed + text[match.end():]
+        changed = _with_other_first_digit(match.group(), report_numbers)
+        if changed is not None:
+            return text[:match.start()] + changed + text[match.end():]
+    return None
+
+
+def _with_other_first_digit(number: str, report_numbers: set[str]) -> str | None:
+    """The number with the first digit after its own, going on from 9 to 1, that makes a number the reports do not
+    hold; None when every digit makes one they hold."""
+    first = int(number[0])
+    for digit in [*range(first + 1, 10), *range(1, first)]:
+        changed = f"{digit}{number[1:]}"
+        if changed not in report_numbers:
+            return changed
     return None
 
 
@@ -85,12 +93,12 @@ def change_citation(statement: Statement, sources: Sequence[Mapping[str, Any]], 
                     entries: Mapping[str, str]) -> tuple[str, int] | None:
     """The text with every group of [n] markers replaced by the marker of the first source, in order of n, whose
     story differs from those of all the cited sources and which has a brief entry; None when none qualifies."""
-    stories = {source["n"]: source["story_id"] for source in sources}
-    cited = {stories.get(n) for n in statement.cites}
-    if not cited or None in cited:
+    story_by_n = {source["n"]: source["story_id"] for source in sources}
+    cited_stories = {story_by_n.get(n) for n in statement.cites}
+    if not cited_stories or None in cited_stories:
         return None
-    for n in sorted(stories):
-        if stories[n] is not None and stories[n] not in cited and ids.get(n) in entries:
+    for n in sorted(story_by_n):
+        if story_by_n[n] is not None and story_by_n[n] not in cited_stories and ids.get(n) in entries:
             return _CITE_GROUP_RE.sub(f"[{n}]", statement.text), n
     return None
 
@@ -100,7 +108,8 @@ class Perturbation:
     kind: str
     turn: TurnRecord
     index: int  # of the statement
-    input: dict[str, Any]
+    # A first round of support on the changed statement; its input is what the calibration record keeps: the original
+    # text, the changed text and the evidence ids it now cites.
     request: Request
 
 
@@ -108,25 +117,33 @@ def _perturbations(turn: TurnRecord, first: Mapping[str, Any]) -> list[Perturbat
     statements = split_statements(turn["text"])
     entries = split_brief(turn["brief"])
     ids = evidence_ids(turn)
-    items = {item["index"]: item for item in first["statements"]}
-    found = []
+    item_by_index = {item["index"]: item for item in first["statements"]}
+    perturbations = []
     for statement in statements:
-        if not (items[statement.index]["factual"] and items[statement.index]["supported"]):
+        item = item_by_index[statement.index]
+        if not (item["factual"] and item["supported"]):
             continue
-        cited = [ids[n] for n in statement.cites if n in ids]
-        number = change_number(statement.text, "\n\n".join(entries[eid] for eid in cited if eid in entries))
-        citation = change_citation(statement, turn["sources"], ids, entries)
-        changes = {"number": None if number is None else (number, statement.cites, cited),
-                   "citation": None if citation is None else (citation[0], (citation[1],), [ids[citation[1]]])}
-        for kind in KINDS:
-            if changes[kind] is None:
-                continue
-            text, cites, reports = changes[kind]
-            changed = Statement(statement.index, text, cites, statement.header)
-            found.append(Perturbation(kind, turn, statement.index,
-                                      {"original": statement.text, "changed": text, "reports": reports},
-                                      support_request([changed], {statement.index: reports}, entries)))
-    return found
+        for kind, changed, reports in _changes(statement, turn["sources"], ids, entries):
+            judged = {"original": statement.text, "changed": changed.text, "reports": reports}
+            request = support_request([changed], {statement.index: reports}, entries)
+            perturbations.append(Perturbation(kind, turn, statement.index, replace(request, input=judged)))
+    return perturbations
+
+
+def _changes(statement: Statement, sources: Sequence[Mapping[str, Any]], ids: Mapping[int, str],
+             entries: Mapping[str, str]) -> list[tuple[str, Statement, list[str]]]:
+    """Each kind of perturbation that applies to a statement, with the changed statement and the evidence ids it
+    cites."""
+    changes = []
+    cited = [ids[n] for n in statement.cites if n in ids]
+    number = change_number(statement.text, "\n\n".join(entries[eid] for eid in cited if eid in entries))
+    if number is not None:
+        changes.append(("number", replace(statement, text=number), cited))
+    citation = change_citation(statement, sources, ids, entries)
+    if citation is not None:
+        text, n = citation
+        changes.append(("citation", Statement(statement.index, text, (n,), statement.header), [ids[n]]))
+    return changes
 
 
 def _first_rounds(judgments: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
@@ -134,13 +151,13 @@ def _first_rounds(judgments: Sequence[Mapping[str, Any]]) -> dict[str, dict[str,
 
 
 def sample_perturbations(turns: Sequence[TurnRecord], judgments: Sequence[Mapping[str, Any]]) -> list[Perturbation]:
-    first = _first_rounds(judgments)
-    found = [p for turn in turns if turn["request_id"] in first
-             for p in _perturbations(turn, first[turn["request_id"]])]
-    random.Random(SEED).shuffle(found)
+    first_by_request = _first_rounds(judgments)
+    perturbations = [p for turn in turns if turn["request_id"] in first_by_request
+                     for p in _perturbations(turn, first_by_request[turn["request_id"]])]
+    random.Random(SEED).shuffle(perturbations)
     taken: Counter = Counter()
     chosen = []
-    for p in found:
+    for p in perturbations:
         if taken[p.kind] < PER_KIND and taken[p.kind, p.turn["request_id"]] < PER_TURN:
             taken[p.kind] += 1
             taken[p.kind, p.turn["request_id"]] += 1
@@ -150,21 +167,21 @@ def sample_perturbations(turns: Sequence[TurnRecord], judgments: Sequence[Mappin
 
 def detection(records: Sequence[Mapping[str, Any]]) -> dict[str, tuple[int, int]]:
     """(detected, judged) per kind of perturbation; failed calls are in neither."""
-    found = dict.fromkeys(KINDS, (0, 0))
+    counts_by_kind = dict.fromkeys(KINDS, (0, 0))
     for record in records:
         if record["kind"] in KINDS and record["error"] is None:
             (item,) = record["output"]["statements"]
-            detected, judged = found[record["kind"]]
-            found[record["kind"]] = (detected + int(item["factual"] and not item["supported"]), judged + 1)
-    return found
+            detected, judged = counts_by_kind[record["kind"]]
+            counts_by_kind[record["kind"]] = (detected + int(item["factual"] and not item["supported"]), judged + 1)
+    return counts_by_kind
 
 
 # --- repeat ---
 
 
 def repeat_turns(turns: Sequence[TurnRecord], judgments: Sequence[Mapping[str, Any]]) -> list[TurnRecord]:
-    first = _first_rounds(judgments)
-    judged = [turn for turn in turns if turn["request_id"] in first]
+    first_by_request = _first_rounds(judgments)
+    judged = [turn for turn in turns if turn["request_id"] in first_by_request]
     return random.Random(SEED).sample(judged, min(REPEAT_TURNS, len(judged)))
 
 
@@ -197,9 +214,9 @@ def failed_calls(records: Sequence[Mapping[str, Any]]) -> dict[str, int]:
 # --- running the judge ---
 
 
-def _load(run_dir: Path) -> tuple[list[TurnRecord], list[dict[str, Any]]]:
-    turns = list(read_jsonl(run_dir / "turns.jsonl"))
-    return turns, current(read_jsonl(run_dir / "judgments.jsonl"), turns)
+def _load_run(run_dir: Path) -> tuple[list[TurnRecord], list[dict[str, Any]]]:
+    turns = list(read_jsonl(run_dir / TURNS_FILE))
+    return turns, current(read_jsonl(run_dir / JUDGMENTS_FILE), turns)
 
 
 def records(run_dir: str | Path, turns: Sequence[TurnRecord]) -> list[dict[str, Any]]:
@@ -207,57 +224,38 @@ def records(run_dir: str | Path, turns: Sequence[TurnRecord]) -> list[dict[str, 
     return current(read_jsonl(Path(run_dir) / CALIBRATION_FILE), turns)
 
 
-def _calls(run_dir: Path, turns: Sequence[TurnRecord], call: Callable[..., Reply], model: str, effort: str):
-    out = run_dir / CALIBRATION_FILE
-    done = {(r["request_id"], r["key"]): r for r in records(run_dir, turns) if r["error"] is None}
-    lock = threading.Lock()
-    counts = {"ok": 0, "failed": 0}
-
-    def judge(kind: str, turn: TurnRecord, key: str, name: str, request: Request,
-              judged: dict[str, Any]) -> dict | None:
-        reply = call(PROMPTS[name]["instructions"], request.material, SCHEMAS[name], model=model, effort=effort)
-        error = reply.error
-        if error is None:
-            error = check_output(reply.output, SCHEMAS[name], request.expected)
-        record = CalibrationJudgment(kind=kind, case=turn["case"], rep=turn["rep"], turn=turn["turn"],
-                                     request_id=turn["request_id"], key=key, input=judged,
-                                     output=reply.output if error is None else None, model=reply.model,
-                                     latency_ms=reply.latency_ms, cost_usd=reply.cost_usd, error=error)
-        cost = "-" if reply.cost_usd is None else f"${reply.cost_usd:.4f}"
-        with lock:
-            append_jsonl(out, dict(record))
-            counts["ok" if error is None else "failed"] += 1
-            print(f"{key:<20} {turn['case']} rep {turn['rep']} turn {turn['turn']}  {reply.latency_ms / 1000:.1f}s  "
-                  f"{cost}{'' if error is None else '  ' + error}", flush=True)
-        return record["output"]
-
-    return judge, done, counts
+def _done_calls(run_dir: Path, turns: Sequence[TurnRecord]) -> dict[tuple[str, str], dict[str, Any]]:
+    """The calibration records in force that ended without error, by request id and key."""
+    return {(r["request_id"], r["key"]): r for r in records(run_dir, turns) if r["error"] is None}
 
 
-def perturb_run(run_dir: str | Path, *, model: str = "claude-sonnet-5-5", effort: str = "high", workers: int = 4,
+def perturb_run(run_dir: str | Path, *, model: str = DEFAULT_MODEL, effort: str = "high", workers: int = 4,
                 call: Callable[..., Reply] = call_judge) -> dict[str, int]:
     run_dir = Path(run_dir)
-    turns, judgments = _load(run_dir)
-    judge, done, counts = _calls(run_dir, turns, call, model, effort)
+    turns, judgments = _load_run(run_dir)
+    done = _done_calls(run_dir, turns)
+    counts = {"ok": 0, "failed": 0}
+    judge = recording_judge(run_dir / CALIBRATION_FILE, counts, call, model=model, effort=effort,
+                            record_type=CalibrationJudgment)
     tasks = []
     for p in sample_perturbations(turns, judgments):
         key = f"{p.kind}:{p.index}"
         if (p.turn["request_id"], key) not in done:
-            tasks.append(lambda p=p, key=key: judge(p.kind, p.turn, key, "support", p.request, p.input))
+            tasks.append(lambda p=p, key=key: judge(p.kind, p.turn, key, "support", p.request))
     run_all(tasks, workers)
     return counts
 
 
-def repeat_run(run_dir: str | Path, *, model: str = "claude-sonnet-5-5", effort: str = "high", workers: int = 4,
+def repeat_run(run_dir: str | Path, *, model: str = DEFAULT_MODEL, effort: str = "high", workers: int = 4,
                call: Callable[..., Reply] = call_judge) -> dict[str, int]:
     run_dir = Path(run_dir)
-    turns, judgments = _load(run_dir)
-    judge, done, counts = _calls(run_dir, turns, call, model, effort)
-
-    def repeat(turn: TurnRecord) -> None:
-        support_rounds(turn, done, lambda key, request: judge("repeat", turn, key, key, request, request.input))
-
-    run_all([lambda turn=turn: repeat(turn) for turn in repeat_turns(turns, judgments)], workers)
+    turns, judgments = _load_run(run_dir)
+    done = _done_calls(run_dir, turns)
+    counts = {"ok": 0, "failed": 0}
+    judge = recording_judge(run_dir / CALIBRATION_FILE, counts, call, model=model, effort=effort,
+                            record_type=CalibrationJudgment)
+    run_all([lambda turn=turn: run_support_rounds(turn, done, judge, "repeat")
+             for turn in repeat_turns(turns, judgments)], workers)
     return counts
 
 
@@ -268,23 +266,32 @@ def blind_statements(turns: Sequence[TurnRecord],
                      judgments: Sequence[Mapping[str, Any]]) -> list[tuple[TurnRecord, Statement, str]]:
     """The statements of the blind sheet. Each cites a report: one that cites none leaves the person nothing to check
     it against, and it is flagged whenever the judge takes it to state news facts."""
-    flagged, supported = [], []
-    for turn in turns:
-        statements = split_statements(turn["text"])
-        cited = cited_reports(turn, statements)
-        for statement, found in zip(statements, verdicts(turn, judgments) or []):
-            if not cited[statement.index]:
-                continue
-            if found in FLAGGED:
-                flagged.append((turn, statement, found))
-            elif found == "supported":
-                supported.append((turn, statement, found))
+    flagged = []
+    supported = []
+    for turn, statement, verdict in _citing_statements(turns, judgments):
+        if verdict in FLAGGED:
+            flagged.append((turn, statement, verdict))
+        elif verdict == "supported":
+            supported.append((turn, statement, verdict))
     rng = random.Random(SEED)
     if len(flagged) > BLIND_FLAGGED:
         flagged = rng.sample(flagged, BLIND_FLAGGED)
     chosen = flagged + rng.sample(supported, min(BLIND - len(flagged), len(supported)))
     rng.shuffle(chosen)
     return chosen
+
+
+def _citing_statements(turns: Sequence[TurnRecord],
+                       judgments: Sequence[Mapping[str, Any]]) -> list[tuple[TurnRecord, Statement, str]]:
+    """Each statement that cites a report, with its turn and the class the judge gave it, of the turns whose classes
+    are complete."""
+    citing = []
+    for turn in turns:
+        statements = split_statements(turn["text"])
+        cited = cited_reports(turn, statements)
+        citing += [(turn, statement, verdict) for statement, verdict in zip(statements, verdicts(turn, judgments) or [])
+                   if cited[statement.index]]
+    return citing
 
 
 SHEET_HEAD = [
@@ -297,31 +304,37 @@ SHEET_HEAD = [
 ]
 
 
-def _quoted(label: str, text: str) -> str:
+def _format_quoted(label: str, text: str) -> str:
     return f"> {label}：" + text.replace("\n", "\n> ")
+
+
+def _filled(fields_by_entry: Mapping[str, Mapping[str, str]], entry_id: str, name: str) -> str:
+    """What the person filled into a field of an entry of a parsed sheet, in lower case; parse strips the spaces."""
+    return fields_by_entry.get(entry_id, {}).get(name, "").lower()
 
 
 def write_sheet(run_dir: str | Path) -> Path:
     """Writes blind.md, the report files under blind/ and blind_key.json, overwriting them."""
     run_dir = Path(run_dir)
-    turns, judgments = _load(run_dir)
+    turns, judgments = _load_run(run_dir)
     lines = list(SHEET_HEAD)
     key = {}
     (run_dir / REPORTS_DIR).mkdir(exist_ok=True)
-    for number, (turn, statement, found) in enumerate(blind_statements(turns, judgments), 1):
+    for number, (turn, statement, verdict) in enumerate(blind_statements(turns, judgments), 1):
         entry_id = f"s{number}"
         name = f"{REPORTS_DIR}/{entry_id}.md"
         entries = split_brief(turn["brief"])
         ids = evidence_ids(turn)
         cited = [entries[ids[n]] for n in statement.cites if ids.get(n) in entries]
-        lines += [f"## {number}. {entry_id}", _quoted("问题", turn["question"]), _quoted("陈述", statement.text),
-                  *(_quoted("报道", entry.splitlines()[0]) for entry in cited), _quoted("报道全文", name),
-                  sheets.field(LABEL), sheets.field("备注"), ""]
+        lines += [f"## {number}. {entry_id}", _format_quoted("问题", turn["question"]),
+                  _format_quoted("陈述", statement.text),
+                  *(_format_quoted("报道", entry.splitlines()[0]) for entry in cited), _format_quoted("报道全文", name),
+                  sheets.field(LABEL), sheets.field(NOTE_LABEL), ""]
         head = [f"# {entry_id}", "", f"陈述：{statement.text}"]
         if statement.header is not None:
             head.append(f"表头：{statement.header}")
         (run_dir / name).write_text("\n\n".join(["\n".join(head), *cited]) + "\n", encoding="utf-8", newline="\n")
-        key[entry_id] = {"request_id": turn["request_id"], "statement": statement.index, "class": found}
+        key[entry_id] = {"request_id": turn["request_id"], "statement": statement.index, "class": verdict}
     path = run_dir / SHEET_FILE
     path.write_text("\n".join(lines), encoding="utf-8", newline="\n")
     (run_dir / KEY_FILE).write_text(json.dumps(key, ensure_ascii=False, indent=1) + "\n", encoding="utf-8",
@@ -343,7 +356,7 @@ def blind_scores(sheet: str, key: Mapping[str, Mapping[str, Any]]) -> BlindScore
     labels = sheets.parse(sheet)
     pairs = []
     for entry_id, entry in key.items():
-        label = labels.get(entry_id, {}).get(LABEL, "").lower()  # parse strips the spaces
+        label = _filled(labels, entry_id, LABEL)
         if label in ("y", "n"):
             pairs.append((entry["class"] in FLAGGED, label == "n"))
     hits = sum(judge and person for judge, person in pairs)
@@ -379,51 +392,56 @@ REVIEW_HEAD = [
 _CLASS_LABELS = {"supported": "有依据", "unsupported": "找不到依据", "miscited": "所引的报道里找不到，别的报道里有"}
 
 
-def _differs(label: str, found: str) -> bool:
+def _is_disputed(label: str, verdict: str) -> bool:
     """Whether a label of the blind sheet, y or n, goes against the class the judge gave the statement."""
-    return (label == "n") != (found in FLAGGED)
+    return (label == "n") != (verdict in FLAGGED)
 
 
 def write_review(run_dir: str | Path) -> Path:
     """Writes blind_review.md from the filled blind sheet: its entries on which the person and the judge differ, each
     with what the two rounds of the judge wrote about the statement."""
     run_dir = Path(run_dir)
-    turns, judgments = _load(run_dir)
-    by_request = {turn["request_id"]: turn for turn in turns}
+    turns, judgments = _load_run(run_dir)
+    turn_by_request = {turn["request_id"]: turn for turn in turns}
     outputs = {(j["request_id"], j["key"]): j["output"] for j in judgments if j["error"] is None}
     key = json.loads((run_dir / KEY_FILE).read_text(encoding="utf-8"))
     labels = sheets.parse((run_dir / SHEET_FILE).read_text(encoding="utf-8"))
     lines = list(REVIEW_HEAD)
     number = 0
     for entry_id, entry in key.items():
-        label = labels.get(entry_id, {}).get(LABEL, "").lower()
-        if label not in ("y", "n") or not _differs(label, entry["class"]):
+        label = _filled(labels, entry_id, LABEL)
+        if label not in ("y", "n") or not _is_disputed(label, entry["class"]):
             continue
         number += 1
-        turn = by_request[entry["request_id"]]
+        turn = turn_by_request[entry["request_id"]]
         statement = split_statements(turn["text"])[entry["statement"]]
-        first = next(item for item in outputs[turn["request_id"], "support"]["statements"]
-                     if item["index"] == statement.index)
-        second = next((item for item in (outputs.get((turn["request_id"], "recheck")) or {"statements": []})
-                       ["statements"] if item["index"] == statement.index), None)
-        note = labels[entry_id].get("备注", "")
+        reasons = _render_judge_reasons(outputs, turn["request_id"], statement.index)
+        note = labels[entry_id].get(NOTE_LABEL, "")
         lines += [f"## {number}. {entry_id}",
-                  _quoted("你的标注", ("有依据" if label == "y" else "没有依据") + (f"，备注：{note}" if note else "")),
-                  _quoted("判官的结论", _CLASS_LABELS[entry["class"]]),
-                  _quoted("问题", turn["question"]), _quoted("陈述", statement.text)]
+                  _format_quoted("你的标注", ("有依据" if label == "y" else "没有依据") + (f"，备注：{note}" if note else "")),
+                  _format_quoted("判官的结论", _CLASS_LABELS[entry["class"]]),
+                  _format_quoted("问题", turn["question"]), _format_quoted("陈述", statement.text)]
         if statement.header is not None:
-            lines.append(_quoted("表头", statement.header))
-        lines += [_quoted("判官认为所引报道里找不到的内容", part) for part in first["missing"]]
-        if first["evidence"]:
-            lines.append(_quoted("判官在所引报道里对照的原文", first["evidence"]))
-        if second is not None and second["evidence"]:
-            lines.append(_quoted(f"判官第二轮在全部报道里核对的结果，涉及 {'、'.join(second['reports'])}",
-                                 second["evidence"]))
-        lines += [_quoted("所引报道的全文", f"{REPORTS_DIR}/{entry_id}.md"), sheets.field(REVIEW_LABEL),
-                  sheets.field("备注"), ""]
+            lines.append(_format_quoted("表头", statement.header))
+        lines += [*reasons, _format_quoted("所引报道的全文", f"{REPORTS_DIR}/{entry_id}.md"), sheets.field(REVIEW_LABEL),
+                  sheets.field(NOTE_LABEL), ""]
     path = run_dir / REVIEW_FILE
     path.write_text("\n".join(lines), encoding="utf-8", newline="\n")
     return path
+
+
+def _render_judge_reasons(outputs: Mapping[tuple[str, str], Any], request_id: str, index: int) -> list[str]:
+    """What the two rounds of the judge wrote about a statement, as lines of the review sheet."""
+    first = next(item for item in outputs[request_id, "support"]["statements"] if item["index"] == index)
+    recheck = outputs.get((request_id, "recheck")) or {"statements": []}
+    second = next((item for item in recheck["statements"] if item["index"] == index), None)
+    lines = [_format_quoted("判官认为所引报道里找不到的内容", part) for part in first["missing"]]
+    if first["evidence"]:
+        lines.append(_format_quoted("判官在所引报道里对照的原文", first["evidence"]))
+    if second is not None and second["evidence"]:
+        lines.append(_format_quoted(f"判官第二轮在全部报道里核对的结果，涉及 {'、'.join(second['reports'])}",
+                             second["evidence"]))
+    return lines
 
 
 @dataclass(frozen=True)
@@ -441,27 +459,28 @@ def review_scores(sheet: str, review: str, key: Mapping[str, Mapping[str, Any]])
     """A label of the blind sheet that agrees with the judge stands. One that differs is replaced by the answer of
     the review: y takes the judge's side, n keeps the person's, and s grants that the fault the judge names is real
     but does not count the statement as unsupported. An entry that differs and has no answer is left out."""
-    labels, answers = sheets.parse(sheet), sheets.parse(review)
-    answered = unanswered = real = counted = flagged = missed = supported = 0
+    labels = sheets.parse(sheet)
+    answers = sheets.parse(review)
+    standing = []  # (whether the judge flagged the statement, the answer that stands) per entry counted
+    answered = 0
+    unanswered = 0
     for entry_id, entry in key.items():
-        label = labels.get(entry_id, {}).get(LABEL, "").lower()
+        label = _filled(labels, entry_id, LABEL)
         if label not in ("y", "n"):
             continue
         answer = "y"
-        if _differs(label, entry["class"]):
-            answer = answers.get(entry_id, {}).get(REVIEW_LABEL, "").lower()
+        if _is_disputed(label, entry["class"]):
+            answer = _filled(answers, entry_id, REVIEW_LABEL)
             if answer not in ("y", "n", "s"):
                 unanswered += 1
                 continue
             answered += 1
-        if entry["class"] in FLAGGED:
-            flagged += 1
-            real += answer in ("y", "s")
-            counted += answer == "y"
-        else:
-            supported += 1
-            missed += answer == "n"
-    return ReviewScores(answered, unanswered, (real, flagged), (counted, flagged), (missed, supported))
+        standing.append((entry["class"] in FLAGGED, answer))
+    flagged = [answer for is_flagged, answer in standing if is_flagged]
+    supported = [answer for is_flagged, answer in standing if not is_flagged]
+    real = sum(answer in ("y", "s") for answer in flagged)
+    return ReviewScores(answered, unanswered, real=(real, len(flagged)), counted=(flagged.count("y"), len(flagged)),
+                        missed=(supported.count("n"), len(supported)))
 
 
 def read_review(run_dir: str | Path) -> ReviewScores | None:

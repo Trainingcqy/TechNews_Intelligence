@@ -9,7 +9,7 @@ from datetime import date, datetime
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from agent.config import now_utc, user_zone
-from agent.context import _text
+from agent.context import message_text
 from agent.llm import ModelCallError, build_role_model, call_text
 from agent.types import Answer
 from common import prompt_text
@@ -47,14 +47,15 @@ class PastAnswer:
 
 def past_answers(messages: list[dict]) -> list[PastAnswer]:
     """The model messages with sources, each with the latest user message before it in its thread, oldest first."""
-    questions: dict[str, str] = {}
+    question_by_thread: dict[str, str] = {}
     answers = []
     for message in messages:
         if message.get("role") == "user":
-            questions[message["thread_id"]] = _text(message)
+            question_by_thread[message["thread_id"]] = message_text(message)
         elif message.get("role") == "model" and message.get("sources"):
             day = message["created_at"].astimezone(user_zone()).date()
-            answers.append(PastAnswer(day, questions.get(message["thread_id"], ""), _text(message), message["sources"]))
+            question = question_by_thread.get(message["thread_id"], "")
+            answers.append(PastAnswer(day, question, message_text(message), message["sources"]))
     return answers
 
 
@@ -78,7 +79,7 @@ def list_follows(user_key: str, limit: int) -> list[Follow]:
         return [Follow(*row) for row in cur.fetchall()]
 
 
-def _search_query(query: str) -> str:
+def _generate_search_query(query: str) -> str:
     """The English search query of a follow: the text itself when it is ASCII, else one model call."""
     if query.isascii():
         return query
@@ -96,7 +97,7 @@ def add_follow(user_key: str, query: str) -> Follow:
     query = query.strip()
     if not query:
         raise ValueError("query must not be blank")
-    search_query = _search_query(query)
+    search_query = _generate_search_query(query)
     with db_transaction() as (_, cur):
         cur.execute(
             "SELECT COUNT(*) FROM public.user_follow WHERE user_key = %s AND active AND LOWER(query) <> LOWER(%s)",

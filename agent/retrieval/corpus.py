@@ -9,24 +9,24 @@ from agent.config import user_zone
 from agent.evidence import counted
 from agent.trace import warn
 from common.db import get_conn, put_conn
-from common.taxonomy import KINDS, TOPIC_SCOPES
+from common.taxonomy import KINDS, TOPIC_SCOPES, format_scopes
 
 logger = logging.getLogger(__name__)
 
 CACHE_SECONDS = 600
-UNAVAILABLE = "The news database overview is temporarily unavailable."
+UNAVAILABLE_TEXT = "The news database overview is temporarily unavailable."
 
 # The query rows, not the text: the dates are rendered in each user's zone.
 _cache: tuple[float, tuple[list[tuple], list[tuple]]] | None = None
 
 
 def _render(kind_rows: list[tuple], publisher_rows: list[tuple]) -> str:
-    counts = {kind: count for kind, count, _, _ in kind_rows}
-    total = sum(counts.values())
+    count_by_kind = {kind: count for kind, count, _, _ in kind_rows}
+    total = sum(count_by_kind.values())
     first = min(row[2] for row in kind_rows).astimezone(user_zone()).date()
     last = max(row[3] for row in kind_rows).astimezone(user_zone()).date()
-    official = counts.get("official", 0)
-    media = counts.get("media", 0)
+    official = count_by_kind.get("official", 0)
+    media = count_by_kind.get("media", 0)
     roles = f"Articles by publisher role: official {official}, media {media}"
     if total - official - media:
         roles += f", other {total - official - media}"
@@ -35,12 +35,12 @@ def _render(kind_rows: list[tuple], publisher_rows: list[tuple]) -> str:
         roles + ".",
         "Main publishers: " + ", ".join(name for name, _ in publisher_rows) + ".",
         "Topics:",
-        *(f"- {key}: {scope}" for key, scope in TOPIC_SCOPES.items()),
+        format_scopes(TOPIC_SCOPES),
         "Article types: " + ", ".join(KINDS) + ".",
     ])
 
 
-def corpus_info() -> str:
+def load_corpus_overview() -> str:
     global _cache
     if _cache is not None and time.monotonic() - _cache[0] < CACHE_SECONDS:
         return _render(*_cache[1])
@@ -74,9 +74,9 @@ def corpus_info() -> str:
         cur.close()
         text = _render(kind_rows, publisher_rows)
     except Exception:
-        logger.exception("corpus_info failed")
+        logger.exception("load_corpus_overview failed")
         warn("corpus_unavailable")
-        return UNAVAILABLE
+        return UNAVAILABLE_TEXT
     finally:
         if conn is not None:
             put_conn(conn)

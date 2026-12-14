@@ -66,7 +66,7 @@ def _rows(trace) -> harness.TraceRows:
 @pytest.fixture()
 def traces(monkeypatch):
     persisted = {}
-    monkeypatch.setattr(nodes, "corpus_info", lambda: "")
+    monkeypatch.setattr(nodes, "load_corpus_overview", lambda: "")
     monkeypatch.setattr(trace_store, "insert_running", lambda trace: None)
     monkeypatch.setattr(trace_store, "persist", lambda trace: persisted.__setitem__(trace.request_id, trace))
     return lambda request_id: _rows(persisted[request_id])
@@ -113,7 +113,7 @@ def test_turn_record_carries_story_ids_retrieval_stages_and_the_brief(monkeypatc
     monkeypatch.setenv("NEWS_RERANK_MODE", "llm")
     monkeypatch.setattr(retrieval_mod, "get_conn", _Conn)
     monkeypatch.setattr(retrieval_mod, "put_conn", lambda conn: None)
-    monkeypatch.setattr(retrieval_mod, "_get_query_embedding", lambda query: None)
+    monkeypatch.setattr(retrieval_mod, "get_query_embedding", lambda query: None)
     monkeypatch.setattr(retrieval_mod, "fetch_hybrid_rows", lambda cur, **kwargs: rows)
     members = {row[13]: [retrieval_mod.candidate_from_row(row)["article"]] for row in rows}
     monkeypatch.setattr(retrieval_mod, "fetch_story_members", lambda cur, ids: {i: members[i] for i in ids})
@@ -307,7 +307,7 @@ def test_a_follow_applies_from_the_next_ask_and_record_turn_runs_on_the_turn_clo
     stats = StoryStats(story_id=70, report_count=1, publisher_count=1, publisher_kinds=("media",),
                        first_at=PUBLISHED, last_at=PUBLISHED)
     monkeypatch.setattr(registry, "run_search_news", lambda args: SearchResult(
-        hits=[StoryHit(lead=article, stats=stats, related=(), match_score=0.9)], weak_match=False))
+        hits=[StoryHit(lead=article, stats=stats, related=(), match_score=0.9)], is_weak_match=False))
     gather = FakeChat([AIMessage(content="Hello."),
                        AIMessage(content="", tool_calls=[{"name": "search_news", "args": {"query": "OpenAI"},
                                                           "id": "c1"}]),

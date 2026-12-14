@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 
 from agent import Answer, Progress
 from agent.config import DEFAULT_ZONE
+from agent.context import model_history_item
 from agent.types import Process, ProcessItem, Source
 from app.schemas import ChatRequest
 from app import chat_service
@@ -85,7 +86,7 @@ def env(monkeypatch: pytest.MonkeyPatch):
         quota, "reserve_quota_or_notify_403", lambda _t: {"remaining": 4, "quota": 10, "tier": 0, "unlimited": False}
     )
     monkeypatch.setattr(quota, "refund_reserved_quota", _refund)
-    monkeypatch.setattr(quota, "maybe_send_quota_exhausted_notifications", _notify)
+    monkeypatch.setattr(quota, "mark_quota_exhausted_and_notify", _notify)
     return state
 
 
@@ -117,7 +118,7 @@ def test_chat_counts_quota_only_for_answered(env, status: str) -> None:  # noqa:
 def test_stream_emits_events_then_final(env, status: str) -> None:  # noqa: ANN001
     env.events = [Progress("正在理解问题"), Progress("正在检索", "Genie 4")]
     env.answer = Answer(status=status, text="正文 [1]", sources=(SOURCE,), process=PROCESS)
-    turn = chat_service.prepare_chat_turn(ChatRequest(message="问题"), TOKEN, "req-1", stream=True)
+    turn = chat_service.prepare_chat_turn(ChatRequest(message="问题"), TOKEN, "req-1", is_streamed=True)
 
     async def _collect() -> list[str]:
         return [chunk async for chunk in chat_service.stream_chat_events(turn)]
@@ -140,7 +141,7 @@ def test_stream_emits_events_then_final(env, status: str) -> None:  # noqa: ANN0
     }
     assert (env.refunds, env.notices) == ((0, 1) if answered else (1, 0))
     assert len(env.appended) == (0 if status in ("error", "stopped") else 2)
-    assert chat_service._running_turns == {}
+    assert chat_service._running_turn_by_request_id == {}
 
 
 def test_persisted_turn_uses_history_message_format(env) -> None:  # noqa: ANN001
@@ -187,7 +188,7 @@ def test_persisted_turn_uses_history_message_format(env) -> None:  # noqa: ANN00
         ),
     ]
     # A direct reply ran no tool, so it has no process.
-    assert "process" not in chat_service.model_history_item(Answer(status="direct", text="你好"))
+    assert "process" not in model_history_item(Answer(status="direct", text="你好"))
 
 
 def test_turn_runs_in_the_zone_the_request_names(env) -> None:  # noqa: ANN001
@@ -214,7 +215,7 @@ def _run_turn_until_stopped(question, history=None, *, on_event=None, stop=None,
 
 def test_page_that_goes_away_stops_the_turn(env, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: ANN001
     monkeypatch.setattr(chat_service, "run_turn", _run_turn_until_stopped)
-    turn = chat_service.prepare_chat_turn(ChatRequest(message="问题"), TOKEN, "req-1", stream=True)
+    turn = chat_service.prepare_chat_turn(ChatRequest(message="问题"), TOKEN, "req-1", is_streamed=True)
     response = StreamingResponse(chat_service.stream_chat_events(turn), media_type="text/event-stream")
     first_body = asyncio.Event()
 
@@ -232,12 +233,12 @@ def test_page_that_goes_away_stops_the_turn(env, monkeypatch: pytest.MonkeyPatch
     assert turn.stop.is_set()
     _wait_until(lambda: env.refunds)
     assert (env.refunds, env.notices, env.appended, env.recorded) == (1, 0, [], [])
-    assert chat_service._running_turns == {}
+    assert chat_service._running_turn_by_request_id == {}
 
 
 def test_stop_request_stops_only_the_owner_turn(env, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: ANN001
     monkeypatch.setattr(chat_service, "run_turn", _run_turn_until_stopped)
-    turn = chat_service.prepare_chat_turn(ChatRequest(message="问题"), TOKEN, "req-1", stream=True)
+    turn = chat_service.prepare_chat_turn(ChatRequest(message="问题"), TOKEN, "req-1", is_streamed=True)
     stops: list[bool] = []
 
     async def _collect() -> list[tuple[str, dict]]:
@@ -261,7 +262,7 @@ def test_replace_last_runs_without_the_last_turn_and_replaces_it(env, monkeypatc
     turns = [{"role": "user", "parts": [{"text": f"问{i}"}]} if i % 2 == 0 else {"role": "model", "parts": []}
              for i in range(4)]
     replaced: list[tuple] = []
-    monkeypatch.setattr(chat_service, "last_turn_for_token", lambda thread_id, token_id: (11, 12))
+    monkeypatch.setattr(chat_service, "load_last_turn_for_token", lambda thread_id, token_id: (11, 12))
     monkeypatch.setattr(chat_service, "load_history_for_token",
                         lambda thread_id, token_id, limit=None: env.loads.append(limit) or list(turns))
     monkeypatch.setattr(chat_service, "replace_last_turn_for_token",
@@ -284,7 +285,7 @@ def test_replace_last_runs_without_the_last_turn_and_replaces_it(env, monkeypatc
 def test_replace_last_needs_a_turn_to_replace(env, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: ANN001
     reserved: list = []
     monkeypatch.setattr(chat_service.quota_service, "reserve_quota_or_notify_403", reserved.append)
-    monkeypatch.setattr(chat_service, "last_turn_for_token", lambda thread_id, token_id: None)
+    monkeypatch.setattr(chat_service, "load_last_turn_for_token", lambda thread_id, token_id: None)
 
     with pytest.raises(HTTPException) as no_thread:
         chat_service.prepare_chat_turn(ChatRequest(message="问题", replace_last=True), TOKEN, "req-1")

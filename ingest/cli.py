@@ -30,13 +30,13 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _status() -> None:
-    with runner.transaction() as cur:
-        last_ok = store.channel_last_ok(cur)
+def _print_status() -> None:
+    with runner.open_transaction() as cur:
+        last_ok_times = store.channel_last_ok(cur)
         backlog = store.backlog_counts(cur)
         failures = store.recent_failure_counts(cur)
     print("渠道最近一次成功轮询:")
-    for key, last_ok_at in last_ok:
+    for key, last_ok_at in last_ok_times:
         print(f"  {key}\t{last_ok_at.isoformat() if last_ok_at else '-'}")
     print("积压:")
     for status, count in backlog:
@@ -54,11 +54,11 @@ def main(argv: list[str] | None = None) -> int:
     init_db_pool(maxconn=max(config.discover_workers, config.fetch_workers, config.analyze_workers) + 1)
 
     if args.command == "sync-sources":
-        with runner.transaction() as cur:
+        with runner.open_transaction() as cur:
             store.sync_sources(cur, load_sources())
     elif args.command == "run":
         if args.channel is not None:
-            with runner.transaction() as cur:
+            with runner.open_transaction() as cur:
                 channel = store.enabled_channel(cur, args.channel)
             if channel is None:
                 print(f"渠道不存在或未启用：{args.channel}")
@@ -68,11 +68,11 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "loop":
         runner.loop(config, interval=args.interval)
     elif args.command == "status":
-        _status()
+        _print_status()
     elif args.command == "requeue":
-        with runner.transaction() as cur:
+        with runner.open_transaction() as cur:
             count = store.requeue_failed(cur, args.error_kind)
         print(f"恢复 {count} 篇")
     elif args.command == "monitor":
-        monitor.run_monitor(transaction=runner.transaction, dry_run=args.dry_run)
+        monitor.run_monitor(transaction=runner.open_transaction, dry_run=args.dry_run)
     return 0

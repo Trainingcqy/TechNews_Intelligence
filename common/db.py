@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import os
-from contextlib import contextmanager
-from typing import Iterator
+from contextlib import contextmanager, suppress
+from typing import Any, Iterator
 
 import psycopg2
 import psycopg2.pool
@@ -33,6 +33,10 @@ def init_db_pool(maxconn: int = 30):
         user=os.getenv("DB_USER", ""),
         password=os.getenv("DB_PASS", ""),
     )
+
+
+def is_pool_open() -> bool:
+    return _pool is not None
 
 
 def get_conn():
@@ -88,18 +92,22 @@ def db_cursor(
         if commit:
             conn.commit()
     except Exception:
-        if conn is not None and not conn.closed:
-            try:
+        if not conn.closed:
+            with suppress(Exception):
                 conn.rollback()
-            except Exception:
-                pass
         raise
     finally:
-        try:
+        with suppress(Exception):
             cur.close()
-        except Exception:
-            pass
         put_conn(conn)
+
+
+def fetch_dicts(sql: str, params: tuple[Any, ...]) -> list[dict[str, Any]]:
+    with db_cursor() as (_, cur):
+        cur.execute(sql, params)
+        columns = [item[0] for item in cur.description or []]
+        rows = cur.fetchall()
+    return [dict(zip(columns, row)) for row in rows]
 
 
 @contextmanager

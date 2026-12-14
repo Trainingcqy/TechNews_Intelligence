@@ -99,12 +99,12 @@ def test_questions_go_to_the_writer_with_their_documents_as_reports_and_not_twic
 def test_a_reply_is_right_when_it_holds_every_part_of_the_answer():
     answer = ["alpha", ["21 goals", "22 goals"]]
 
-    assert rgb.correct("ALPHA scored 22 Goals [1].", answer, "en")
-    assert not rgb.correct("ALPHA scored 23 goals [1].", answer, "en")
-    assert not rgb.correct("He scored 22 goals [1].", answer, "en")
+    assert rgb.is_correct("ALPHA scored 22 Goals [1].", answer, "en")
+    assert not rgb.is_correct("ALPHA scored 23 goals [1].", answer, "en")
+    assert not rgb.is_correct("He scored 22 goals [1].", answer, "en")
     # The spaces between Chinese text and numbers are the writer's; the answers of the dataset have none.
-    assert rgb.correct("上海 2021 年的 GDP 是 43214.85 亿元 [1]。", ["43214.85亿元"], "zh")
-    assert not rgb.correct("Released on Feb 11 [1].", ["Feb11"], "en")
+    assert rgb.is_correct("上海 2021 年的 GDP 是 43214.85 亿元 [1]。", ["43214.85亿元"], "zh")
+    assert not rgb.is_correct("Released on Feb 11 [1].", ["Feb11"], "en")
 
 
 def _record(lang, noise, number, status, text, error=None):

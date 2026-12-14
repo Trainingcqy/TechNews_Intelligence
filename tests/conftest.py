@@ -59,6 +59,7 @@ def agent_dependency_stubs(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     db_mod.put_conn = MagicMock()
     db_mod.init_db_pool = MagicMock()
     db_mod.close_db_pool = MagicMock()
+    db_mod.fetch_dicts = MagicMock()
 
     @contextmanager
     def _unconfigured_db_context():

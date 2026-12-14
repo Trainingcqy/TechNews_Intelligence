@@ -11,10 +11,11 @@ import mcp_types as types
 from mcp.server import Server, ServerRequestContext
 from mcp.shared.exceptions import MCPError
 
-from ..config import load_config, user_zone
+from ..config import load_config, local_day
 from ..evidence import EvidenceRegistry
-from ..retrieval.corpus import corpus_info
-from ..tools.registry import TOOLS, ToolOutcome, TurnState, commit_call, prepare_call, reject, run_call
+from ..retrieval.corpus import load_corpus_overview
+from ..tools.registry import TOOLS, TurnState, commit_call, prepare_call, reject, run_call
+from ..tools.types import ToolOutcome
 from ..trace import request_trace
 from ..types import Evidence
 
@@ -27,6 +28,7 @@ _CORPUS = types.Resource(
     description="Corpus overview: article count, date range, publisher roles, main publishers, topic and kind vocabularies (read-only snapshot).",
     mime_type="text/plain",
 )
+TOKEN_ID_STATE_KEY = "mcp_token_id"
 # Tool calls block on the database and HTTP. The connection pool raises instead of waiting when it is exhausted, so MCP
 # calls queue beyond this many to leave connections for chat turns.
 _MAX_CONCURRENT_CALLS = 8
@@ -35,7 +37,7 @@ _MAX_CONCURRENT_CALLS = 8
 def _evidence_row(evidence: Evidence) -> dict[str, str]:
     article = evidence.article
     return {"eid": evidence.eid, "url": article.url, "title": article.title, "source": article.publisher,
-            "published_at": f"{article.published_at.astimezone(user_zone()):%Y-%m-%d}"}
+            "published_at": local_day(article.published_at)}
 
 
 def _run(name: str, arguments: dict[str, Any], registry: EvidenceRegistry) -> tuple[ToolOutcome, str | None]:
@@ -43,13 +45,13 @@ def _run(name: str, arguments: dict[str, Any], registry: EvidenceRegistry) -> tu
     if name not in _TOOLS:
         text = f"Unknown tool: {name}. Available tools: {', '.join(_TOOLS)}."
         return reject(0, "", name, text, "unknown_tool"), "unknown_tool"
-    state = TurnState(user_urls=set(), allow_any_library_url=True)
+    state = TurnState(user_url_keys=set(), allow_any_library_url=True)
     config = load_config()
     prepared = prepare_call(0, {"name": name, "args": arguments, "id": ""}, state=state, config=config)
     if isinstance(prepared, ToolOutcome):
         return prepared, prepared.reason
     payload = run_call(prepared, registry=registry, state=state)
-    outcome = commit_call(payload, registry=registry, state=state, config=config)
+    outcome = commit_call(payload, registry=registry, state=state)
     payload.span.output["text"] = outcome.gather_text
     return outcome, payload.span.error_code
 
@@ -97,7 +99,7 @@ def build_newsdb_server() -> Server:
         if ctx.request is None:
             transport, token_id = "stdio", None
         else:
-            transport, token_id = "http", getattr(ctx.request.state, "mcp_token_id", None)
+            transport, token_id = "http", getattr(ctx.request.state, TOKEN_ID_STATE_KEY, None)
         result = await anyio.to_thread.run_sync(
             partial(call_tool, params.name, params.arguments or {}, transport=transport, token_id=token_id),
             limiter=limiter)
@@ -113,7 +115,7 @@ def build_newsdb_server() -> Server:
         if params.uri != _CORPUS.uri:
             raise MCPError(code=types.INVALID_PARAMS, message=f"Unknown resource: {params.uri}",
                            data={"uri": params.uri})
-        text = await anyio.to_thread.run_sync(corpus_info, limiter=limiter)
+        text = await anyio.to_thread.run_sync(load_corpus_overview, limiter=limiter)
         return types.ReadResourceResult(
             contents=[types.TextResourceContents(uri=_CORPUS.uri, mime_type=_CORPUS.mime_type, text=text)])
 

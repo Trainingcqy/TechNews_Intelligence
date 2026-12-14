@@ -16,7 +16,6 @@ Question = Mapping[str, Any]
 _ENTRY_RE = re.compile(r"^## \d+\. (?P<id>\S+)\s*$")
 _FIELD_RE = re.compile(r"^(?:- )?(?P<name>[^:：\[\]>]+?): \[(?P<value>[^\]]*)\]")
 
-CATEGORIES = ("fact", "entity", "event", "period", "none")
 EXPECTED = {
     "absent": "说明新闻库没有这方面的报道。回答带有来源即记为误答",
     "out_of_range": "直接回复，说明收录的范围。回答带有来源即记为误答",
@@ -92,29 +91,30 @@ def changes(generated: str, filled: str) -> list[tuple[str, str, str, str]]:
 # --- the sheets of the benchmark gold ---
 
 
-def _stories(articles: Mapping[int, Article]) -> dict[int, list[Article]]:
-    members: dict[int, list[Article]] = {}
+def _members_by_story(articles: Mapping[int, Article]) -> dict[int, list[Article]]:
+    members_by_story: dict[int, list[Article]] = {}
     for article in articles.values():
         if article.story_id is not None:
-            members.setdefault(article.story_id, []).append(article)
-    return members
+            members_by_story.setdefault(article.story_id, []).append(article)
+    return members_by_story
 
 
-def _story_line(story_id: int, members: Sequence[Article]) -> str:
+def _story_line(story_id: int, members_by_story: Mapping[int, Sequence[Article]]) -> str:
+    members = members_by_story.get(story_id, [])
     if not members:
         return f"{story_id}，不在库"
     publishers = len({article.publisher for article in members})
     return f"{story_id}，{publishers} 家 {len(members)} 篇，{members[0].day}：{members[0].title}"
 
 
-def _search(question: Question) -> list[str]:
+def _search_lines(question: Question) -> list[str]:
     search = question.get("search")
     if not search:
         return []
     return ["> 参考检索：" + "；".join(f"{name}={value}" for name, value in search.items())]
 
 
-def _fact_lines(question: Question, articles: Mapping[int, Article]) -> list[str]:
+def _fact_lines(question: Question) -> list[str]:
     lines = []
     for fact in question.get("facts") or []:
         lines.append(f"> 关键事实：{fact['text']}")
@@ -122,62 +122,98 @@ def _fact_lines(question: Question, articles: Mapping[int, Article]) -> list[str
     return lines
 
 
-def _entry(question: Question, articles: Mapping[int, Article], stories: Mapping[int, list[Article]]) -> list[str]:
+def _fact_entry(question: Question, articles: Mapping[int, Article],
+                members_by_story: Mapping[int, list[Article]]) -> list[str]:
+    gold = articles.get(question["article_id"])
+    lines = _fact_lines(question)
+    if gold is not None:
+        lines.append(f"> 文章：{gold.publisher}，{gold.day}，{gold.title}")
+    lines.append(f"> 答案只在正文里：{'是' if question['body_only'] else '否，摘要里也有'}")
+    lines += [f"> 金标故事：{_story_line(story, members_by_story)}" for story in question["groups"][0]]
+    lines += _search_lines(question)
+    lines += [field("题目自然"), field("答案唯一"), field("参考检索可用"), field("备注")]
+    return lines
+
+
+def _group_lines(number: int, group: Sequence[int], members_by_story: Mapping[int, list[Article]]) -> list[str]:
+    """The stories of one event an entity question must mention: the first after the number, the others below it."""
+    lines = [_story_line(story, members_by_story) for story in group]
+    return [f"> {number}. {line}" if j == 0 else f">    {line}" for j, line in enumerate(lines)]
+
+
+def _label_lines(labels: Mapping[str, str], members_by_story: Mapping[int, list[Article]]) -> list[str]:
+    """A field per labelled story: subjects, mentions, unrelated stories, then other labels, each by story id."""
+    order = {"subject": 0, "mention": 1, "unrelated": 2}
+    ordered = sorted(labels.items(), key=lambda item: (order.get(item[1], 3), int(item[0])))
+    return ["- " + field(story, label, _story_line(int(story), members_by_story).split("，", 1)[1])
+            for story, label in ordered]
+
+
+def _entity_entry(question: Question, members_by_story: Mapping[int, list[Article]]) -> list[str]:
+    lines = _search_lines(question)
+    lines.append(f"> 必提的事件 {len(question['groups'])} 个，每个事件列出它的各个故事：")
+    for number, group in enumerate(question["groups"], 1):
+        lines += _group_lines(number, group, members_by_story)
+    lines += [field("必提的事件正确"), field("参考检索可用"), field("备注")]
+    lines.append("> 以下每行一个故事，方括号里是标注，可改成 subject、mention 或 unrelated。")
+    lines += _label_lines(question["labels"], members_by_story)
+    return lines
+
+
+def _event_entry(question: Question, members_by_story: Mapping[int, list[Article]]) -> list[str]:
+    lines = _search_lines(question)
+    for i, (group, fact) in enumerate(zip(question["groups"], question["facts"]), 1):
+        lines.append(f"> 第 {i} 步：{fact['text']}")
+        lines.append(f">   依据句：{fact['quote']}")
+        lines += [f">   故事：{_story_line(story, members_by_story)}" for story in group]
+    lines += [field("进展齐全"), field("次序正确"), field("参考检索可用"), field("备注")]
+    return lines
+
+
+def _period_entry(question: Question) -> list[str]:
+    window = question["window"]
+    filters = "；".join(f"{name}={value}" for name, value in (question.get("filters") or {}).items())
+    return [f"> 时间窗：{window['start']} 至 {window['end']}" + (f"；筛选：{filters}" if filters else ""),
+            field("题目与时间窗正确"), field("备注")]
+
+
+def _none_entry(question: Question) -> list[str]:
+    lines = [f"> 种类：{question['subtype']}。期望：{EXPECTED[question['subtype']]}"]
+    if question.get("terms"):
+        lines.append(f"> 全库都不出现的写法：{'、'.join(question['terms'])}")
+    if question.get("window"):
+        lines.append(f"> 所问的时段：{question['window']['start']} 至 {question['window']['end']}")
+    lines += _fact_lines(question)
+    lines += [f"> 不应出现的内容：{item}" for item in question.get("forbidden") or []]
+    lines += [field("题目与期望正确"), field("备注")]
+    return lines
+
+
+def _entry(question: Question, articles: Mapping[int, Article],
+           members_by_story: Mapping[int, list[Article]]) -> list[str]:
     category = question["category"]
     lines = [f"> 题目：{question['question']}"]
     if category == "fact":
-        gold = articles.get(question["article_id"])
-        lines += _fact_lines(question, articles)
-        if gold is not None:
-            lines.append(f"> 文章：{gold.publisher}，{gold.day}，{gold.title}")
-        lines.append(f"> 答案只在正文里：{'是' if question['body_only'] else '否，摘要里也有'}")
-        lines += [f"> 金标故事：{_story_line(story, stories.get(story, []))}" for story in question["groups"][0]]
-        lines += _search(question)
-        lines += [field("题目自然"), field("答案唯一"), field("参考检索可用"), field("备注")]
+        lines += _fact_entry(question, articles, members_by_story)
     elif category == "entity":
-        lines += _search(question)
-        lines.append(f"> 必提的事件 {len(question['groups'])} 个，每个事件列出它的各个故事：")
-        for i, group in enumerate(question["groups"], 1):
-            lines += [f"> {i}. {_story_line(story, stories.get(story, []))}" if j == 0
-                      else f">    {_story_line(story, stories.get(story, []))}" for j, story in enumerate(group)]
-        lines += [field("必提的事件正确"), field("参考检索可用"), field("备注")]
-        lines.append("> 以下每行一个故事，方括号里是标注，可改成 subject、mention 或 unrelated。")
-        order = {"subject": 0, "mention": 1, "unrelated": 2}
-        for story, label in sorted(question["labels"].items(), key=lambda item: (order.get(item[1], 3), int(item[0]))):
-            members = stories.get(int(story), [])
-            lines.append("- " + field(story, label, _story_line(int(story), members).split("，", 1)[1]))
+        lines += _entity_entry(question, members_by_story)
     elif category == "event":
-        lines += _search(question)
-        for i, (group, fact) in enumerate(zip(question["groups"], question["facts"]), 1):
-            lines.append(f"> 第 {i} 步：{fact['text']}")
-            lines.append(f">   依据句：{fact['quote']}")
-            lines += [f">   故事：{_story_line(story, stories.get(story, []))}" for story in group]
-        lines += [field("进展齐全"), field("次序正确"), field("参考检索可用"), field("备注")]
+        lines += _event_entry(question, members_by_story)
     elif category == "period":
-        window = question["window"]
-        filters = "；".join(f"{name}={value}" for name, value in (question.get("filters") or {}).items())
-        lines.append(f"> 时间窗：{window['start']} 至 {window['end']}" + (f"；筛选：{filters}" if filters else ""))
-        lines += [field("题目与时间窗正确"), field("备注")]
+        lines += _period_entry(question)
     else:
-        lines.append(f"> 种类：{question['subtype']}。期望：{EXPECTED[question['subtype']]}")
-        if question.get("terms"):
-            lines.append(f"> 全库都不出现的写法：{'、'.join(question['terms'])}")
-        if question.get("window"):
-            lines.append(f"> 所问的时段：{question['window']['start']} 至 {question['window']['end']}")
-        lines += _fact_lines(question, articles)
-        lines += [f"> 不应出现的内容：{item}" for item in question.get("forbidden") or []]
-        lines += [field("题目与期望正确"), field("备注")]
+        lines += _none_entry(question)
     return lines
 
 
 def gold_sheets(questions: Iterable[Question], articles: Mapping[int, Article]) -> dict[str, str]:
     """One sheet per category, keyed by category; entries are numbered across the sheets in question order."""
-    stories = _stories(articles)
+    members_by_story = _members_by_story(articles)
     sheets: dict[str, list[str]] = {}
     for number, question in enumerate(questions, 1):
         lines = sheets.setdefault(question["category"], [
             f"# 金标确认：{question['category']}", "",
             "每个条目下面形如 `名称: [ ]` 的行是待填的字段：同意填 y，不同意填 n，说明写在备注的方括号里。"
             "以 `>` 开头的行是供核对的内容，不用改。", ""])
-        lines += [f"## {number}. {question['id']}", *_entry(question, articles, stories), ""]
+        lines += [f"## {number}. {question['id']}", *_entry(question, articles, members_by_story), ""]
     return {category: "\n".join(lines) for category, lines in sheets.items()}

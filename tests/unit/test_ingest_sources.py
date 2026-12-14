@@ -72,5 +72,5 @@ def test_parse_sources_accepts_same_host_with_different_prefixes() -> None:
     sources = parse_sources(
         _PUBLISHER + '[[publisher]]\nname = "Q"\nkind = "media"\nhosts = ["p.com/q"]\n' + _channel("a")
     )
-    assert sources.hosts[("p.com", "q")].name == "Q"
+    assert sources.publisher_by_host[("p.com", "q")].name == "Q"
     assert sources.channels[0].publisher == "P"

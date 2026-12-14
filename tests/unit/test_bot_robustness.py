@@ -24,13 +24,13 @@ def bot_mod(
 @pytest.fixture(autouse=True)
 def reset_bot_runtime_state(bot_mod):  # noqa: ANN001
     env = os.environ.copy()
-    bot_mod.chat_request_log.clear()
+    bot_mod.request_times_by_chat.clear()
     yield
     os.environ.clear()
     os.environ.update(env)
-    bot_mod.chat_request_log.clear()
-    bot_mod.conversation_histories.clear()
-    bot_mod.chat_history_limits.clear()
+    bot_mod.request_times_by_chat.clear()
+    bot_mod.history_by_chat.clear()
+    bot_mod.history_limit_by_chat.clear()
 
 
 class _FakeMessage:
@@ -157,7 +157,7 @@ def test_handle_message_error_answer_not_pollute_history(bot_mod) -> None:  # no
         send_reply,
     )
 
-    assert bot_mod.conversation_histories.get(999, []) == []
+    assert bot_mod.history_by_chat.get(999, []) == []
     assert thinking.edits == ["抱歉，当前模型服务暂时不可用。"]
     send_reply.assert_not_awaited()
     record_turn.assert_not_called()
@@ -192,7 +192,7 @@ def test_handle_message_appends_model_message_format_and_passes_history(bot_mod)
     assert calls[1][1] == [{"role": "user", "parts": [{"text": "问题一"}]}, first_model]
     assert calls[0][2] == calls[1][2] == {"channel": "telegram", "user_key": "tg:1001"}
 
-    history = bot_mod.conversation_histories[chat_id]
+    history = bot_mod.history_by_chat[chat_id]
     assert [item["role"] for item in history] == ["user", "model", "user", "model"]
     assert history[3] == {"role": "model", "parts": [{"text": "第二轮"}], "status": "insufficient", "sources": []}
     assert [call.args[1] for call in send_reply.await_args_list] == answers

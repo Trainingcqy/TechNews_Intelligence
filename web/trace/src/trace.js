@@ -1,10 +1,17 @@
+import { formatDate } from "./format";
 import { SORT, STATUS } from "./labels";
+
+export function isFinalCall(node) {
+  return node.kind === "llm" && node.name === "final";
+}
+
+export const ROOT_KEY = "request";
 
 // The span on which each request-level warning arises.
 const PLACES = {
   step_budget_exhausted: (node) => node.kind === "step",
-  evidence_truncated: (node) => node.kind === "llm" && node.name === "final",
-  citations_removed: (node) => node.kind === "llm" && node.name === "final"
+  evidence_truncated: isFinalCall,
+  citations_removed: isFinalCall
 };
 
 // The API returns spans flat with their parent ids; the request itself is the root of the tree.
@@ -23,7 +30,7 @@ export function buildTrace(detail) {
   const totalMs = Math.max(run.latency_ms ?? 0, ...ends, 1);
   const evidence = run.output?.evidence || [];
   const root = {
-    key: "request",
+    key: ROOT_KEY,
     kind: "request",
     status: run.status === "error" ? "error" : run.status === "running" ? "aborted" : "ok",
     started_at_ms: startMs,
@@ -172,6 +179,11 @@ export function hasStages(node) {
 export function articleTitle(trace, articleId) {
   const article = trace.articles[String(articleId)];
   return article ? article.title_zh || article.title : `文章 ${articleId}`;
+}
+
+export function articleMeta(trace, articleId) {
+  const article = trace.articles[String(articleId)];
+  return article ? `${article.publisher} ${formatDate(article.event_at)}` : "";
 }
 
 export function location(where) {

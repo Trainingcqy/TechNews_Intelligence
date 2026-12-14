@@ -12,7 +12,8 @@ from agent import trace_store
 from agent.config import AgentConfig, using_zone
 from agent.evidence import EvidenceRegistry
 from agent.tools import history
-from agent.tools.registry import PreparedCall, ReadHistoryArgs, TurnState, commit_call, prepare_call, run_call
+from agent.tools.registry import TurnState, commit_call, prepare_call, run_call
+from agent.tools.types import PreparedCall, ReadHistoryArgs
 from agent.trace import request_trace
 from agent.types import Article
 from common import prompt_text
@@ -68,7 +69,7 @@ def db(monkeypatch):
 def _call(registry: EvidenceRegistry, messages: list[dict] | None, **fields):
     reader = None if messages is None else (lambda: messages)
     prepared = PreparedCall(0, "c0", "read_history", ReadHistoryArgs(**fields))
-    result = history.run_read_history(prepared, registry=registry, state=TurnState(user_urls=set(),
+    result = history.run_read_history(prepared, registry=registry, state=TurnState(user_url_keys=set(),
                                                                                    history_reader=reader))
     return result, history.commit_read_history(prepared.args, result, registry=registry)
 
@@ -225,7 +226,7 @@ def test_told_is_written_to_the_registry_whether_or_not_answers_match(db):
     for fields in ({}, {"keywords": ["Megaspeed"]}, {"keywords": ["没有的事"]}):
         registry = EvidenceRegistry()
         _call(registry, messages, **fields)
-        assert registry.told == told
+        assert registry.told_on_by_key == told
 
 
 def test_no_matching_answer_and_no_answers_on_record(db):
@@ -244,7 +245,7 @@ def test_no_matching_answer_and_no_answers_on_record(db):
         registry = EvidenceRegistry()
         result, outcome = _call(registry, messages, **fields)
         assert (outcome.ok, outcome.gather_text) == (True, "read_history: no past answers on record.")
-        assert (result.items, registry.told) == ([], {})
+        assert (result.items, registry.told_on_by_key) == ([], {})
 
 
 def test_a_failing_reader_fails_the_call(monkeypatch):
@@ -252,11 +253,11 @@ def test_a_failing_reader_fails_the_call(monkeypatch):
         raise RuntimeError("database unavailable")
 
     monkeypatch.setattr(trace_store, "insert_running", lambda trace: None)
-    state = TurnState(user_urls=set(), history_reader=broken)
+    state = TurnState(user_url_keys=set(), history_reader=broken)
     prepared = prepare_call(0, {"name": "read_history", "args": {}, "id": "c"}, state=state, config=AgentConfig())
     with request_trace(question="q", channel="web"):
         payload = run_call(prepared, registry=EvidenceRegistry(), state=state)
-    outcome = commit_call(payload, registry=EvidenceRegistry(), state=state, config=AgentConfig())
+    outcome = commit_call(payload, registry=EvidenceRegistry(), state=state)
 
     assert (payload.ok, outcome.ok, outcome.gather_text) == (False, False, "Tool failed: RuntimeError")
     assert payload.span.error_code == "tool_runtimeerror"

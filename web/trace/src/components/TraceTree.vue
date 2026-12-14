@@ -3,7 +3,7 @@ import { ChevronRight, CircleAlert } from "@lucide/vue";
 import { computed, ref, watch } from "vue";
 import { formatMs } from "../format";
 import { warningLabel } from "../labels";
-import { durationMs, hasStages, nodeSubtitle, nodeTitle, parentOf } from "../trace";
+import { durationMs, hasStages, isFinalCall, nodeSubtitle, nodeTitle, parentOf } from "../trace";
 
 const props = defineProps({
   trace: { type: Object, required: true },
@@ -66,7 +66,7 @@ const GATHER_SHARE = 0.85;
 
 const axis = computed(() => {
   const { root, startMs, totalMs } = props.trace;
-  const final = root.children.find((node) => node.kind === "llm" && node.name === "final");
+  const final = root.children.find(isFinalCall);
   const spanMs = final ? Math.max((final.started_at_ms - startMs) / GATHER_SHARE, 1) : totalMs;
   const rough = spanMs / 5;
   const power = 10 ** Math.floor(Math.log10(rough));

@@ -85,23 +85,23 @@ def traced(monkeypatch):
 
 def test_resolve_rerank_mode_prefers_explicit_then_env(monkeypatch) -> None:
     monkeypatch.delenv("NEWS_RERANK_MODE", raising=False)
-    assert rerank_mod.resolve_rerank_mode() == rerank_mod.RERANK_MODE_LLM
+    assert rerank_mod.resolve_rerank_mode() == rerank_mod.RERANK_MODE_JINA
     assert rerank_mod.resolve_rerank_mode("none") == rerank_mod.RERANK_MODE_NONE
 
     monkeypatch.setenv("NEWS_RERANK_MODE", "none")
     assert rerank_mod.resolve_rerank_mode() == rerank_mod.RERANK_MODE_NONE
-    assert rerank_mod.resolve_rerank_mode("llm_rerank") == rerank_mod.RERANK_MODE_LLM
+    assert rerank_mod.resolve_rerank_mode("llm_rerank") == rerank_mod.RERANK_MODE_JINA
 
 
-def test_lookup_candidates_by_query_rerank_off_keeps_recall_order(traced) -> None:
+def test_fetch_candidates_by_query_rerank_off_keeps_recall_order(traced) -> None:
     fake_conn = _FakeConn(ROWS)
 
     with (
         patch.object(retrieval_mod, "get_conn", lambda: fake_conn),
         patch.object(retrieval_mod, "put_conn", lambda _conn: None),
-        patch.object(retrieval_mod, "_get_query_embedding", lambda _q: None),
+        patch.object(retrieval_mod, "get_query_embedding", lambda _q: None),
     ):
-        candidates, spans = traced(lambda: retrieval_mod.lookup_candidates_by_query(
+        candidates, spans = traced(lambda: retrieval_mod.fetch_candidates_by_query(
             query="OpenAI",
             days=14,
             limit=2,
@@ -118,7 +118,7 @@ def test_lookup_candidates_by_query_rerank_off_keeps_recall_order(traced) -> Non
                                                  "semantic_score": 0.2, "exact_score": 0.0, "match_score": 0.5}
 
 
-def test_lookup_candidates_by_query_passes_filters_and_records_them(traced) -> None:
+def test_fetch_candidates_by_query_passes_filters_and_records_them(traced) -> None:
     seen_after = datetime(2026, 4, 1, 8, 0, tzinfo=timezone.utc)
     clock = datetime(2026, 4, 9, 8, 0, tzinfo=timezone.utc)
     received = {}
@@ -130,11 +130,11 @@ def test_lookup_candidates_by_query_passes_filters_and_records_them(traced) -> N
     with (
         patch.object(retrieval_mod, "get_conn", lambda: _FakeConn(ROWS)),
         patch.object(retrieval_mod, "put_conn", lambda _conn: None),
-        patch.object(retrieval_mod, "_get_query_embedding", lambda _q: None),
+        patch.object(retrieval_mod, "get_query_embedding", lambda _q: None),
         patch.object(retrieval_mod, "fetch_hybrid_rows", fetch),
         using_clock(clock),
     ):
-        _, spans = traced(lambda: retrieval_mod.lookup_candidates_by_query(
+        _, spans = traced(lambda: retrieval_mod.fetch_candidates_by_query(
             query="OpenAI", days=3, limit=2, rerank_mode="none", seen_after=seen_after,
             exclude_url_keys={"a.com/1", "b.com/2"},
         ))
@@ -145,14 +145,14 @@ def test_lookup_candidates_by_query_passes_filters_and_records_them(traced) -> N
         "2026-04-01T08:00:00+00:00", 2)
 
 
-@pytest.mark.parametrize(("kwargs", "returned", "requested", "vector", "channels", "any_term"), [
+@pytest.mark.parametrize(("kwargs", "returned", "requested", "vector", "channels", "matches_any_term"), [
     ({}, [0.1, 0.2], ["OpenAI"], [0.1, 0.2], ["lexical", "semantic", "exact"], False),
     ({}, None, ["OpenAI"], None, ["lexical", "exact"], True),
     # check_follows reports a follow without news only while every word has to match.
     ({"semantic": False}, [0.1, 0.2], [], None, ["lexical", "exact"], False),
 ])
-def test_lookup_candidates_by_query_requests_the_vector_with_semantic_recall_and_matches_any_word_if_it_fails(
-        traced, kwargs, returned, requested, vector, channels, any_term) -> None:
+def test_fetch_candidates_by_query_requests_the_vector_with_semantic_recall_and_matches_any_word_if_it_fails(
+        traced, kwargs, returned, requested, vector, channels, matches_any_term) -> None:
     embedded, received = [], {}
 
     def embed(query):
@@ -166,19 +166,19 @@ def test_lookup_candidates_by_query_requests_the_vector_with_semantic_recall_and
     with (
         patch.object(retrieval_mod, "get_conn", lambda: _FakeConn(ROWS)),
         patch.object(retrieval_mod, "put_conn", lambda _conn: None),
-        patch.object(retrieval_mod, "_get_query_embedding", embed),
+        patch.object(retrieval_mod, "get_query_embedding", embed),
         patch.object(retrieval_mod, "fetch_hybrid_rows", fetch),
     ):
-        candidates, spans = traced(lambda: retrieval_mod.lookup_candidates_by_query(
+        candidates, spans = traced(lambda: retrieval_mod.fetch_candidates_by_query(
             query="OpenAI", limit=2, rerank_mode="none", **kwargs))
 
     assert [item["url"] for item in candidates] == ["https://1.com", "https://2.com"]
-    assert (embedded, received["query_vec"], received["any_term"]) == (requested, vector, any_term)
+    assert (embedded, received["query_vec"], received["matches_any_term"]) == (requested, vector, matches_any_term)
     assert (spans["retrieval"].attributes["channels"], spans["retrieval"].warnings) == (channels, [])
 
 
 @pytest.mark.parametrize(("kwargs", "warned"), [({}, ["semantic_skipped"]), ({"semantic": False}, None)])
-def test_lookup_candidates_by_query_without_semantic_recall_never_warns_of_a_skipped_embedding(
+def test_fetch_candidates_by_query_without_semantic_recall_never_warns_of_a_skipped_embedding(
         monkeypatch, traced, kwargs, warned) -> None:
     monkeypatch.setenv("JINA_API_KEY", "")
 
@@ -186,14 +186,14 @@ def test_lookup_candidates_by_query_without_semantic_recall_never_warns_of_a_ski
         patch.object(retrieval_mod, "get_conn", lambda: _FakeConn(ROWS)),
         patch.object(retrieval_mod, "put_conn", lambda _conn: None),
     ):
-        _, spans = traced(lambda: retrieval_mod.lookup_candidates_by_query(
+        _, spans = traced(lambda: retrieval_mod.fetch_candidates_by_query(
             query="OpenAI", limit=2, rerank_mode="none", **kwargs))
 
     assert (spans["retrieval"].attributes["channels"], spans["retrieval"].warnings) == (["lexical", "exact"], [])
     assert (spans["embedding"].warnings if "embedding" in spans else None) == warned
 
 
-def test_lookup_candidates_by_query_keeps_sql_order_and_maps_columns() -> None:
+def test_fetch_candidates_by_query_keeps_sql_order_and_maps_columns() -> None:
     rows = [
         _row(1, "Headline A", "标题A", "TechCrunch", score=2.0, match_score=0.3),
         _row(2, "Headline B", "", "The Verge", score=1.5, match_score=0.9),
@@ -203,9 +203,9 @@ def test_lookup_candidates_by_query_keeps_sql_order_and_maps_columns() -> None:
     with (
         patch.object(retrieval_mod, "get_conn", lambda: fake_conn),
         patch.object(retrieval_mod, "put_conn", lambda _conn: None),
-        patch.object(retrieval_mod, "_get_query_embedding", lambda _q: None),
+        patch.object(retrieval_mod, "get_query_embedding", lambda _q: None),
     ):
-        candidates = retrieval_mod.lookup_candidates_by_query(
+        candidates = retrieval_mod.fetch_candidates_by_query(
             query="OpenAI",
             days=14,
             limit=2,
@@ -222,12 +222,12 @@ def test_lookup_candidates_by_query_keeps_sql_order_and_maps_columns() -> None:
         datetime(2026, 4, 10, 10, 0, 0), datetime(2026, 4, 10, 11, 0, 0))
 
 
-def test_lookup_candidates_by_query_empty_query_returns_nothing(traced) -> None:
-    candidates, spans = traced(lambda: retrieval_mod.lookup_candidates_by_query(query="   ", rerank_mode="llm_rerank"))
+def test_fetch_candidates_by_query_empty_query_returns_nothing(traced) -> None:
+    candidates, spans = traced(lambda: retrieval_mod.fetch_candidates_by_query(query="   ", rerank_mode="llm_rerank"))
     assert (candidates, spans) == ([], {})
 
 
-def test_lookup_candidates_by_query_rerank_on_uses_reranker_order(monkeypatch, traced) -> None:
+def test_fetch_candidates_by_query_rerank_on_uses_reranker_order(monkeypatch, traced) -> None:
     fake_conn = _FakeConn(ROWS)
 
     def _fake_post(_url, *, headers=None, json=None, timeout=None):
@@ -253,10 +253,10 @@ def test_lookup_candidates_by_query_rerank_on_uses_reranker_order(monkeypatch, t
     with (
         patch.object(retrieval_mod, "get_conn", lambda: fake_conn),
         patch.object(retrieval_mod, "put_conn", lambda _conn: None),
-        patch.object(retrieval_mod, "_get_query_embedding", lambda _q: None),
+        patch.object(retrieval_mod, "get_query_embedding", lambda _q: None),
         patch.object(jina_mod.session, "post", _fake_post),
     ):
-        candidates, spans = traced(lambda: retrieval_mod.lookup_candidates_by_query(
+        candidates, spans = traced(lambda: retrieval_mod.fetch_candidates_by_query(
             query="OpenAI",
             days=14,
             limit=2,
@@ -270,7 +270,7 @@ def test_lookup_candidates_by_query_rerank_on_uses_reranker_order(monkeypatch, t
     assert rerank.output == {"ranked": [{"article_id": 2, "score": 0.95}, {"article_id": 1, "score": 0.12}]}
 
 
-def test_lookup_candidates_by_query_rerank_failure_fallbacks_to_recall_order(monkeypatch, traced) -> None:
+def test_fetch_candidates_by_query_rerank_failure_fallbacks_to_recall_order(monkeypatch, traced) -> None:
     fake_conn = _FakeConn(ROWS)
 
     def _raise_timeout(*_args, **_kwargs):
@@ -280,10 +280,10 @@ def test_lookup_candidates_by_query_rerank_failure_fallbacks_to_recall_order(mon
     with (
         patch.object(retrieval_mod, "get_conn", lambda: fake_conn),
         patch.object(retrieval_mod, "put_conn", lambda _conn: None),
-        patch.object(retrieval_mod, "_get_query_embedding", lambda _q: None),
+        patch.object(retrieval_mod, "get_query_embedding", lambda _q: None),
         patch.object(jina_mod.session, "post", _raise_timeout),
     ):
-        candidates, spans = traced(lambda: retrieval_mod.lookup_candidates_by_query(
+        candidates, spans = traced(lambda: retrieval_mod.fetch_candidates_by_query(
             query="OpenAI",
             days=14,
             limit=2,

@@ -38,10 +38,7 @@ def is_valid_approve_signature(record_id: int, tier: int | None, exp: int | None
         return False
     if exp < int(time.time()):
         return False
-    try:
-        expected = build_approve_signature(record_id, tier, exp)
-    except Exception:
-        return False
+    expected = build_approve_signature(record_id, tier, exp)
     return hmac.compare_digest(expected, sig)
 
 

@@ -27,7 +27,7 @@ _monitor_done_on: date | None = None
 
 
 @contextmanager
-def transaction() -> Iterator:
+def open_transaction() -> Iterator:
     with db_transaction() as (_, cur):
         yield cur
 
@@ -61,7 +61,7 @@ def _run_monitor_if_due(transaction: store.Transaction) -> None:
 def run_round(
     config: IngestConfig,
     *,
-    transaction: store.Transaction = transaction,
+    transaction: store.Transaction = open_transaction,
     stage: str | None = None,
     channel_key: str | None = None,
     with_monitor: bool = False,
@@ -71,20 +71,14 @@ def run_round(
     conn = get_conn()
     try:
         with conn.cursor() as cur:
-            locked = store.try_advisory_lock(cur)
+            has_lock = store.try_advisory_lock(cur)
         # The lock is session-level and survives the end of the transaction.
         conn.rollback()
-        if not locked:
+        if not has_lock:
             print(LOCKED_MESSAGE)
             return False
         try:
-            for name in (stage,) if stage else STAGES:
-                try:
-                    _run_stage(name, config, transaction, channel_key)
-                except Exception:
-                    logger.exception("stage %s failed", name)
-            if with_monitor:
-                _run_monitor_if_due(transaction)
+            _run_stages((stage,) if stage else STAGES, config, transaction, channel_key, with_monitor)
         finally:
             with conn.cursor() as cur:
                 store.release_advisory_lock(cur)
@@ -98,7 +92,23 @@ def run_round(
         put_conn(conn)
 
 
-def loop(config: IngestConfig, *, interval: int, transaction: store.Transaction = transaction) -> None:
+def _run_stages(
+    names: tuple[str, ...],
+    config: IngestConfig,
+    transaction: store.Transaction,
+    channel_key: str | None,
+    with_monitor: bool,
+) -> None:
+    for name in names:
+        try:
+            _run_stage(name, config, transaction, channel_key)
+        except Exception:
+            logger.exception("stage %s failed", name)
+    if with_monitor:
+        _run_monitor_if_due(transaction)
+
+
+def loop(config: IngestConfig, *, interval: int, transaction: store.Transaction = open_transaction) -> None:
     while True:
         run_round(config, transaction=transaction, with_monitor=True)
         time.sleep(interval)

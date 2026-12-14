@@ -67,10 +67,6 @@ def _verify_token(credentials: HTTPAuthorizationCredentials = Depends(_bearer_sc
     return access_token_service.verify_token(credentials.credentials)
 
 
-def _user_key(token_info: dict) -> str:
-    return "email:" + token_info["email"]
-
-
 @app.get("/health")
 def health():
     return {"status": "ok"}
@@ -143,7 +139,7 @@ async def chat_stream(
     rate_limit.check_rate_limit(client_ip)
     request_id = uuid.uuid4().hex
     # Preparing a turn queries the database and may send the quota mail, so it runs off the event loop.
-    turn = await asyncio.to_thread(chat_service.prepare_chat_turn, body, token_info, request_id, stream=True)
+    turn = await asyncio.to_thread(chat_service.prepare_chat_turn, body, token_info, request_id, is_streamed=True)
     return StreamingResponse(
         chat_service.stream_chat_events(turn),
         media_type="text/event-stream",
@@ -184,7 +180,7 @@ def delete_history(thread_id: str, token_info: dict = Depends(_verify_token)):
 
 @app.get("/follows")
 def get_follows(token_info: dict = Depends(_verify_token)):
-    follows = memory.list_follows(_user_key(token_info), memory.MAX_FOLLOWS)
+    follows = memory.list_follows(chat_service.user_key(token_info), memory.MAX_FOLLOWS)
     return {"follows": [
         {"follow_id": follow.follow_id, "query": follow.query, "last_checked_at": follow.last_checked_at}
         for follow in follows
@@ -194,7 +190,7 @@ def get_follows(token_info: dict = Depends(_verify_token)):
 @app.post("/follows")
 def add_follow(body: FollowRequest, token_info: dict = Depends(_verify_token)):
     try:
-        follow = memory.add_follow(_user_key(token_info), body.query)
+        follow = memory.add_follow(chat_service.user_key(token_info), body.query)
     except memory.FollowLimitError:
         raise HTTPException(status_code=409, detail="follow_limit_reached") from None
     except memory.FollowQueryError:
@@ -206,6 +202,6 @@ def add_follow(body: FollowRequest, token_info: dict = Depends(_verify_token)):
 
 @app.delete("/follows/{follow_id}")
 def delete_follow(follow_id: int, token_info: dict = Depends(_verify_token)):
-    if not memory.remove_follow(_user_key(token_info), follow_id):
+    if not memory.remove_follow(chat_service.user_key(token_info), follow_id):
         raise HTTPException(status_code=404, detail="follow_not_found")
     return {"status": "deleted", "follow_id": follow_id}

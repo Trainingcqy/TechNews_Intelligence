@@ -8,20 +8,18 @@ import logging
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date
-from typing import TYPE_CHECKING, Callable
+from typing import Callable
 
 from agent import memory
-from agent.config import user_zone
+from agent.config import local_day
 from agent.evidence import counted
 from agent.memory import Follow
 from agent.retrieval.search import SearchResult, search_stories
 from agent.trace import trace_span, warn
 from common.urls import url_key
 
-from .search import render_hit, search_trace_output
-
-if TYPE_CHECKING:
-    from .registry import CheckFollowsArgs, PreparedCall, ToolOutcome
+from .search import register_hit, render_hit, search_trace_output
+from .types import CheckFollowsArgs, PreparedCall, ToolOutcome
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +45,7 @@ def run_check_follows(prepared: PreparedCall, *, registry, state) -> FollowsResu
     follows = memory.list_follows(state.user_key, memory.MAX_FOLLOWS) if state.user_key else []
     if not follows:
         return FollowsResult([], {})
-    told = _told(state.history_reader)
+    told = _load_told_dates(state.history_reader)
     # All follows at once: the searches wait on Jina and the database, not on this process.
     with ThreadPoolExecutor(len(follows)) as pool:
         # Each search runs in a copy of this context, so its spans land under the check_follows span.
@@ -55,7 +53,7 @@ def run_check_follows(prepared: PreparedCall, *, registry, state) -> FollowsResu
         return FollowsResult([future.result() for future in futures], told)
 
 
-def _told(reader: Callable[[], list[dict]] | None) -> dict[str, date]:
+def _load_told_dates(reader: Callable[[], list[dict]] | None) -> dict[str, date]:
     if reader is None:
         return {}
     try:
@@ -97,40 +95,43 @@ def follows_trace_output(result: FollowsResult) -> dict:
 
 
 def commit_check_follows(args: CheckFollowsArgs, result: FollowsResult, *, registry) -> ToolOutcome:
-    # registry.py imports this module, so the import is deferred to call time.
-    from .registry import ToolOutcome
-
     if not result.checks:
         return ToolOutcome(index=0, call_id="", name="check_follows", ok=True,
                            gather_text="check_follows: the user has no follows.")
-    registry.told.update(result.told)
+    registry.told_on_by_key.update(result.told)
     lines = [f"check_follows results: {counted(len(result.checks), 'follow', 'follows')}"]
     for check in result.checks:
-        name, scope = check.follow.query, _scope(check)
-        head = f'Follow "{name}", {scope}'
-        if check.error is not None:
-            lines.append(f"{head}: search failed: {check.error}.")
-            continue
-        if not check.result.hits:
-            lines.append(f"{head}: no new reports.")
-            registry.follows_without_news.append(f"{name} ({scope})")
-            continue
-        lines.append(f"{head}, by importance: {counted(len(check.result.hits), 'story', 'stories')}")
-        for hit in check.result.hits:
-            lead = registry.add_article(hit.lead, "summary", hit.stats)
-            found_by = registry.follows.setdefault(lead.eid, [])
-            if f"{name}, {scope}" not in found_by:
-                found_by.append(f"{name}, {scope}")
-            related = [registry.add_article(article, "listed") for article in hit.related]
-            lines.extend(render_hit(hit, lead.eid, [e.eid for e in related], registry.told.get(url_key(hit.lead.url))))
+        lines.extend(_commit_check(check, registry))
     text = "\n".join(lines)
     ok = any(check.error is None for check in result.checks)
     return ToolOutcome(index=0, call_id="", name="check_follows", ok=ok, gather_text=text,
                        error=None if ok else text)
 
 
-def _scope(check: FollowCheck) -> str:
+def _commit_check(check: FollowCheck, registry) -> list[str]:
+    """The lines of one follow. Each story lead it found is registered with the follow and window that found it."""
+    name = check.follow.query
+    scope = _render_scope(check)
+    head = f'Follow "{name}", {scope}'
+    if check.error is not None:
+        return [f"{head}: search failed: {check.error}."]
+    hits = check.result.hits
+    if not hits:
+        registry.follows_without_news.append(f"{name} ({scope})")
+        return [f"{head}: no new reports."]
+    follow_label = f"{name}, {scope}"
+    lines = [f"{head}, by importance: {counted(len(hits), 'story', 'stories')}"]
+    for hit in hits:
+        lead_eid, related_eids = register_hit(hit, registry)
+        found_by = registry.follows_by_eid.setdefault(lead_eid, [])
+        if follow_label not in found_by:
+            found_by.append(follow_label)
+        lines.extend(render_hit(hit, lead_eid, related_eids, registry.told_on_by_key.get(url_key(hit.lead.url))))
+    return lines
+
+
+def _render_scope(check: FollowCheck) -> str:
     checked = check.follow.last_checked_at
     if checked is None:
         return f"last {counted(check.days, 'day', 'days')}"
-    return f"since {checked.astimezone(user_zone()):%Y-%m-%d}"
+    return f"since {local_day(checked)}"

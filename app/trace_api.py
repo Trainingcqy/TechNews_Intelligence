@@ -15,7 +15,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
 
-from common.db import close_db_pool, db_cursor, init_db_pool
+from common.db import close_db_pool, fetch_dicts, init_db_pool
 from common.script_env import load_env
 
 load_env()
@@ -72,16 +72,8 @@ def _verify_trace_token(credentials: HTTPAuthorizationCredentials | None = Depen
         )
 
 
-def _fetch_all(sql: str, params: tuple[Any, ...]) -> list[dict[str, Any]]:
-    with db_cursor() as (_, cur):
-        cur.execute(sql, params)
-        columns = [item[0] for item in cur.description or []]
-        rows = cur.fetchall()
-    return [dict(zip(columns, row)) for row in rows]
-
-
 def _fetch_one(sql: str, params: tuple[Any, ...]) -> dict[str, Any] | None:
-    rows = _fetch_all(sql, params)
+    rows = fetch_dicts(sql, params)
     return rows[0] if rows else None
 
 
@@ -142,8 +134,8 @@ def list_runs(
             params.append(parsed)
 
     where = f"WHERE {' AND '.join(filters)}" if filters else ""
-    total = _fetch_one(f"SELECT COUNT(*) AS total FROM public.agent_runs {where}", tuple(params))
-    rows = _fetch_all(
+    total_row = _fetch_one(f"SELECT COUNT(*) AS total FROM public.agent_runs {where}", tuple(params))
+    rows = fetch_dicts(
         f"""
         SELECT request_id, thread_id, channel, user_message, status, started_at, latency_ms,
                (token_usage->>'total_tokens')::int AS total_tokens, warnings, error_code
@@ -154,7 +146,7 @@ def list_runs(
         """,
         (*params, limit, offset),
     )
-    return {"items": _json_safe(rows), "total": int((total or {}).get("total") or 0), "limit": limit,
+    return {"items": _json_safe(rows), "total": int((total_row or {}).get("total") or 0), "limit": limit,
             "offset": offset}
 
 
@@ -163,7 +155,7 @@ def get_run(request_id: str, _: None = Depends(_verify_trace_token)) -> dict[str
     run = _fetch_one(f"SELECT {_RUN_COLUMNS} FROM public.agent_runs WHERE request_id = %s", (request_id,))
     if not run:
         raise HTTPException(status_code=404, detail="trace_run_not_found")
-    spans = _fetch_all(
+    spans = fetch_dicts(
         f"SELECT {_SPAN_COLUMNS} FROM public.agent_trace_spans WHERE request_id = %s "
         "ORDER BY started_at_ms, span_id",
         (request_id,),
@@ -171,7 +163,7 @@ def get_run(request_id: str, _: None = Depends(_verify_trace_token)) -> dict[str
     return _json_safe({
         "run": run,
         "spans": spans,
-        "articles": _articles(_referenced_article_ids(run, spans)),
+        "articles": _fetch_articles(_referenced_article_ids(run, spans)),
     })
 
 
@@ -189,27 +181,28 @@ def get_model_io(request_id: str, span_id: str, _: None = Depends(_verify_trace_
 
 def _referenced_article_ids(run: dict[str, Any], spans: list[dict[str, Any]]) -> set[int]:
     """Article ids that the request record and its spans refer to."""
-    article_ids: set[int] = set()
-
-    def note(item: dict[str, Any]) -> None:
-        if item.get("article_id") is not None:
-            article_ids.add(item["article_id"])
-
-    for row in (run.get("output") or {}).get("evidence") or []:
-        note(row)
+    article_ids = _article_ids_in(_output_entries(run, "evidence"))
     for span in spans:
-        output = span.get("output") or {}
-        for story in output.get("stories") or []:
+        for story in _output_entries(span, "stories"):
             article_ids.update([story["lead"], *story["related"]])
-        for item in [*(output.get("items") or []), *(output.get("candidates") or []), *(output.get("ranked") or [])]:
-            note(item)
+        rows = [*_output_entries(span, "items"), *_output_entries(span, "candidates"), *_output_entries(span, "ranked")]
+        article_ids |= _article_ids_in(rows)
     return article_ids
 
 
-def _articles(article_ids: set[int]) -> dict[int, dict[str, Any]]:
+def _output_entries(record: dict[str, Any], key: str) -> list[Any]:
+    """The list under key in a run's or span's output; empty when the output or the key is missing."""
+    return (record.get("output") or {}).get(key) or []
+
+
+def _article_ids_in(rows: list[dict[str, Any]]) -> set[int]:
+    return {row["article_id"] for row in rows if row.get("article_id") is not None}
+
+
+def _fetch_articles(article_ids: set[int]) -> dict[int, dict[str, Any]]:
     if not article_ids:
         return {}
-    rows = _fetch_all(
+    rows = fetch_dicts(
         """
         SELECT a.article_id, a.title, COALESCE(a.title_zh, '') AS title_zh, p.name AS publisher, a.url, a.event_at
         FROM news.article a

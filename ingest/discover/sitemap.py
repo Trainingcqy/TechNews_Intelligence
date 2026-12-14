@@ -33,10 +33,7 @@ def parse_sitemap(
         if url_pattern not in path:
             continue
         lastmod = parse_datetime(node.findtext(f"{_NS}lastmod"), now=now)
-        if lastmod is None:
-            if require_lastmod:
-                continue
-        elif lastmod < cutoff:
+        if not _is_within_lookback(lastmod, cutoff, require_lastmod=require_lastmod):
             continue
         candidates.append(
             Candidate(
@@ -45,3 +42,9 @@ def parse_sitemap(
             )
         )
     return candidates
+
+
+def _is_within_lookback(lastmod: datetime | None, cutoff: datetime, *, require_lastmod: bool) -> bool:
+    if lastmod is None:
+        return not require_lastmod
+    return lastmod >= cutoff

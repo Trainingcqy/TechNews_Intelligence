@@ -20,7 +20,9 @@ LEXICAL_WEIGHT = 1.0
 SEMANTIC_WEIGHT = 1.0
 EXACT_WEIGHT = 0.7
 
-# The pool handed to the reranker is CANDIDATE_MULTIPLIER times the result limit, CANDIDATE_MAX articles at most.
+# With reranking on, the pool handed to the reranker is CANDIDATE_MULTIPLIER times the result limit, CANDIDATE_MAX
+# articles at most. To fill a pool, the semantic channel fetches CANDIDATE_MULTIPLIER times its size and the lexical
+# and exact channels 4 times, each capped at CANDIDATE_MAX but never below the pool size.
 CANDIDATE_MULTIPLIER = 6
 CANDIDATE_MAX = 72
 # A candidate that only the semantic channel found is dropped below this similarity.
@@ -40,7 +42,7 @@ _TRGM_HIT = """(similarity(LOWER(COALESCE(a.title, '')), LOWER(q.raw_query)) >= 
                      OR similarity(LOWER(COALESCE(a.title_zh, '')), LOWER(q.raw_query)) >= %(trgm_threshold)s)"""
 
 
-def _clamp_int(value: int, minimum: int, maximum: int) -> int:
+def clamp_int(value: int, minimum: int, maximum: int) -> int:
     try:
         n = int(value)
     except Exception:
@@ -55,7 +57,7 @@ def _vector_literal(query_vec: list[float] | None) -> str | None:
 
 
 def _channel_limits(limit: int) -> tuple[int, int, int]:
-    pool_limit = _clamp_int(limit, 1, 500)
+    pool_limit = clamp_int(limit, 1, 500)
     channel_limit = max(pool_limit, min(pool_limit * 4, CANDIDATE_MAX))
     semantic_limit = max(pool_limit, min(pool_limit * CANDIDATE_MULTIPLIER, CANDIDATE_MAX))
     return pool_limit, channel_limit, semantic_limit
@@ -74,12 +76,12 @@ def fetch_hybrid_rows(
     publisher_kind: str | None = None,
     seen_after: datetime | None = None,
     exclude_url_keys: Collection[str] = (),
-    any_term: bool = False,
+    matches_any_term: bool = False,
 ) -> list[tuple]:
     """Execute the hybrid RRF SQL; each row is ARTICLE_COLUMNS followed by the five score columns.
 
-    The lexical channel matches articles containing every word of the query; with any_term, articles containing any
-    word, ranked first by how many of the words they contain."""
+    The lexical channel matches articles containing every word of the query; with matches_any_term, articles
+    containing any word, ranked first by how many of the words they contain."""
     query_clean = (query or "").strip()
     if not query_clean:
         return []
@@ -89,7 +91,7 @@ def fetch_hybrid_rows(
     query_vec_literal = _vector_literal(query_vec)
     has_vector = bool(query_vec_literal)
 
-    if any_term:
+    if matches_any_term:
         # The simple configuration keeps stop words, so a word is dropped when the english one finds no lexeme in it.
         # A negated word such as -openai is dropped too: on its own it would match every article without that word.
         terms_cte = """terms AS (

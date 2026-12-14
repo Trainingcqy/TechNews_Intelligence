@@ -7,6 +7,10 @@ export class TraceApiError extends Error {
   }
 }
 
+export function errorMessage(error) {
+  return String(error?.detail || error?.message || error);
+}
+
 export function createTraceClient(token) {
   async function request(path) {
     const response = await fetch(path, {

@@ -33,12 +33,12 @@ class IngestConfig:
     def from_env(cls, environ: Mapping[str, str] | None = None) -> IngestConfig:
         env = os.environ if environ is None else environ
         overrides: dict[str, object] = {}
-        for f in fields(cls):
-            raw = env.get(f"INGEST_{f.name.upper()}", "").strip()
+        for field in fields(cls):
+            raw = env.get(f"INGEST_{field.name.upper()}", "").strip()
             if not raw:
                 continue
-            if f.name == "backoff_minutes":
-                overrides[f.name] = tuple(int(part) for part in raw.split(","))
+            if field.name == "backoff_minutes":
+                overrides[field.name] = tuple(int(part) for part in raw.split(","))
             else:
-                overrides[f.name] = int(raw)
+                overrides[field.name] = int(raw)
         return cls(**overrides)

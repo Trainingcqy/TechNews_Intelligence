@@ -29,8 +29,6 @@ ARTICLE_JOINS = """
         JOIN news.publisher p ON p.publisher_id = a.publisher_id
         JOIN news.story_member m ON m.article_id = a.article_id"""
 
-RELATED_LIMIT = 6
-
 
 def article_from_row(row: tuple) -> Article:
     (article_id, url, title, title_zh, summary, topics, kind, publisher, publisher_kind,
@@ -66,11 +64,11 @@ def fetch_story_members(cur, story_ids: list[int]) -> dict[int, list[Article]]:
         """,
         {"story_ids": list(story_ids)},
     )
-    members: dict[int, list[Article]] = {}
+    members_by_story: dict[int, list[Article]] = {}
     for row in cur.fetchall():
         article = article_from_row(row)
-        members.setdefault(article.story_id, []).append(article)
-    return members
+        members_by_story.setdefault(article.story_id, []).append(article)
+    return members_by_story
 
 
 def fetch_articles_by_url_keys(cur, url_keys: list[str]) -> list[Article]:
@@ -111,10 +109,11 @@ def pick_lead(members: list[Article]) -> Article:
     return min(members, key=lambda m: (m.publisher_kind != "official", m.body_level != "full", m.published_at))
 
 
-def browse_stories(cur, *, start_at: datetime, end_at: datetime, topic: str | None,
-                   kinds: tuple[str, ...] | None, publisher_kind: str | None,
-                   sort: str, limit: int, about: str | None = None, min_publishers: int = 1,
-                   seen_after: datetime | None = None, exclude_url_keys: Collection[str] = ()) -> dict[int, list[int]]:
+def fetch_browsed_stories(cur, *, start_at: datetime, end_at: datetime, topic: str | None,
+                          kinds: tuple[str, ...] | None, publisher_kind: str | None,
+                          sort: str, limit: int, about: str | None = None, min_publishers: int = 1,
+                          seen_after: datetime | None = None,
+                          exclude_url_keys: Collection[str] = ()) -> dict[int, list[int]]:
     """Map each story with members passing every condition, in ranking order, to the ids of those members. With
     about, a member must name it in the title or come from the official publisher of that name."""
     pattern = exact_pattern(about) if about else None

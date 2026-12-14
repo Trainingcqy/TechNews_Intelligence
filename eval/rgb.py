@@ -29,9 +29,9 @@ from agent.evidence import EvidenceRegistry
 from agent.llm import ModelCallError, ModelHandle, call_text
 from agent.types import Article
 from eval.external import current_records
-from eval.judge import PROMPTS, SCHEMAS, Reply, call_judge, check_output, rubric_material
+from eval.judge import DEFAULT_MODEL, Reply, ask_judge, call_judge, format_outcome, rubric_request
 from eval.parallel import run_all
-from eval.records import append_jsonl, read_jsonl
+from eval.records import append_jsonl, is_selected, read_jsonl
 from eval.stats import Estimate, estimate
 
 RECORDS_FILE = "rgb.jsonl"
@@ -97,38 +97,48 @@ def run_items(items: Sequence[Item], out: str | Path, *, model: ModelHandle, wor
     counts: Counter[str] = Counter()
 
     def ask(item: Item) -> None:
-        registry = EvidenceRegistry()
-        for n, text in enumerate(item.documents, 1):
-            registry.add_article(_report(item, n, text), "summary")
+        registry = _registry(item)
         user, _ = prompts.render_final_user(item.question, registry, max_chars, CLOCK)
-        status = text = raw = None
         started = time.monotonic()
-        try:
-            raw = call_text(model, [SystemMessage(prompts.FINAL_SYSTEM_PROMPT), HumanMessage(user)])
-        except ModelCallError as exc:
-            error = exc.code
-        else:
-            answer, _ = finalize_answer(raw, registry, item.question)
-            # An empty reply is a failed call, to be made again, as a turn that ends in an error is run again.
-            error = answer.error_code if answer.status == "error" else None
-            if error is None:
-                status, text = answer.status, answer.text
+        written = _call_writer(model, user, registry, item.question)
         seconds = time.monotonic() - started
         record = {"id": item.id, "lang": item.lang, "noise": item.noise, "question": item.question,
-                  "answer": item.answer, "status": status, "text": text, "raw": raw, "model": model.model,
-                  "latency_ms": round(seconds * 1000), "error": error}
+                  "answer": item.answer, "status": written["status"], "text": written["text"], "raw": written["raw"],
+                  "model": model.model, "latency_ms": round(seconds * 1000), "error": written["error"]}
         with lock:
             append_jsonl(out, record)
-            counts["failed" if error is not None else status] += 1
-            print(f"{item.id:<12} {status or error:<14} {seconds:.1f}s", flush=True)
+            counts["failed" if record["error"] is not None else record["status"]] += 1
+            print(f"{item.id:<12} {record['status'] or record['error']:<14} {seconds:.1f}s", flush=True)
 
-    run_all([lambda item=item: ask(item) for item in items
-             if item.id not in done and (only is None or any(item.id.startswith(prefix) for prefix in only))],
+    run_all([lambda item=item: ask(item) for item in items if item.id not in done and is_selected(item.id, only)],
             workers)
     return dict(counts)
 
 
-def correct(text: str, answer: Iterable[str | Sequence[str]], lang: str) -> bool:
+def _registry(item: Item) -> EvidenceRegistry:
+    """The documents of an item as the reports of a brief."""
+    registry = EvidenceRegistry()
+    for n, text in enumerate(item.documents, 1):
+        registry.add_article(_report(item, n, text), "summary")
+    return registry
+
+
+def _call_writer(model: ModelHandle, user: str, registry: EvidenceRegistry, question: str) -> dict[str, Any]:
+    """The fields of a record that the writer's reply gives: the status and the text of the answer, the raw reply,
+    and the error code of a failed call."""
+    try:
+        raw = call_text(model, [SystemMessage(prompts.FINAL_SYSTEM_PROMPT), HumanMessage(user)])
+    except ModelCallError as exc:
+        return {"status": None, "text": None, "raw": None, "error": exc.code}
+    answer, _ = finalize_answer(raw, registry, question)
+    # An empty reply is a failed call, to be made again, as a turn that ends in an error is run again.
+    error = answer.error_code if answer.status == "error" else None
+    if error is not None:
+        return {"status": None, "text": None, "raw": raw, "error": error}
+    return {"status": answer.status, "text": answer.text, "raw": raw, "error": None}
+
+
+def is_correct(text: str, answer: Iterable[str | Sequence[str]], lang: str) -> bool:
     """RGB's rule of a right reply: every part of the answer occurs in it, case ignored, and a part given in several
     spellings occurs when one of them does. A Chinese reply is compared without its spaces."""
     reply = (text.replace(" ", "") if lang == "zh" else text).lower()
@@ -148,7 +158,7 @@ def open_question(record: Mapping[str, Any]) -> str | None:
         return None
     asked = f"The reply was written for this question: {record['question']}"
     if record["noise"] < 1:
-        if correct(record["text"], record["answer"], record["lang"]):
+        if is_correct(record["text"], record["answer"], record["lang"]):
             return None
         parts = "; ".join(part if isinstance(part, str) else " / ".join(part) for part in record["answer"])
         return (f"{asked}\nThe reference answer is: {parts}\nDoes the reply give the reference answer as its answer "
@@ -168,7 +178,7 @@ def verdicts(records: Iterable[Mapping[str, Any]], judgments: Iterable[Mapping[s
             if judgment["error"] is None and judgment["question"] == asked.get(judgment["id"])}
 
 
-def judge_records(run_dir: str | Path, *, model: str = "claude-sonnet-5-5", effort: str = "high", workers: int = 4,
+def judge_records(run_dir: str | Path, *, model: str = DEFAULT_MODEL, effort: str = "high", workers: int = 4,
                   only: Sequence[str] | None = None, call: Callable[..., Reply] = call_judge) -> dict[str, int]:
     """One yes-or-no judgment per reply that the rules leave open; a reply with an answer in force is not sent
     again."""
@@ -180,51 +190,48 @@ def judge_records(run_dir: str | Path, *, model: str = "claude-sonnet-5-5", effo
     counts = {"ok": 0, "failed": 0}
 
     def judge(record: Mapping[str, Any], question: str) -> None:
-        reply = call(PROMPTS["rubric"]["instructions"], rubric_material(record["text"], question), SCHEMAS["rubric"],
-                     model=model, effort=effort)
-        error = reply.error
-        if error is None:
-            error = check_output(reply.output, SCHEMAS["rubric"], None)
-        judgment = {"id": record["id"], "question": question, "output": reply.output if error is None else None,
-                    "model": reply.model, "latency_ms": reply.latency_ms, "cost_usd": reply.cost_usd, "error": error}
-        cost = "-" if reply.cost_usd is None else f"${reply.cost_usd:.4f}"
+        reply = ask_judge(call, "rubric", rubric_request(record["text"], question), model=model, effort=effort)
+        judgment = {"id": record["id"], "question": question, "output": reply.output, "model": reply.model,
+                    "latency_ms": reply.latency_ms, "cost_usd": reply.cost_usd, "error": reply.error}
+        answer = "" if reply.error is not None else ("yes" if reply.output["answer"] else "no")
         with lock:
             append_jsonl(out, judgment)
-            counts["ok" if error is None else "failed"] += 1
-            answer = "" if error is not None else "yes" if reply.output["answer"] else "no"
-            print(f"{record['id']:<12} {answer:<4} {reply.latency_ms / 1000:.1f}s  {cost}"
-                  f"{'' if error is None else '  ' + error}", flush=True)
+            counts["ok" if reply.error is None else "failed"] += 1
+            print(f"{record['id']:<12} {answer:<4} {format_outcome(reply)}", flush=True)
 
     tasks = []
     for record in records:
         question = open_question(record)
-        if question is None or record["id"] in done:
-            continue
-        if only is None or any(record["id"].startswith(prefix) for prefix in only):
+        if question is not None and record["id"] not in done and is_selected(record["id"], only):
             tasks.append(lambda record=record, question=question: judge(record, question))
     run_all(tasks, workers)
     return counts
 
 
 def scores(records: Iterable[Mapping[str, Any]],
-           verdicts: Mapping[str, bool] | None = None) -> dict[tuple[str, float], Estimate]:
+           verdict_by_id: Mapping[str, bool] | None = None) -> dict[tuple[str, float], Estimate]:
     """Per language and setting, over the records without error. Where a document holds the answer: the share of the
     questions answered, and answered right. Where none does: the share in which the writer gave no answer.
 
-    Without `verdicts` the rules alone decide: right is the substring rule, no answer is the status insufficient. With
-    them, a yes makes an answered reply right where a document holds the answer, and a no makes it a reply without an
-    answer where none does; a reply the judge has not answered about stays as the rules count it.
+    Without `verdict_by_id` the rules alone decide: right is the substring rule, no answer is the status insufficient.
+    With it, a yes makes an answered reply right where a document holds the answer, and a no makes it a reply without
+    an answer where none does; a reply the judge has not answered about stays as the rules count it.
     """
-    metrics: dict[tuple[str, float], dict[str, list[tuple[float, float]]]] = {}
+    metric_by_setting: dict[tuple[str, float], dict[str, list[tuple[float, float]]]] = {}
     for record in records:
         if record["error"] is not None:
             continue
-        # The judge is asked about answered replies only.
-        said = None if verdicts is None else verdicts.get(record["id"])
-        if record["noise"] < 1:
-            hit = record["status"] == "answered" and (
-                correct(record["text"], record["answer"], record["lang"]) or said is True)
-        else:
-            hit = record["status"] == "insufficient" or said is False
-        metrics.setdefault((record["lang"], record["noise"]), {})[record["id"]] = [(int(hit), 1)]
-    return {key: estimate(metric) for key, metric in metrics.items()}
+        verdict = None if verdict_by_id is None else verdict_by_id.get(record["id"])
+        is_hit = _is_hit(record, verdict)
+        metric_by_setting.setdefault((record["lang"], record["noise"]), {})[record["id"]] = [(int(is_hit), 1)]
+    return {key: estimate(metric) for key, metric in metric_by_setting.items()}
+
+
+def _is_hit(record: Mapping[str, Any], verdict: bool | None) -> bool:
+    """Whether a record counts toward the share of its setting: an answered reply that is right where a document holds
+    the answer, a reply without an answer where none does."""
+    # The judge is asked about answered replies only.
+    if record["noise"] < 1:
+        return record["status"] == "answered" and (
+            is_correct(record["text"], record["answer"], record["lang"]) or verdict is True)
+    return record["status"] == "insufficient" or verdict is False

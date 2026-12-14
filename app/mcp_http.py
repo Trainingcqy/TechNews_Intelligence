@@ -24,6 +24,7 @@ from starlette.responses import JSONResponse
 from starlette.types import Receive, Scope, Send
 
 from agent.mcp import build_newsdb_server
+from agent.mcp.server import TOKEN_ID_STATE_KEY
 from app import access_token_service, security
 
 MCP_RATE_LIMIT = int(os.getenv("MCP_RATE_LIMIT", "30"))
@@ -44,8 +45,8 @@ class RequestCounter:
         self._clock = clock
         self._lock = Lock()
         self._day: date | None = None
-        self._recent: dict[int, list[float]] = {}
-        self._daily: dict[int, int] = {}
+        self._recent_times_by_token: dict[int, list[float]] = {}
+        self._daily_count_by_token: dict[int, int] = {}
         self._total = 0
 
     def admit(self, token_id: int) -> tuple[str, int] | None:
@@ -55,22 +56,24 @@ class RequestCounter:
         with self._lock:
             if day != self._day:
                 self._day = day
-                self._daily.clear()
+                self._daily_count_by_token.clear()
                 self._total = 0
-                self._recent = {key: times for key, times in self._recent.items() if now - times[-1] < RATE_WINDOW}
+                self._recent_times_by_token = {
+                    key: times for key, times in self._recent_times_by_token.items() if now - times[-1] < RATE_WINDOW
+                }
             # The daily limits come first: once one is reached, waiting out the minute window does not help.
             tomorrow = datetime.combine(day + timedelta(days=1), day_start(), DAY_ZONE)
             until_tomorrow = _seconds(tomorrow.timestamp() - now)
-            if self._daily.get(token_id, 0) >= MCP_DAILY_LIMIT:
+            if self._daily_count_by_token.get(token_id, 0) >= MCP_DAILY_LIMIT:
                 return f"Daily limit of {MCP_DAILY_LIMIT} requests for this token reached.", until_tomorrow
             if self._total >= MCP_DAILY_LIMIT_TOTAL:
                 return f"Daily limit of {MCP_DAILY_LIMIT_TOTAL} requests across all tokens reached.", until_tomorrow
-            recent = [t for t in self._recent.get(token_id, []) if now - t < RATE_WINDOW]
-            if len(recent) >= MCP_RATE_LIMIT:
+            recent_times = [t for t in self._recent_times_by_token.get(token_id, []) if now - t < RATE_WINDOW]
+            if len(recent_times) >= MCP_RATE_LIMIT:
                 return (f"Limit of {MCP_RATE_LIMIT} requests per minute for this token reached.",
-                        _seconds(recent[0] + RATE_WINDOW - now))
-            self._recent[token_id] = [*recent, now]
-            self._daily[token_id] = self._daily.get(token_id, 0) + 1
+                        _seconds(recent_times[0] + RATE_WINDOW - now))
+            self._recent_times_by_token[token_id] = [*recent_times, now]
+            self._daily_count_by_token[token_id] = self._daily_count_by_token.get(token_id, 0) + 1
             self._total += 1
             return None
 
@@ -130,7 +133,7 @@ class McpEndpoint:
             response = JSONResponse({"detail": detail}, status_code=429, headers={"Retry-After": str(retry_after)})
             await response(scope, receive, send)
             return
-        scope.setdefault("state", {})["mcp_token_id"] = token_id
+        scope.setdefault("state", {})[TOKEN_ID_STATE_KEY] = token_id
         await self._session_manager.handle_request(scope, receive, send)
 
 

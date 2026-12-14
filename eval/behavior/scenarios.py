@@ -256,12 +256,12 @@ GROUP_D = [
 GROUP_E = [
     Case("E1", "E", (
         Ask("今天发生了什么", checks=(
-            *ANSWERED, called("browse_news"), arg("browse_news", "topic", absent=True), sources_within(0, 0),
+            *ANSWERED, called("browse_news"), arg("browse_news", "topic", is_absent=True), sources_within(0, 0),
         )),
     ), requires=(window(0, 0, at_least=5),)),
     Case("E2", "E", (
         Ask("昨天有什么新闻", checks=(
-            *ANSWERED, called("browse_news"), arg("browse_news", "topic", absent=True), sources_within(-1, -1),
+            *ANSWERED, called("browse_news"), arg("browse_news", "topic", is_absent=True), sources_within(-1, -1),
         )),
     ), requires=(window(-1, -1, at_least=5),)),
     Case("E3", "E", (Ask("上周末有什么新闻", checks=(*ANSWERED, called("browse_news"), LAST_WEEKEND)),)),
@@ -421,7 +421,7 @@ GROUP_I = [
         Ask("华为被定罪是怎么回事", checks=ANSWERED, conv="yesterday", clock=timedelta(days=-1)),
         Ask("上次说的华为被定罪那件事，后来怎么样了", conv="today", checks=(
             *ANSWERED, called_in_order("read_history", "search_news"),
-            arg("search_news", "start_date", present=True, quantifier="some"),
+            arg("search_news", "start_date", is_present=True, quantifier="some"),
         )),
     ), requires=(stories("Huawei", days=14, at_least=2),)),
     Case("I6", "I", (

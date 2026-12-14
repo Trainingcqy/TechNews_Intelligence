@@ -22,8 +22,9 @@ from agent.tools.follows import (
     follows_trace_output,
     run_check_follows,
 )
-from agent.tools.registry import CheckFollowsArgs, PreparedCall, TurnState, commit_call, prepare_call, run_call
+from agent.tools.registry import TurnState, commit_call, prepare_call, run_call
 from agent.tools.search import search_trace_output
+from agent.tools.types import CheckFollowsArgs, PreparedCall
 from agent.trace import request_trace, trace_span
 from agent.types import Article, StoryHit, StoryStats
 
@@ -38,7 +39,7 @@ OTHER_HIT = StoryHit(lead=OTHER, stats=StoryStats(6, 1, 1, ("media",), PUBLISHED
                      match_score=None)
 # 17:00 UTC is the next day in Beijing, the default zone.
 CHECKED = datetime(2026, 11, 24, 17, 0, tzinfo=timezone.utc)
-NOTHING = SearchResult(hits=[], weak_match=False)
+NOTHING = SearchResult(hits=[], is_weak_match=False)
 CALL = PreparedCall(0, "c1", "check_follows", CheckFollowsArgs())
 
 
@@ -87,7 +88,7 @@ def test_each_follow_is_searched_with_its_search_query_since_its_last_check_with
                                     _follow("OpenAI"), _follow("Anthropic", None, "")])
     messages = [*_answer(20, "https://www.a.com/1/"), *_answer(25, "https://b.com/2")]
 
-    result, tool = _run(TurnState(user_urls=set(), user_key="email:u", history_reader=lambda: messages))
+    result, tool = _run(TurnState(user_url_keys=set(), user_key="email:u", history_reader=lambda: messages))
 
     assert lookups == [("email:u", 20)]
     common = {"start_date": None, "end_date": None, "topic": None, "kinds": None, "publisher_kind": None,
@@ -107,7 +108,7 @@ def test_each_follow_is_searched_with_its_search_query_since_its_last_check_with
 
 def test_each_search_runs_in_its_own_search_span_under_the_tool_span(monkeypatch):
     monkeypatch.setattr(trace_store, "insert_running", lambda trace: None)
-    found = SearchResult(hits=[HIT], weak_match=False, browsed={5: [30]})
+    found = SearchResult(hits=[HIT], is_weak_match=False, browsed={5: [30]})
 
     def search_stories(**kwargs):
         with trace_span("retrieval", input={"query": kwargs["query"]}):
@@ -121,7 +122,7 @@ def test_each_search_runs_in_its_own_search_span_under_the_tool_span(monkeypatch
 
     with request_trace(question="q", channel="web") as trace:
         with trace_span("tool", "check_follows") as tool:
-            result = run_check_follows(CALL, registry=None, state=TurnState(user_urls=set(), user_key="email:u"))
+            result = run_check_follows(CALL, registry=None, state=TurnState(user_url_keys=set(), user_key="email:u"))
 
     searches = [span for span in trace.spans if span.kind == "search"]
     retrievals = {span.input["query"]: span for span in trace.spans if span.kind == "retrieval"}
@@ -140,7 +141,7 @@ def test_each_search_runs_in_its_own_search_span_under_the_tool_span(monkeypatch
 def test_without_a_reader_nothing_is_left_out(monkeypatch, searched):
     _lookup(monkeypatch, [_follow("OpenAI")])
 
-    result, tool = _run(TurnState(user_urls=set(), user_key="email:u"))
+    result, tool = _run(TurnState(user_url_keys=set(), user_key="email:u"))
 
     assert searched["OpenAI"]["exclude_url_keys"] == set()
     assert (result.told, tool.warnings) == ({}, [])
@@ -152,7 +153,7 @@ def test_a_failing_reader_leaves_nothing_out_and_warns(monkeypatch, searched):
 
     _lookup(monkeypatch, [_follow("OpenAI")])
 
-    result, tool = _run(TurnState(user_urls=set(), user_key="email:u", history_reader=broken))
+    result, tool = _run(TurnState(user_url_keys=set(), user_key="email:u", history_reader=broken))
 
     assert searched["OpenAI"]["exclude_url_keys"] == set()
     assert result.told == {}
@@ -165,9 +166,9 @@ def test_without_a_user_key_or_follows_nothing_is_read_or_searched(monkeypatch, 
         pytest.fail("the past answers are read without follows")
 
     monkeypatch.setattr(follows.memory, "list_follows", lambda *_a: pytest.fail("follows read without a user key"))
-    assert _run(TurnState(user_urls=set(), history_reader=reader))[0] == FollowsResult([], {})
+    assert _run(TurnState(user_url_keys=set(), history_reader=reader))[0] == FollowsResult([], {})
     _lookup(monkeypatch, [])
-    assert _run(TurnState(user_urls=set(), user_key="email:u", history_reader=reader))[0] == FollowsResult([], {})
+    assert _run(TurnState(user_url_keys=set(), user_key="email:u", history_reader=reader))[0] == FollowsResult([], {})
     assert searched == {}
 
 
@@ -177,18 +178,18 @@ def test_a_failing_follow_lookup_fails_the_call(monkeypatch):
 
     monkeypatch.setattr(trace_store, "insert_running", lambda trace: None)
     monkeypatch.setattr(follows.memory, "list_follows", broken)
-    state = TurnState(user_urls=set(), user_key="email:u")
+    state = TurnState(user_url_keys=set(), user_key="email:u")
     prepared = prepare_call(0, {"name": "check_follows", "args": {}, "id": "c"}, state=state, config=AgentConfig())
     with request_trace(question="q", channel="web"):
         payload = run_call(prepared, registry=EvidenceRegistry(), state=state)
-    outcome = commit_call(payload, registry=EvidenceRegistry(), state=state, config=AgentConfig())
+    outcome = commit_call(payload, registry=EvidenceRegistry(), state=state)
 
     assert (payload.ok, outcome.ok, outcome.gather_text) == (False, False, "Tool failed: RuntimeError")
 
 
 def test_the_tool_takes_no_arguments():
     def prepared(args):
-        return prepare_call(0, {"name": "check_follows", "args": args, "id": "c"}, state=TurnState(user_urls=set()),
+        return prepare_call(0, {"name": "check_follows", "args": args, "id": "c"}, state=TurnState(user_url_keys=set()),
                             config=AgentConfig())
 
     assert isinstance(prepared({}), PreparedCall)
@@ -205,14 +206,14 @@ def test_every_follow_is_searched_at_once(monkeypatch):
 
     monkeypatch.setattr(follows, "search_stories", search_stories)
     _lookup(monkeypatch, many)
-    result = run_check_follows(CALL, registry=None, state=TurnState(user_urls=set(), user_key="email:u"))
+    result = run_check_follows(CALL, registry=None, state=TurnState(user_url_keys=set(), user_key="email:u"))
 
     assert [check.error for check in result.checks] == [None] * len(many)
 
 
 def test_trace_output_records_each_follow_and_the_reports_left_out():
     result = FollowsResult([FollowCheck(_follow("谷歌", CHECKED, "Google"), "Google", 30,
-                                        SearchResult(hits=[HIT], weak_match=False), None),
+                                        SearchResult(hits=[HIT], is_weak_match=False), None),
                             FollowCheck(_follow("x"), "x", 14, None, "TimeoutError")],
                            {"a.com/1": date(2026, 11, 20), "b.com/2": date(2026, 11, 25)})
 
@@ -226,7 +227,7 @@ def test_trace_output_records_each_follow_and_the_reports_left_out():
     }
 
 
-GOOGLE = FollowCheck(_follow("谷歌的新动态", CHECKED, "Google"), "Google", 30, SearchResult(hits=[HIT], weak_match=False),
+GOOGLE = FollowCheck(_follow("谷歌的新动态", CHECKED, "Google"), "Google", 30, SearchResult(hits=[HIT], is_weak_match=False),
                      None)
 OPENAI = FollowCheck(_follow("OpenAI", datetime(2026, 11, 25, 17, 0, tzinfo=timezone.utc)), "OpenAI", 30, NOTHING,
                      None)
@@ -253,9 +254,9 @@ def test_commit_groups_by_follow_with_the_day_each_starts_from():
         'Follow "具身智能", last 14 days: no new reports.',
         'Follow "Anthropic", since 2026-11-20: search failed: TimeoutError.',
     ]
-    assert registry.told == told
+    assert registry.told_on_by_key == told
     assert [(e.eid, e.level, e.stats) for e in registry.items()] == [("E1", "summary", HIT.stats)]
-    assert registry.follows == {"E1": ["谷歌的新动态, since 2026-11-25"]}
+    assert registry.follows_by_eid == {"E1": ["谷歌的新动态, since 2026-11-25"]}
     assert registry.follows_without_news == ["OpenAI (since 2026-11-26)", "具身智能 (last 14 days)"]
 
 
@@ -279,7 +280,8 @@ def test_commit_without_follows_or_with_every_search_failed():
 
 def test_the_brief_names_the_follow_of_each_lead_and_leads_with_the_follows_without_new_reports():
     registry = EvidenceRegistry()
-    first_seen = FollowCheck(_follow("英伟达"), "NVIDIA", 14, SearchResult(hits=[OTHER_HIT, HIT], weak_match=False), None)
+    first_seen = FollowCheck(_follow("英伟达"), "NVIDIA", 14, SearchResult(hits=[OTHER_HIT, HIT], is_weak_match=False),
+                             None)
     commit_check_follows(CheckFollowsArgs(), FollowsResult([GOOGLE, OPENAI, first_seen, EMBODIED, ANTHROPIC],
                                                            {"example.com/a": date(2026, 11, 20)}), registry=registry)
 
@@ -309,12 +311,12 @@ def test_the_brief_names_the_follow_of_each_lead_and_leads_with_the_follows_with
 
 def test_a_follow_whose_stories_were_all_found_before_is_still_named():
     registry = EvidenceRegistry()
-    same = FollowCheck(_follow("英伟达"), "NVIDIA", 14, SearchResult(hits=[HIT], weak_match=False), None)
+    same = FollowCheck(_follow("英伟达"), "NVIDIA", 14, SearchResult(hits=[HIT], is_weak_match=False), None)
     # Committed twice, each follow is still named once.
     for _ in range(2):
         commit_check_follows(CheckFollowsArgs(), FollowsResult([GOOGLE, same], {}), registry=registry)
 
-    assert registry.follows == {"E1": ["谷歌的新动态, since 2026-11-25", "英伟达, last 14 days"]}
+    assert registry.follows_by_eid == {"E1": ["谷歌的新动态, since 2026-11-25", "英伟达, last 14 days"]}
     brief, _ = render_for_synthesis(registry, 100_000)
     assert "\nFollow: 谷歌的新动态, since 2026-11-25; 英伟达, last 14 days\n" in brief
 

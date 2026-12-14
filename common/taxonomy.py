@@ -66,6 +66,10 @@ KIND_SCOPES: dict[str, str] = {
 EVENT_KINDS = ("news", "release", "research")
 
 
+def format_scopes(scopes: dict[str, str]) -> str:
+    return "\n".join(f"- {key}: {scope}" for key, scope in scopes.items())
+
+
 def validate_topics(topics: list[str]) -> list[str]:
     if not 1 <= len(topics) <= 3:
         raise ValueError(f"topics must contain 1 to 3 keys, got {len(topics)}")

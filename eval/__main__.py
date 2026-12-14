@@ -10,8 +10,11 @@ import argparse
 import json
 import os
 import sys
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
+
+from eval.records import RETRIEVAL_FILE, RUN_FILE
 
 EVAL_DIR = Path(__file__).resolve().parent
 RUNS_DIR = EVAL_DIR / "runs"
@@ -26,7 +29,7 @@ def _run_dir(prefix: str, name: str | None, tag: str | None) -> Path:
     return RUNS_DIR / "-".join(part for part in (prefix, datetime.now().strftime("%Y%m%d-%H%M"), tag) if part)
 
 
-def _existing(name: str) -> Path:
+def _existing_run_dir(name: str) -> Path:
     run_dir = RUNS_DIR / name
     if not run_dir.is_dir():
         raise SystemExit(f"no run named {name} under {RUNS_DIR}")
@@ -38,7 +41,7 @@ def _prefixes(only: str | None) -> list[str] | None:
 
 
 def _suite(run_dir: Path) -> str:
-    return json.loads((run_dir / "run.json").read_text(encoding="utf-8"))["suite"]
+    return json.loads((run_dir / RUN_FILE).read_text(encoding="utf-8"))["suite"]
 
 
 def _loaded(suite: str) -> dict:
@@ -50,7 +53,7 @@ def _loaded(suite: str) -> dict:
     return {"questions": harness.load_benchmark(QUESTIONS_FILE)[1]}
 
 
-def _runnable(cases: list, snapshot) -> list:
+def _load_runnable(cases: list, snapshot) -> list:
     """The cases whose preconditions hold on the snapshot; the others are printed and left out."""
     from common.db import db_cursor
     from eval import checks
@@ -58,7 +61,7 @@ def _runnable(cases: list, snapshot) -> list:
     kept = []
     with db_cursor() as (_, cur):
         for case in cases:
-            unmet = checks.unmet(case, cur, snapshot)
+            unmet = checks.fetch_unmet(case, cur, snapshot)
             if unmet:
                 print(f"{case.id} not run: {'; '.join(unmet)}")
             else:
@@ -71,7 +74,7 @@ def _run(args: argparse.Namespace) -> int:
 
     snap = snapshot.connect(args.db)
     if args.suite == "behavior":
-        cases = _runnable(harness.load_behavior(), snap)
+        cases = _load_runnable(harness.load_behavior(), snap)
     else:
         cases = harness.load_benchmark(QUESTIONS_FILE)[0]
     reps = args.reps or REPS[args.suite]
@@ -93,7 +96,7 @@ def _retrieval(args: argparse.Namespace) -> int:
     run_dir = _run_dir("retrieval", args.name, args.tag)
     harness.write_run_meta(run_dir, suite="retrieval", snapshot=snap, reps=1, workers=1, defect=args.defect)
     with defects.injected(args.defect):
-        counts = retrieval.run_reference_searches(questions, snapshot=snap, out_path=run_dir / "retrieval.jsonl",
+        counts = retrieval.run_reference_searches(questions, snapshot=snap, out_path=run_dir / RETRIEVAL_FILE,
                                                   config=args.config, only=_prefixes(args.only))
     print(f"{run_dir.name} {args.config}: {counts}")
     return 1 if counts["failed"] else 0
@@ -108,7 +111,7 @@ def _validate(args: argparse.Namespace) -> int:
         scenarios = harness.load_behavior()
     except ModuleNotFoundError:
         scenarios = []
-    runnable = _runnable(scenarios, snap)
+    runnable = _load_runnable(scenarios, snap)
     print(f"behavior: {len(runnable)} of {len(scenarios)} scenarios can run")
     if not QUESTIONS_FILE.exists():
         return 0
@@ -117,7 +120,7 @@ def _validate(args: argparse.Namespace) -> int:
 
     questions = harness.load_benchmark(QUESTIONS_FILE)[1]
     with db_cursor() as (_, cur):
-        problems = gold.problems(questions, cur, snap)
+        problems = gold.load_problems(questions, cur, snap)
     for problem in problems:
         print(problem)
     print(f"benchmark: {len(questions)} questions, {len(problems)} problems in the gold")
@@ -135,12 +138,7 @@ def _sheets(args: argparse.Namespace) -> int:
     out = Path(args.out)
     paths = {category: out / f"{category}.md" for category in generated}
     if args.read:
-        for category, path in paths.items():
-            if not path.exists():
-                print(f"{path} is missing")
-                continue
-            for entry, name, before, after in sheets.changes(generated[category], path.read_text(encoding="utf-8")):
-                print(f"{entry}\t{name}\t{before!r} -> {after!r}")
+        _print_sheet_changes(generated, paths)
         return 0
     existing = [str(path) for path in paths.values() if path.exists()]
     if existing:
@@ -153,11 +151,23 @@ def _sheets(args: argparse.Namespace) -> int:
     return 0
 
 
+def _print_sheet_changes(generated: dict[str, str], paths: dict[str, Path]) -> None:
+    """Prints what was filled in or changed in each sheet on disk against the sheet generated now."""
+    from eval import sheets
+
+    for category, path in paths.items():
+        if not path.exists():
+            print(f"{path} is missing")
+            continue
+        for entry, name, before, after in sheets.changes(generated[category], path.read_text(encoding="utf-8")):
+            print(f"{entry}\t{name}\t{before!r} -> {after!r}")
+
+
 def _judge(args: argparse.Namespace) -> int:
     from eval import judge
 
-    run_dir = _existing(args.run)
-    if json.loads((run_dir / "run.json").read_text(encoding="utf-8")).get("dataset") == "rgb":
+    run_dir = _existing_run_dir(args.run)
+    if json.loads((run_dir / RUN_FILE).read_text(encoding="utf-8")).get("dataset") == "rgb":
         from eval import rgb
 
         counts = rgb.judge_records(run_dir, model=args.model, effort=args.effort, workers=args.workers,
@@ -172,19 +182,23 @@ def _judge(args: argparse.Namespace) -> int:
 def _calibrate(args: argparse.Namespace) -> int:
     from eval import calibration
 
-    run_dir = _existing(args.run)
-    if args.step in ("sheet", "review"):
-        name, write = ((calibration.SHEET_FILE, calibration.write_sheet) if args.step == "sheet" else
-                       (calibration.REVIEW_FILE, calibration.write_review))
-        if (run_dir / name).exists():
-            # The sheet on disk may hold what a person filled in.
-            raise SystemExit(f"not written, {run_dir / name} exists")
-        print(write(run_dir))
-        return 0
+    run_dir = _existing_run_dir(args.run)
+    if args.step == "sheet":
+        return _write_new_sheet(run_dir, calibration.SHEET_FILE, calibration.write_sheet)
+    if args.step == "review":
+        return _write_new_sheet(run_dir, calibration.REVIEW_FILE, calibration.write_review)
     run = calibration.perturb_run if args.step == "perturb" else calibration.repeat_run
     counts = run(run_dir, model=args.model, effort=args.effort, workers=args.workers)
     print(f"{run_dir.name}: {counts}")
     return 1 if counts["failed"] else 0
+
+
+def _write_new_sheet(run_dir: Path, name: str, write: Callable[[Path], Path]) -> int:
+    if (run_dir / name).exists():
+        # The sheet on disk may hold what a person filled in.
+        raise SystemExit(f"not written, {run_dir / name} exists")
+    print(write(run_dir))
+    return 0
 
 
 def _dataset_run(args: argparse.Namespace, dataset: str, conditions: dict) -> Path:
@@ -192,7 +206,7 @@ def _dataset_run(args: argparse.Namespace, dataset: str, conditions: dict) -> Pa
     from eval import external, harness
 
     run_dir = _run_dir("external", args.name, args.tag or dataset.replace("_", "-"))
-    meta = run_dir / "run.json"
+    meta = run_dir / RUN_FILE
     if not meta.exists():
         run_dir.mkdir(parents=True, exist_ok=True)
         conditions = {"suite": "external", **harness.code_state(), "dataset": dataset,
@@ -233,11 +247,11 @@ def _rgb(args: argparse.Namespace) -> int:
 def _report(args: argparse.Namespace) -> int:
     from eval import report
 
-    run_dir = _existing(args.run)
+    run_dir = _existing_run_dir(args.run)
     suite = _suite(run_dir)
     loaded = {} if suite == "external" else _loaded("benchmark" if suite == "retrieval" else suite)
-    path = report.write_report(run_dir, retrieval_dir=_existing(args.retrieval) if args.retrieval else None,
-                               baselines=[_existing(name) for name in args.baseline], **loaded)
+    path = report.write_report(run_dir, retrieval_dir=_existing_run_dir(args.retrieval) if args.retrieval else None,
+                               baselines=[_existing_run_dir(name) for name in args.baseline], **loaded)
     print(path)
     return 0
 
@@ -245,7 +259,7 @@ def _report(args: argparse.Namespace) -> int:
 def _compare(args: argparse.Namespace) -> int:
     from eval import report
 
-    first, second = _existing(args.first), _existing(args.second)
+    first, second = _existing_run_dir(args.first), _existing_run_dir(args.second)
     suites = {_suite(first), _suite(second)}
     if len(suites) != 1:
         raise SystemExit(f"the runs belong to different suites: {sorted(suites)}")
@@ -255,6 +269,8 @@ def _compare(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from eval.judge import DEFAULT_MODEL
+
     parser = argparse.ArgumentParser(prog="python -m eval")
     commands = parser.add_subparsers(dest="command", required=True)
 
@@ -313,7 +329,7 @@ def main(argv: list[str] | None = None) -> int:
         command.add_argument("--tag", help="suffix of the name of a new run")
 
     for command in (judge, calibrate, external):
-        command.add_argument("--model", default="claude-sonnet-5-5")
+        command.add_argument("--model", default=DEFAULT_MODEL)
         command.add_argument("--effort", default="high")
         command.add_argument("--workers", type=int, default=4)
 

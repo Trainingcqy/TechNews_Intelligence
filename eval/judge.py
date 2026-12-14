@@ -13,14 +13,25 @@ import threading
 import time
 import tomllib
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 from eval.cases import Ask, Case
 from eval.parallel import run_all
-from eval.records import Judgment, TurnRecord, append_jsonl, current_judgments, read_jsonl
+from eval.records import (
+    ABORTED_STATUSES,
+    JUDGMENTS_FILE,
+    TURNS_FILE,
+    Judgment,
+    TurnRecord,
+    append_jsonl,
+    current_judgments,
+    is_selected,
+    read_jsonl,
+)
 
+DEFAULT_MODEL = "claude-sonnet-5-5"
 PROMPTS = tomllib.loads(Path(__file__).with_name("judge_prompts.toml").read_text(encoding="utf-8"))
 
 
@@ -48,38 +59,52 @@ _ENTRY_RE = re.compile(r"^\[(E\d+)\] (?:Publisher|Title): ", re.M)
 
 
 def split_statements(text: str) -> list[Statement]:
-    units: list[tuple[str, str | None]] = []
+    units: list[tuple[str, str | None]] = []  # the text of each statement and the header row of its table
     paragraph: list[str] = []
     in_item = False
     header = None
     lines = text.splitlines()
     for i, line in enumerate(lines):
+        kind = _line_kind(lines, i, in_item)
+        in_item = kind in ("item", "continuation")
         stripped = line.strip()
-        marker = _LIST_RE.match(stripped)
-        if in_item and stripped and line[0].isspace() and not marker:
+        if kind == "continuation":
             units[-1] = (units[-1][0] + "\n" + stripped, None)
             continue
-        in_item = False
-        heading = _HEADING_RE.match(stripped)
-        table = stripped.startswith("|")
-        if not table:
-            header = None
-        if not stripped or heading or marker or table:
+        if kind == "text":
+            paragraph.append(stripped)
+        else:
             units.extend(_sentences(paragraph))
             paragraph = []
-        if marker:
-            units.append((stripped[marker.end():], None))
-            in_item = True
-        elif table:
-            if i + 1 < len(lines) and _is_separator(lines[i + 1].strip()):
-                header = stripped
-            elif not _is_separator(stripped):
-                units.append((stripped, header))
-        elif stripped and not heading:
-            paragraph.append(stripped)
+        if kind == "item":
+            units.append((stripped[_LIST_RE.match(stripped).end():], None))
+        elif kind == "header":
+            header = stripped
+        elif kind == "row":
+            units.append((stripped, header))
+        if kind not in ("header", "separator", "row"):
+            header = None
     units.extend(_sentences(paragraph))
-    return [Statement(index, unit, tuple(dict.fromkeys(int(n) for n in _CITE_RE.findall(unit))), header)
-            for index, (unit, header) in enumerate(units)]
+    return [Statement(index, unit, tuple(dict.fromkeys(int(n) for n in _CITE_RE.findall(unit))), unit_header)
+            for index, (unit, unit_header) in enumerate(units)]
+
+
+def _line_kind(lines: list[str], i: int, in_item: bool) -> str:
+    """What the line at i is: a list item, an indented line that continues the item above it, the header row, the
+    separator row or a data row of a table, a break (a blank line or a heading), or text of a paragraph."""
+    line = lines[i]
+    stripped = line.strip()
+    if _LIST_RE.match(stripped):
+        return "item"
+    if in_item and stripped and line[0].isspace():
+        return "continuation"
+    if stripped.startswith("|"):
+        if i + 1 < len(lines) and _is_separator(lines[i + 1].strip()):
+            return "header"
+        return "separator" if _is_separator(stripped) else "row"
+    if not stripped or _HEADING_RE.match(stripped):
+        return "break"
+    return "text"
 
 
 def _sentences(lines: list[str]) -> list[tuple[str, None]]:
@@ -121,16 +146,16 @@ def open_parts(cited: Mapping[int, Sequence[str]], first: Mapping[str, Any]) -> 
 
 def classify(statements: list[Statement], support_output: Mapping[str, Any],
              recheck_output: Mapping[str, Any] | None) -> list[str]:
-    first = {item["index"]: item for item in support_output["statements"]}
-    second = {item["index"]: item for item in (recheck_output or {"statements": []})["statements"]}
+    first_by_index = {item["index"]: item for item in support_output["statements"]}
+    second_by_index = {item["index"]: item for item in (recheck_output or {"statements": []})["statements"]}
     verdicts = []
     for statement in statements:
-        item = first[statement.index]
+        item = first_by_index[statement.index]
         if not item["factual"]:
             verdicts.append("not_factual")
         elif item["supported"]:
             verdicts.append("supported")
-        elif second[statement.index]["found"]:
+        elif second_by_index[statement.index]["found"]:
             verdicts.append("miscited")
         else:
             verdicts.append("unsupported")
@@ -159,17 +184,27 @@ def _shape_error(value: Any, schema: Mapping[str, Any], path: str) -> str | None
     if not isinstance(value, kind) or (kind is int and isinstance(value, bool)):
         return f"{path}: not {schema['type']}"
     if kind is dict:
-        for name in schema["required"]:
-            if name not in value:
-                return f"{path}.{name}: missing"
-            error = _shape_error(value[name], schema["properties"][name], f"{path}.{name}")
-            if error is not None:
-                return error
+        return _fields_error(value, schema, path)
     if kind is list:
-        for i, item in enumerate(value):
-            error = _shape_error(item, schema["items"], f"{path}[{i}]")
-            if error is not None:
-                return error
+        return _items_error(value, schema["items"], path)
+    return None
+
+
+def _fields_error(value: dict, schema: Mapping[str, Any], path: str) -> str | None:
+    for name in schema["required"]:
+        if name not in value:
+            return f"{path}.{name}: missing"
+        error = _shape_error(value[name], schema["properties"][name], f"{path}.{name}")
+        if error is not None:
+            return error
+    return None
+
+
+def _items_error(items: list, schema: Mapping[str, Any], path: str) -> str | None:
+    for i, item in enumerate(items):
+        error = _shape_error(item, schema, f"{path}[{i}]")
+        if error is not None:
+            return error
     return None
 
 
@@ -232,20 +267,22 @@ def call_judge(instructions: str, material: str, schema: dict, *, model: str, ef
                "--disable-slash-commands", "--model", model, "--effort", effort, "--system-prompt", PROMPTS["system"],
                "--output-format", "json", "--json-schema", json.dumps(schema)]
     try:
-        done = subprocess.run(command, input=f"{instructions}\n\n{material}", capture_output=True, encoding="utf-8",
-                              timeout=timeout)
+        completed = subprocess.run(command, input=f"{instructions}\n\n{material}", capture_output=True,
+                                   encoding="utf-8", timeout=timeout)
     except subprocess.TimeoutExpired:
         return reply(error=f"timeout after {timeout:g}s")
     try:
-        result = json.loads(done.stdout)
+        result = json.loads(completed.stdout)
     except json.JSONDecodeError:
         result = None
     if not isinstance(result, dict):
-        return reply(error=f"exit {done.returncode}, output is not a JSON object: {_tail(done.stdout or done.stderr)}")
+        return reply(error=f"exit {completed.returncode}, output is not a JSON object: "
+                           f"{_tail(completed.stdout or completed.stderr)}")
     used = ",".join(result.get("modelUsage") or {}) or model
     cost = result.get("total_cost_usd")
-    if done.returncode != 0:
-        return reply(error=f"exit {done.returncode}: {_tail(done.stderr or done.stdout)}", used=used, cost=cost)
+    if completed.returncode != 0:
+        return reply(error=f"exit {completed.returncode}: {_tail(completed.stderr or completed.stdout)}", used=used,
+                     cost=cost)
     if result.get("is_error"):
         return reply(error=f"is_error, {result.get('subtype')}: {_tail(str(result.get('result')))}", used=used,
                      cost=cost)
@@ -258,7 +295,7 @@ def _tail(text: str) -> str:
     return text.strip()[-500:]
 
 
-def _statement_lines(statements: list[Statement], cited: Mapping[int, Sequence[str]]) -> str:
+def _render_statements(statements: list[Statement], cited: Mapping[int, Sequence[str]]) -> str:
     blocks = []
     for statement in statements:
         block = f"Statement {statement.index}: {statement.text}"
@@ -268,7 +305,7 @@ def _statement_lines(statements: list[Statement], cited: Mapping[int, Sequence[s
     return "\n\n".join(blocks)
 
 
-def _open_lines(statements: list[Statement], pending: list[dict[str, Any]]) -> str:
+def _render_open_parts(statements: list[Statement], pending: list[dict[str, Any]]) -> str:
     by_index = {statement.index: statement for statement in statements}
     blocks = []
     for item in pending:
@@ -281,11 +318,11 @@ def _open_lines(statements: list[Statement], pending: list[dict[str, Any]]) -> s
     return "\n\n".join(blocks)
 
 
-def _material(statements: str, reports: list[str]) -> str:
+def _render_material(statements: str, reports: list[str]) -> str:
     return f"Statements:\n\n{statements}\n\nReports:\n\n" + "\n\n".join(reports)
 
 
-def _numbered(label: str, items: list[str]) -> str:
+def _format_numbered(label: str, items: list[str]) -> str:
     return "\n".join(f"{label} {i}: {item}" for i, item in enumerate(items)) or "none"
 
 
@@ -293,7 +330,7 @@ def _numbered(label: str, items: list[str]) -> str:
 class Request:
     input: dict[str, Any]  # what the judgment record keeps of the request
     material: str
-    expected: dict[str, list[int]]  # the indices each list of the output must answer
+    expected: dict[str, list[int]] | None  # the indices each list of the output must answer
 
 
 def evidence_ids(turn: TurnRecord) -> dict[int, str]:
@@ -308,7 +345,7 @@ def support_request(statements: list[Statement], cited: Mapping[int, list[str]],
     judged = {"statements": [{"index": s.index, "text": s.text, "header": s.header, "cites": cited[s.index]}
                              for s in statements],
               "reports": reports}
-    material = _material(_statement_lines(statements, cited), [entries[eid] for eid in reports])
+    material = _render_material(_render_statements(statements, cited), [entries[eid] for eid in reports])
     return Request(judged, material, {"statements": [s.index for s in statements]})
 
 
@@ -319,7 +356,7 @@ def recheck_request(statements: list[Statement], cited: Mapping[int, Sequence[st
     pending = open_parts(cited, first)
     if not pending:
         return None
-    material = _material(_open_lines(statements, pending), list(entries.values()))
+    material = _render_material(_render_open_parts(statements, pending), list(entries.values()))
     return Request({"statements": pending}, material, {"statements": [item["index"] for item in pending]})
 
 
@@ -335,15 +372,63 @@ def facts_input(question: Mapping[str, Any]) -> dict[str, list[str]]:
             "forbidden": list(question.get("forbidden") or [])}
 
 
-def rubric_material(reply: str, question: str) -> str:
-    return f"Reply:\n\n{reply}\n\nQuestion: {question}"
+def facts_request(answer: str, question: Mapping[str, Any]) -> Request:
+    """The facts judgment: which key facts of the question the answer states, and which content that must not appear
+    it has."""
+    judged = facts_input(question)
+    material = (f"Answer:\n\n{answer}\n\nKey facts:\n\n{_format_numbered('Key fact', judged['facts'])}\n\n"
+                f"Content that must not appear:\n\n{_format_numbered('Content', judged['forbidden'])}")
+    return Request(judged, material, {name: list(range(len(items))) for name, items in judged.items()})
 
 
-def support_rounds(turn: TurnRecord, done: Mapping[tuple[str, str], Mapping[str, Any]],
-                   judge: Callable[[str, Request], dict | None]) -> None:
-    """Both rounds of the support judgment of a turn. `judge` takes the key, support or recheck, and the request,
-    and returns the output or None when the call failed; a round whose (request_id, key) is in `done` is not
-    asked again."""
+def rubric_request(answer: str, question: str) -> Request:
+    """A rubric judgment: the answer of the judge to a yes-or-no question about the answer of the writer."""
+    return Request({"question": question}, f"Reply:\n\n{answer}\n\nQuestion: {question}", None)
+
+
+def ask_judge(call: Callable[..., Reply], name: str, request: Request, *, model: str, effort: str) -> Reply:
+    """The reply of the judge to a request, under the prompt and schema of `name`. An output that check_output rejects
+    turns into the error of the reply, and a reply with an error has no output."""
+    reply = call(PROMPTS[name]["instructions"], request.material, SCHEMAS[name], model=model, effort=effort)
+    error = reply.error
+    if error is None:
+        error = check_output(reply.output, SCHEMAS[name], request.expected)
+    return reply if error is None else replace(reply, output=None, error=error)
+
+
+def format_outcome(reply: Reply) -> str:
+    """The latency, the cost and any error of a judge call, as the progress lines end."""
+    cost = "-" if reply.cost_usd is None else f"${reply.cost_usd:.4f}"
+    return f"{reply.latency_ms / 1000:.1f}s  {cost}{'' if reply.error is None else '  ' + reply.error}"
+
+
+def recording_judge(out: Path, counts: dict[str, int], call: Callable[..., Reply], *, model: str, effort: str,
+                    record_type: Callable[..., dict[str, Any]] = Judgment) -> Callable[..., dict | None]:
+    """A function judge(kind, turn, key, name, request) that sends the request to the judge under the prompt `name`,
+    appends the judgment to `out` as a record_type, counts it in `counts` as ok or failed and prints a line. It returns
+    the output, None when the call failed; several threads may call it at once."""
+    lock = threading.Lock()
+
+    def judge(kind: str, turn: TurnRecord, key: str, name: str, request: Request) -> dict | None:
+        reply = ask_judge(call, name, request, model=model, effort=effort)
+        record = record_type(kind=kind, case=turn["case"], rep=turn["rep"], turn=turn["turn"],
+                             request_id=turn["request_id"], key=key, input=request.input, output=reply.output,
+                             model=reply.model, latency_ms=reply.latency_ms, cost_usd=reply.cost_usd,
+                             error=reply.error)
+        with lock:
+            append_jsonl(out, dict(record))
+            counts["ok" if reply.error is None else "failed"] += 1
+            print(f"{key:<20} {turn['case']} rep {turn['rep']} turn {turn['turn']}  {format_outcome(reply)}",
+                  flush=True)
+        return reply.output
+
+    return judge
+
+
+def run_support_rounds(turn: TurnRecord, done: Mapping[tuple[str, str], Mapping[str, Any]],
+                       judge: Callable[..., dict | None], kind: str) -> None:
+    """Both rounds of the support judgment of a turn, sent to `judge`, a function of recording_judge, as judgments of
+    `kind`; a round whose (request_id, key) is in `done` is not asked again."""
     statements = split_statements(turn["text"])
     if not statements:
         return
@@ -353,12 +438,12 @@ def support_rounds(turn: TurnRecord, done: Mapping[tuple[str, str], Mapping[str,
     if (request_id, "support") in done:
         first = done[request_id, "support"]["output"]
     else:
-        first = judge("support", support_request(statements, cited, entries))
+        first = judge(kind, turn, "support", "support", support_request(statements, cited, entries))
     if first is None or (request_id, "recheck") in done:
         return
     request = recheck_request(statements, cited, first, entries)
     if request is not None:
-        judge("recheck", request)
+        judge(kind, turn, "recheck", "recheck", request)
 
 
 def current(judgments: Iterable[dict[str, Any]], turns: Sequence[TurnRecord],
@@ -373,89 +458,88 @@ def current(judgments: Iterable[dict[str, Any]], turns: Sequence[TurnRecord],
     with other content.
     """
     selected = current_judgments(iter(judgments), list(turns))
-    texts = {turn["request_id"]: [s.text for s in split_statements(turn["text"])] for turn in turns}
-    pending = {j["request_id"]: open_parts({s["index"]: s["cites"] for s in j["input"]["statements"]}, j["output"])
-               for j in selected if j["key"] == "support" and j["error"] is None
-               and [s["text"] for s in j["input"]["statements"]] == texts[j["request_id"]]}
+    texts_by_request = {turn["request_id"]: [s.text for s in split_statements(turn["text"])] for turn in turns}
+    open_parts_by_request = {j["request_id"]: open_parts(_recorded_cites(j), j["output"]) for j in selected
+                             if _is_first_round_on(j, texts_by_request[j["request_id"]])}
+    return [judgment for judgment in selected if _is_current(judgment, open_parts_by_request, questions)]
 
-    def fits(judgment: dict[str, Any]) -> bool:
-        if judgment["error"] is not None:
-            return True
-        if judgment["key"] == "support":
-            return judgment["request_id"] in pending
-        if judgment["key"] == "recheck":
-            return judgment["input"]["statements"] == pending.get(judgment["request_id"])
-        if judgment["key"] == "facts" and questions is not None and judgment["case"] in questions:
-            return judgment["input"] == facts_input(questions[judgment["case"]])
+
+def _is_first_round_on(judgment: Mapping[str, Any], texts: list[str]) -> bool:
+    """Whether a judgment is a first round of support that ended without error and judged statements of these texts."""
+    return (judgment["key"] == "support" and judgment["error"] is None
+            and [s["text"] for s in judgment["input"]["statements"]] == texts)
+
+
+def _recorded_cites(judgment: Mapping[str, Any]) -> dict[int, list[str]]:
+    """The evidence ids each statement of a first round cites, as the round recorded them."""
+    return {s["index"]: s["cites"] for s in judgment["input"]["statements"]}
+
+
+def _is_current(judgment: Mapping[str, Any], open_parts_by_request: Mapping[str, list[dict[str, Any]]],
+                questions: Mapping[str, Mapping[str, Any]] | None) -> bool:
+    if judgment["error"] is not None:
         return True
-
-    return [judgment for judgment in selected if fits(judgment)]
+    if judgment["key"] == "support":
+        return judgment["request_id"] in open_parts_by_request
+    if judgment["key"] == "recheck":
+        return judgment["input"]["statements"] == open_parts_by_request.get(judgment["request_id"])
+    if judgment["key"] == "facts" and questions is not None and judgment["case"] in questions:
+        return judgment["input"] == facts_input(questions[judgment["case"]])
+    return True
 
 
 def judge_run(run_dir: str | Path, *, questions: Mapping[str, dict] | None = None,
-              cases: Mapping[str, Case] | None = None, model: str = "claude-sonnet-5-5", effort: str = "high",
+              cases: Mapping[str, Case] | None = None, model: str = DEFAULT_MODEL, effort: str = "high",
               workers: int = 4, only: Sequence[str] | None = None,
               call: Callable[..., Reply] = call_judge) -> dict[str, int]:
     run_dir = Path(run_dir)
-    out = run_dir / "judgments.jsonl"
-    turns = list(read_jsonl(run_dir / "turns.jsonl"))
+    out = run_dir / JUDGMENTS_FILE
+    turns = list(read_jsonl(run_dir / TURNS_FILE))
     done = {(j["request_id"], j["key"]): j for j in current(read_jsonl(out), turns, questions)
             if j["error"] is None}
-    lock = threading.Lock()
     counts = {"ok": 0, "failed": 0}
-
-    def judge(kind: str, turn: TurnRecord, key: str, judged: dict[str, Any], material: str,
-              expected: Mapping[str, list[int]] | None = None) -> dict | None:
-        name = key.split(":")[0]
-        reply = call(PROMPTS[name]["instructions"], material, SCHEMAS[name], model=model, effort=effort)
-        error = reply.error
-        if error is None:
-            error = check_output(reply.output, SCHEMAS[name], expected)
-        record = Judgment(kind=kind, case=turn["case"], rep=turn["rep"], turn=turn["turn"],
-                          request_id=turn["request_id"], key=key, input=judged,
-                          output=reply.output if error is None else None, model=reply.model,
-                          latency_ms=reply.latency_ms, cost_usd=reply.cost_usd, error=error)
-        cost = "-" if reply.cost_usd is None else f"${reply.cost_usd:.4f}"
-        with lock:
-            append_jsonl(out, dict(record))
-            counts["ok" if error is None else "failed"] += 1
-            print(f"{key:<20} {turn['case']} rep {turn['rep']} turn {turn['turn']}  {reply.latency_ms / 1000:.1f}s  "
-                  f"{cost}{'' if error is None else '  ' + error}", flush=True)
-        return record["output"]
-
-    def support(turn: TurnRecord) -> None:
-        support_rounds(turn, done, lambda key, request: judge("support", turn, key, request.input, request.material,
-                                                              request.expected))
-
-    def facts(turn: TurnRecord, question: dict) -> None:
-        judged = facts_input(question)
-        material = (f"Answer:\n\n{turn['text']}\n\nKey facts:\n\n{_numbered('Key fact', judged['facts'])}\n\n"
-                    f"Content that must not appear:\n\n{_numbered('Content', judged['forbidden'])}")
-        judge("facts", turn, "facts", judged, material,
-              {name: list(range(len(items))) for name, items in judged.items()})
-
-    def rubric(turn: TurnRecord, name: str, question: str) -> None:
-        judge("rubric", turn, f"rubric:{name}", {"question": question}, rubric_material(turn["text"], question))
-
-    tasks: list[Callable[[], None]] = []
+    judge = recording_judge(out, counts, call, model=model, effort=effort)
+    tasks: list[Callable[[], Any]] = []
     for turn in turns:
-        if turn["status"] in ("error", "stopped") or turn["degraded"]:
+        if not _is_judgeable(turn):
             continue
         case = turn["case"]
-        if only is not None and not any(case.startswith(prefix) for prefix in only):
+        if not is_selected(case, only):
             continue
-        request_id = turn["request_id"]
         if questions is not None and case in questions:
-            if turn["sources"] and turn["brief"] is not None:
-                tasks.append(lambda turn=turn: support(turn))
-            question = questions[case]
-            if (question.get("facts") or question.get("forbidden")) and (request_id, "facts") not in done:
-                tasks.append(lambda turn=turn, question=question: facts(turn, question))
+            tasks += _question_tasks(turn, questions[case], judge, done)
         if cases is not None and case in cases:
-            ask = [step for step in cases[case].steps if isinstance(step, Ask)][turn["turn"]]
-            for check in ask.checks:
-                if check.rubric is not None and (request_id, f"rubric:{check.name}") not in done:
-                    tasks.append(lambda turn=turn, check=check: rubric(turn, check.name, check.rubric))
-
+            tasks += _rubric_tasks(turn, cases[case], judge, done)
     run_all(tasks, workers)
     return counts
+
+
+def _is_judgeable(turn: TurnRecord) -> bool:
+    """Whether a turn is judged at all: one that failed, stopped or ran degraded is not."""
+    return turn["status"] not in ABORTED_STATUSES and not turn["degraded"]
+
+
+def _question_tasks(turn: TurnRecord, question: Mapping[str, Any], judge: Callable[..., dict | None],
+                    done: Mapping[tuple[str, str], Mapping[str, Any]]) -> list[Callable[[], Any]]:
+    """The support rounds of a turn written from reports, and the facts judgment when the question has key facts or
+    content that must not appear and the turn has no facts judgment."""
+    tasks: list[Callable[[], Any]] = []
+    if turn["sources"] and turn["brief"] is not None:
+        tasks.append(lambda: run_support_rounds(turn, done, judge, "support"))
+    has_gold = bool(question.get("facts") or question.get("forbidden"))
+    if has_gold and (turn["request_id"], "facts") not in done:
+        tasks.append(lambda: judge("facts", turn, "facts", "facts", facts_request(turn["text"], question)))
+    return tasks
+
+
+def _rubric_tasks(turn: TurnRecord, case: Case, judge: Callable[..., dict | None],
+                  done: Mapping[tuple[str, str], Mapping[str, Any]]) -> list[Callable[[], Any]]:
+    """The rubric checks of the ask of a turn that no judgment answers yet."""
+    ask = [step for step in case.steps if isinstance(step, Ask)][turn["turn"]]
+    tasks: list[Callable[[], Any]] = []
+    for check in ask.checks:
+        key = f"rubric:{check.name}"
+        if check.rubric is not None and (turn["request_id"], key) not in done:
+            tasks.append(lambda key=key, rubric=check.rubric: judge("rubric", turn, key, "rubric",
+                                                                    rubric_request(turn["text"], rubric)))
+    return tasks

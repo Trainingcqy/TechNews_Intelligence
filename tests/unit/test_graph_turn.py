@@ -88,13 +88,13 @@ def _answered(**fields) -> Answer:
 @pytest.fixture
 def turn(monkeypatch):
     persisted: list = []
-    monkeypatch.setattr(nodes, "corpus_info", lambda: CORPUS)
+    monkeypatch.setattr(nodes, "load_corpus_overview", lambda: CORPUS)
     monkeypatch.setattr(trace_store, "insert_running", lambda trace: None)
     monkeypatch.setattr(trace_store, "persist", persisted.append)
 
     def search(args):
         hits = [StoryHit(lead=ARTICLE, stats=STATS, related=(), match_score=0.9)]
-        return SearchResult(hits=hits if args.query == "Genie 4" else [], weak_match=False)
+        return SearchResult(hits=hits if args.query == "Genie 4" else [], is_weak_match=False)
 
     monkeypatch.setattr(registry, "run_search_news", search)
     monkeypatch.setattr(read, "get_conn", FakeConn)
@@ -178,7 +178,7 @@ def test_turn_runs_in_the_user_zone(turn, monkeypatch):
     related = replace(ARTICLE, article_id=31, url="https://www.theverge.com/genie-4", title="Genie 4 hands-on",
                       publisher="The Verge")
     hit = StoryHit(lead=ARTICLE, stats=STATS, related=(related,), match_score=0.9)
-    monkeypatch.setattr(registry, "run_search_news", lambda args: SearchResult(hits=[hit], weak_match=False))
+    monkeypatch.setattr(registry, "run_search_news", lambda args: SearchResult(hits=[hit], is_weak_match=False))
 
     r = turn([_search("Genie 4"), _calls(("c2", "read_articles", {"ids": ["E1"]})), DONE], [ANSWERED],
              zone=ZoneInfo("America/New_York"))
@@ -199,7 +199,7 @@ def test_turn_runs_in_the_user_zone(turn, monkeypatch):
 
 def test_browse_turn(turn, monkeypatch):
     hit = StoryHit(lead=ARTICLE, stats=STATS, related=(), match_score=None)
-    monkeypatch.setattr(registry, "run_browse_news", lambda args: SearchResult(hits=[hit], weak_match=False))
+    monkeypatch.setattr(registry, "run_browse_news", lambda args: SearchResult(hits=[hit], is_weak_match=False))
 
     r = turn([_calls(("c1", "browse_news", {"topic": "ai", "days": 7})), DONE], [ANSWERED])
 
@@ -544,7 +544,7 @@ def _follows(monkeypatch, found=FOLLOWS, hits=(), failing=()):
     def search_stories(*, query, **filters):
         if query in failing:
             raise RuntimeError("search failed")
-        return SearchResult(hits=[HIT] if query in hits else [], weak_match=False)
+        return SearchResult(hits=[HIT] if query in hits else [], is_weak_match=False)
 
     monkeypatch.setattr(follows, "search_stories", search_stories)
     return lookups
@@ -552,7 +552,7 @@ def _follows(monkeypatch, found=FOLLOWS, hits=(), failing=()):
 
 def test_follow_check_turn(turn, monkeypatch):
     lookups = _follows(monkeypatch, hits=("Genie 4 world model",), failing=("embodied AI",))
-    monkeypatch.setattr(registry, "run_search_news", lambda args: SearchResult(hits=[], weak_match=False))
+    monkeypatch.setattr(registry, "run_search_news", lambda args: SearchResult(hits=[], is_weak_match=False))
 
     r = turn([_calls(("c1", "check_follows", {}), ("c2", "search_news", {"query": "具身智能"})),
               _calls(("c3", "read_articles", {"ids": ["E1"]})), DONE], [ANSWERED], user_key="tg:1",
@@ -586,7 +586,7 @@ def test_follow_check_turn_leaves_out_the_reports_told_before(turn, monkeypatch)
 
     def search_stories(**kwargs):
         excluded.append(set(kwargs["exclude_url_keys"]))
-        return SearchResult(hits=[], weak_match=False)
+        return SearchResult(hits=[], is_weak_match=False)
 
     monkeypatch.setattr(follows, "search_stories", search_stories)
     messages = [

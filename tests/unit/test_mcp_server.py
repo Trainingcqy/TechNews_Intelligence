@@ -64,7 +64,7 @@ def test_corpus_lookup_failure_returns_the_unavailable_text_and_warns(monkeypatc
     monkeypatch.setattr(corpus, "get_conn", broken)
     monkeypatch.setattr(trace_store, "insert_running", lambda trace: None)
     with request_trace(question="q", channel="web") as trace:
-        assert corpus.corpus_info() == corpus.UNAVAILABLE
+        assert corpus.load_corpus_overview() == corpus.UNAVAILABLE_TEXT
     assert trace.warnings == ["corpus_unavailable"]
 
 
@@ -72,18 +72,18 @@ def test_corpus_range_is_rendered_in_the_user_zone(monkeypatch):
     # 11-20 00:00 and 11-24 20:00 UTC: 11-20 and 11-25 in Beijing, 11-19 and 11-24 in New York.
     rows = [("media", 3, datetime(2026, 11, 20, tzinfo=timezone.utc), datetime(2026, 11, 24, 20, tzinfo=timezone.utc))]
     monkeypatch.setattr(corpus, "_cache", (time.monotonic(), (rows, [])))
-    assert "from 2026-11-20 to 2026-11-25" in corpus.corpus_info()
+    assert "from 2026-11-20 to 2026-11-25" in corpus.load_corpus_overview()
     with using_zone(ZoneInfo("America/New_York")):
-        assert "from 2026-11-19 to 2026-11-24" in corpus.corpus_info()
+        assert "from 2026-11-19 to 2026-11-24" in corpus.load_corpus_overview()
 
 
 def test_corpus_roles_name_other_publishers_only_when_there_are_some(monkeypatch):
     day = datetime(2026, 11, 20, tzinfo=timezone.utc)
     rows = [("media", 3, day, day), ("official", 2, day, day)]
     monkeypatch.setattr(corpus, "_cache", (time.monotonic(), (rows, [])))
-    assert "Articles by publisher role: official 2, media 3." in corpus.corpus_info()
+    assert "Articles by publisher role: official 2, media 3." in corpus.load_corpus_overview()
     monkeypatch.setattr(corpus, "_cache", (time.monotonic(), ([*rows, ("unknown", 1, day, day)], [])))
-    assert "Articles by publisher role: official 2, media 3, other 1." in corpus.corpus_info()
+    assert "Articles by publisher role: official 2, media 3, other 1." in corpus.load_corpus_overview()
 
 
 def test_call_tool_reads_library_url_without_user_provided_check(fake_db):
@@ -107,7 +107,7 @@ def test_call_tool_search_and_browse_list_every_registered_evidence(monkeypatch,
     stats = StoryStats(story_id=5, report_count=2, publisher_count=2, publisher_kinds=("media",),
                        first_at=related.published_at, last_at=ARTICLE.published_at)
     hit = StoryHit(lead=ARTICLE, stats=stats, related=(related,), match_score=None)
-    monkeypatch.setattr(registry, f"run_{tool}", lambda args: SearchResult(hits=[hit], weak_match=False))
+    monkeypatch.setattr(registry, f"run_{tool}", lambda args: SearchResult(hits=[hit], is_weak_match=False))
 
     result = call_tool(tool, args)
 
@@ -197,4 +197,4 @@ def test_tools_and_corpus_are_served_over_the_protocol(fake_db, monkeypatch):
     expected = call_tool("read_articles", {"urls": ["https://example.com/other"]})
     assert ([block.text for block in called.content], called.structured_content, called.is_error) == (
         [expected["text"]], expected, True)
-    assert [content.text for content in overview.contents] == [corpus.corpus_info()]
+    assert [content.text for content in overview.contents] == [corpus.load_corpus_overview()]

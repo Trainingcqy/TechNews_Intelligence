@@ -15,7 +15,7 @@ from ingest.config import IngestConfig
 from ingest.models import Analysis
 from common import model_settings, prompt_text
 from common.llm_provider import build_chat_model
-from common.taxonomy import KIND_SCOPES, TOPIC_SCOPES, validate_kind, validate_topics
+from common.taxonomy import KIND_SCOPES, TOPIC_SCOPES, format_scopes, validate_kind, validate_topics
 
 logger = logging.getLogger(__name__)
 
@@ -38,16 +38,12 @@ class AnalyzeFailure(Exception):
         self.detail = detail
 
 
-def _table(scopes: dict[str, str]) -> str:
-    return "\n".join(f"- {key}: {scope}" for key, scope in scopes.items())
-
-
 def build_messages(title: str, publisher: str, body: str, body_level: str, *, body_chars: int) -> list[dict]:
     user = prompt_text.render(
         "analyze.user",
         body_note="" if body_level == "full" else prompt_text.text("analyze.no_body_note"),
-        topic_table=_table(TOPIC_SCOPES),
-        kind_table=_table(KIND_SCOPES),
+        topic_table=format_scopes(TOPIC_SCOPES),
+        kind_table=format_scopes(KIND_SCOPES),
         title=title,
         publisher=publisher,
         body=body[:body_chars],
@@ -73,7 +69,7 @@ def parse_analysis(raw: str) -> Analysis:
     return analysis
 
 
-def _with_cause(exc: BaseException) -> str:
+def _format_with_cause(exc: BaseException) -> str:
     cause = exc.__cause__
     # langchain-openai wraps the SDK error, which wraps the transport error; name the innermost one.
     while cause is not None and cause.__cause__ is not None:
@@ -94,9 +90,9 @@ def _invoke(model: Any, messages: list[dict], spec: model_settings.AnalyzeModel)
         return exc.completion.choices[0].message.content or ""
     # APITimeoutError is a subclass of APIConnectionError and must be caught first.
     except openai.APITimeoutError as exc:
-        raise AnalyzeFailure("timeout", _with_cause(exc)) from exc
+        raise AnalyzeFailure("timeout", _format_with_cause(exc)) from exc
     except openai.APIConnectionError as exc:
-        raise AnalyzeFailure("network", _with_cause(exc)) from exc
+        raise AnalyzeFailure("network", _format_with_cause(exc)) from exc
     except openai.APIStatusError as exc:
         raise AnalyzeFailure("llm_http", str(exc)) from exc
 
@@ -141,12 +137,12 @@ def run_analyze(config: IngestConfig, *, transaction: store.Transaction) -> None
     spec = model_settings.get("analyze")
     model = build_chat_model(provider=spec.provider, model_name=spec.model, temperature=spec.temperature)
     with transaction() as cur:
-        items = store.take_analyze(cur, limit=config.analyze_limit)
+        items = store.load_analyze_items(cur, limit=config.analyze_limit)
     with ThreadPoolExecutor(config.analyze_workers) as pool:
-        futures = {
+        item_by_future = {
             pool.submit(analyze_article, item, model=model, transaction=transaction, config=config): item
             for item in items
         }
-    for future, item in futures.items():
+    for future, item in item_by_future.items():
         if future.exception() is not None:
             logger.error("analyze %s: recording the failure failed", item.article_id, exc_info=future.exception())

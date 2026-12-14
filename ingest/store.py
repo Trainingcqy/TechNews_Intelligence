@@ -25,7 +25,7 @@ _ADVISORY_LOCK_KEY = 0x6E657773  # ASCII "news"
 # and rolling back on an exception.
 Transaction = Callable[[], AbstractContextManager]
 
-_WAITING_STATUS = {"fetch": "discovered", "analyze": "fetched", "embed": "analyzed"}
+_WAITING_STATUS_BY_STAGE = {"fetch": "discovered", "analyze": "fetched", "embed": "analyzed"}
 
 _SET_STATE = (
     "status = %(status)s, attempts = %(attempts)s, error_kind = %(error_kind)s, "
@@ -126,7 +126,7 @@ def sync_sources(cur, sources: Sources) -> None:
               )
           )
         """,
-        {"names": names, "domains": [host for host, path_prefix in sources.hosts if not path_prefix]},
+        {"names": names, "domains": [host for host, path_prefix in sources.publisher_by_host if not path_prefix]},
     )
     _reresolve_auto_articles(cur, names)
 
@@ -179,30 +179,30 @@ def _reresolve_auto_articles(cur, toml_names: list[str]) -> None:
     rows = cur.fetchall()
     if not rows:
         return
-    hosts = load_publisher_hosts(cur)
+    publisher_by_host = load_publisher_by_host(cur)
     for article_id, url in rows:
         cur.execute(
             "UPDATE news.article SET publisher_id = (SELECT publisher_id FROM news.publisher WHERE name = %s), "
             "updated_at = now() WHERE article_id = %s",
-            (resolve_publisher(url, hosts).name, article_id),
+            (resolve_publisher(url, publisher_by_host).name, article_id),
         )
 
 
-def load_publisher_hosts(cur) -> dict[tuple[str, str], Publisher]:
+def load_publisher_by_host(cur) -> dict[tuple[str, str], Publisher]:
     cur.execute(
         "SELECT p.name, p.kind, h.host, h.path_prefix "
         "FROM news.publisher_host h JOIN news.publisher p USING (publisher_id) "
         "ORDER BY p.name, h.host, h.path_prefix"
     )
-    entries: dict[tuple[str, str], list[tuple[str, str]]] = {}
+    hosts_by_publisher: dict[tuple[str, str], list[tuple[str, str]]] = {}
     for name, kind, host, path_prefix in cur.fetchall():
-        entries.setdefault((name, kind), []).append((host, path_prefix))
-    hosts: dict[tuple[str, str], Publisher] = {}
-    for (name, kind), items in entries.items():
-        publisher = Publisher(name=name, kind=kind, hosts=tuple(items))
-        for item in items:
-            hosts[item] = publisher
-    return hosts
+        hosts_by_publisher.setdefault((name, kind), []).append((host, path_prefix))
+    publisher_by_host: dict[tuple[str, str], Publisher] = {}
+    for (name, kind), hosts in hosts_by_publisher.items():
+        publisher = Publisher(name=name, kind=kind, hosts=tuple(hosts))
+        for entry in hosts:
+            publisher_by_host[entry] = publisher
+    return publisher_by_host
 
 
 def ensure_auto_publisher(cur, host: str) -> None:
@@ -246,15 +246,15 @@ def channel_has_sightings(cur, channel_id: int) -> bool:
     return cur.fetchone()[0]
 
 
-def _initial_state(channel: DueChannel, candidate: Candidate, *, first_poll: bool) -> tuple[str, str, str | None]:
+def _initial_state(channel: DueChannel, candidate: Candidate, *, is_first_poll: bool) -> tuple[str, str, str | None]:
     """Status, body_level and body source of a newly discovered article.
 
-    first_poll: nothing from the channel is stored yet, as on its first poll or the first after the articles were
+    is_first_poll: nothing from the channel is stored yet, as on its first poll or the first after the articles were
     cleared. Such a poll returns the channel's whole backlog, and an entry without any date may be months old while
     its event time would fall back to first_seen_at; it is stored as excluded so that later polls do not take it as
     new.
     """
-    if first_poll and candidate.published_at is None and candidate.lastmod is None:
+    if is_first_poll and candidate.published_at is None and candidate.lastmod is None:
         return "excluded", "none", None
     text = candidate.feed_text or ""
     if channel.config.get("excerpt_only"):
@@ -276,9 +276,11 @@ def _write_body(cur, article_id: int, source: str, text: str) -> None:
     )
 
 
-def insert_candidate(cur, channel: DueChannel, candidate: Candidate, publisher_name: str, *, first_poll: bool) -> bool:
+def insert_candidate(
+    cur, channel: DueChannel, candidate: Candidate, publisher_name: str, *, is_first_poll: bool
+) -> bool:
     """Steps 4-8 of candidate ingestion. Returns whether the article is new."""
-    status, body_level, body_source = _initial_state(channel, candidate, first_poll=first_poll)
+    status, body_level, body_source = _initial_state(channel, candidate, is_first_poll=is_first_poll)
     key = url_key(candidate.url)
     cur.execute(
         """
@@ -385,7 +387,7 @@ def insert_reference_headline(
     return cur.rowcount == 1
 
 
-def take_fetch(cur, limit: int) -> list[FetchItem]:
+def load_fetch_items(cur, limit: int) -> list[FetchItem]:
     cur.execute(
         "SELECT article_id, url, title FROM news.article "
         "WHERE status = 'discovered' AND next_attempt_at <= now() ORDER BY first_seen_at LIMIT %s",
@@ -394,7 +396,7 @@ def take_fetch(cur, limit: int) -> list[FetchItem]:
     return [FetchItem(*row) for row in cur.fetchall()]
 
 
-def take_analyze(cur, limit: int) -> list[AnalyzeItem]:
+def load_analyze_items(cur, limit: int) -> list[AnalyzeItem]:
     cur.execute(
         """
         SELECT a.article_id, a.title, p.name, COALESCE(b.text, ''), a.body_level
@@ -410,7 +412,7 @@ def take_analyze(cur, limit: int) -> list[AnalyzeItem]:
     return [AnalyzeItem(*row) for row in cur.fetchall()]
 
 
-def take_embed(cur) -> list[EmbedItem]:
+def load_embed_items(cur) -> list[EmbedItem]:
     cur.execute(
         "SELECT article_id, summary FROM news.article "
         "WHERE status = 'analyzed' AND next_attempt_at <= now() ORDER BY first_seen_at"
@@ -484,7 +486,7 @@ def record_failure(
     attempts = cur.fetchone()[0] + 1
     backoff = config.backoff_minutes[min(attempts, len(config.backoff_minutes)) - 1]
     if attempts < max_attempts:
-        state = _state(_WAITING_STATUS[stage], attempts, error_kind, backoff)
+        state = _state(_WAITING_STATUS_BY_STAGE[stage], attempts, error_kind, backoff)
     elif stage == "fetch":
         # body_level is already excerpt or none: a discovered article only has a body when it is an excerpt.
         state = _state("fetched", 0, error_kind)
@@ -518,15 +520,15 @@ def requeue_failed(cur, error_kind: str | None) -> int:
           AND (%(error_kind)s::text IS NULL OR a.error_kind = %(error_kind)s)
         """,
         {
-            "stages": list(_WAITING_STATUS),
-            "statuses": list(_WAITING_STATUS.values()),
+            "stages": list(_WAITING_STATUS_BY_STAGE),
+            "statuses": list(_WAITING_STATUS_BY_STAGE.values()),
             "error_kind": error_kind,
         },
     )
     return cur.rowcount
 
 
-def take_link(cur) -> list[int]:
+def load_link_article_ids(cur) -> list[int]:
     cur.execute(
         "SELECT article_id FROM news.article "
         "WHERE status = 'embedded' AND next_attempt_at <= now() ORDER BY event_at, article_id"
@@ -634,8 +636,8 @@ def monitor_counts(cur, windows: int) -> tuple[int, dict[int, WindowCounts]]:
         """,
         (SUMMARY_TOO_LONG_CHARS, windows),
     )
-    counts = {row[0]: WindowCounts(*row[1:]) for row in cur.fetchall()}
-    return max(polled_days or 0, 0), counts
+    counts_by_day = {row[0]: WindowCounts(*row[1:]) for row in cur.fetchall()}
+    return max(polled_days or 0, 0), counts_by_day
 
 
 def failing_channels(cur, min_streak: int) -> list[str]:

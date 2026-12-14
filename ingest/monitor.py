@@ -10,7 +10,7 @@ from datetime import date, datetime, timedelta, timezone
 from statistics import median
 
 from ingest import store
-from common.mail import _send
+from common.mail import send_email
 
 logger = logging.getLogger(__name__)
 
@@ -36,16 +36,16 @@ def _ratio(part: int, whole: int) -> float:
     return part / whole if whole else 0.0
 
 
-def too_long_rate(c: store.WindowCounts) -> float:
-    return _ratio(c.too_long, c.ready)
+def too_long_rate(counts: store.WindowCounts) -> float:
+    return _ratio(counts.too_long, counts.ready)
 
 
-def analyze_failed_rate(c: store.WindowCounts) -> float:
-    return _ratio(c.analyze_failed, c.articles)
+def analyze_failed_rate(counts: store.WindowCounts) -> float:
+    return _ratio(counts.analyze_failed, counts.articles)
 
 
-def degraded_rate(c: store.WindowCounts) -> float:
-    return _ratio(c.degraded, c.fetched)
+def degraded_rate(counts: store.WindowCounts) -> float:
+    return _ratio(counts.degraded, counts.fetched)
 
 
 _RATE_RULES = (
@@ -67,10 +67,10 @@ def evaluate(
         breaches.append(f"{UNLABELED}：{current.unlabeled} 篇，上限 0")
     if len(baseline) >= MIN_BASELINE_DAYS:
         for name, rate, floor in _RATE_RULES:
-            base = median(rate(day) for day in baseline)
-            limit = max(2 * base, floor)
+            base_rate = median(rate(day) for day in baseline)
+            limit = max(2 * base_rate, floor)
             if rate(current) > limit:
-                breaches.append(f"{name}：{rate(current):.1%}，上限 {limit:.1%}（14 天中位数 {base:.1%}）")
+                breaches.append(f"{name}：{rate(current):.1%}，上限 {limit:.1%}（14 天中位数 {base_rate:.1%}）")
         base_ready = median(day.ready for day in baseline)
         if current.ready < base_ready / 2:
             breaches.append(f"{VOLUME}：{current.ready}，下限为 14 天中位数 {base_ready:g} 的一半")
@@ -82,7 +82,7 @@ def evaluate(
     return breaches
 
 
-def metrics_line(
+def format_metrics_line(
     current: store.WindowCounts,
     baseline: list[store.WindowCounts],
     failing_channels: list[str],
@@ -116,24 +116,24 @@ def due_day(now: datetime, done_on: date | None) -> date | None:
 
 def run_monitor(*, transaction: store.Transaction, dry_run: bool = False) -> list[str]:
     with transaction() as cur:
-        polled_days, windows = store.monitor_counts(cur, BASELINE_DAYS + 1)
-        failing = store.failing_channels(cur, FAILING_STREAK)
-        lagging = store.lagging_channels(
+        polled_days, counts_by_day = store.monitor_counts(cur, BASELINE_DAYS + 1)
+        failing_channels = store.failing_channels(cur, FAILING_STREAK)
+        lagging_channels = store.lagging_channels(
             cur, days=LAG_DAYS, min_articles=LAG_MIN_ARTICLES, grace_minutes=LAG_GRACE_MINUTES
         )
     empty = store.WindowCounts()
-    current = windows.get(0, empty)
-    baseline = [windows.get(day, empty) for day in range(1, min(polled_days, BASELINE_DAYS) + 1)]
-    breaches = evaluate(current, baseline, failing, lagging)
-    line = metrics_line(current, baseline, failing, lagging)
+    current = counts_by_day.get(0, empty)
+    baseline = [counts_by_day.get(day, empty) for day in range(1, min(polled_days, BASELINE_DAYS) + 1)]
+    breaches = evaluate(current, baseline, failing_channels, lagging_channels)
+    line = format_metrics_line(current, baseline, failing_channels, lagging_channels)
     logger.info("monitor: %s", line)
     if breaches:
         logger.warning("monitor 越限：%s", "；".join(breaches))
         if not dry_run:
-            items = "".join(f"<li>{html.escape(breach)}</li>" for breach in breaches)
-            _send(
+            items_html = "".join(f"<li>{html.escape(breach)}</li>" for breach in breaches)
+            send_email(
                 os.getenv("ADMIN_EMAIL", ""),
                 f"[TechNews] 质量监控 {len(breaches)} 项越限",
-                f"<p>越限项：</p><ul>{items}</ul><p>当日指标：{html.escape(line)}</p>",
+                f"<p>越限项：</p><ul>{items_html}</ul><p>当日指标：{html.escape(line)}</p>",
             )
     return breaches

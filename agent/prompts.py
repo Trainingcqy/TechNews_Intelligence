@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from agent.citations import contains_cjk
+from agent.citations import has_cjk
 from agent.evidence import EvidenceRegistry, counted, render_for_synthesis
 from common import prompt_text
 
@@ -46,6 +46,6 @@ def render_final_user(question: str, registry: EvidenceRegistry, max_chars: int,
     """The synthesis user message, and the evidence ids left out of its brief, see render_for_synthesis."""
     brief, left_out = render_for_synthesis(registry, max_chars)
     # Named next to the question, since the system prompt's rule alone does not keep the writer to its language.
-    language = "Chinese" if contains_cjk(question) else "English"
+    language = "Chinese" if has_cjk(question) else "English"
     return prompt_text.render("final.user", clock=final_clock(now), language=language, question=question,
                               brief=brief), left_out

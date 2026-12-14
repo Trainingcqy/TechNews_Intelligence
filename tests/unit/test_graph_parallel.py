@@ -44,7 +44,7 @@ class FakeChat:
 
 def test_parallel_calls_keep_call_order_and_trace(monkeypatch):
     persisted: list = []
-    monkeypatch.setattr(nodes, "corpus_info", lambda: "")
+    monkeypatch.setattr(nodes, "load_corpus_overview", lambda: "")
     monkeypatch.setattr(trace_store, "insert_running", lambda trace: None)
     monkeypatch.setattr(trace_store, "persist", persisted.append)
     done = {name: threading.Event() for name in WAITS_FOR}
@@ -56,7 +56,7 @@ def test_parallel_calls_keep_call_order_and_trace(monkeypatch):
             raise TimeoutError(args.query)
         finished.append(args.query)
         done[args.query].set()
-        return SearchResult(hits=[_hit(list(WAITS_FOR).index(args.query) + 1, args.query)], weak_match=False)
+        return SearchResult(hits=[_hit(list(WAITS_FOR).index(args.query) + 1, args.query)], is_weak_match=False)
 
     monkeypatch.setattr(registry, "run_search_news", search)
     # The rejected call sits between executed ones, so the ToolMessages must merge both by call index.
@@ -100,7 +100,7 @@ def test_parallel_calls_keep_call_order_and_trace(monkeypatch):
 
 def test_a_turn_given_now_runs_its_parallel_tool_calls_on_that_clock(monkeypatch):
     persisted: list = []
-    monkeypatch.setattr(nodes, "corpus_info", lambda: "")
+    monkeypatch.setattr(nodes, "load_corpus_overview", lambda: "")
     monkeypatch.setattr(trace_store, "insert_running", lambda trace: None)
     monkeypatch.setattr(trace_store, "persist", persisted.append)
     clock = datetime(2026, 11, 20, 3, 0, tzinfo=timezone.utc)
@@ -108,7 +108,7 @@ def test_a_turn_given_now_runs_its_parallel_tool_calls_on_that_clock(monkeypatch
 
     def search(args):
         seen[args.query] = now_utc()
-        return SearchResult(hits=[_hit({"Alpha": 1, "Beta": 2}[args.query], args.query)], weak_match=False)
+        return SearchResult(hits=[_hit({"Alpha": 1, "Beta": 2}[args.query], args.query)], is_weak_match=False)
 
     monkeypatch.setattr(registry, "run_search_news", search)
     calls = [{"name": "search_news", "args": {"query": name}, "id": name} for name in ("Alpha", "Beta")]

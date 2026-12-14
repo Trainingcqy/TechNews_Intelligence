@@ -14,8 +14,9 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from common.db import db_cursor  # noqa: E402
+from common.db import fetch_dicts  # noqa: E402
 
+# The keys agent/trace.py writes; kept here because importing agent loads the whole agent stack.
 USAGE_KEYS = ("input_tokens", "cache_read_tokens", "output_tokens", "reasoning_tokens", "total_tokens")
 _MEDIAN = "percentile_cont(0.5) WITHIN GROUP (ORDER BY {})"
 
@@ -31,15 +32,8 @@ def _parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def _fetch_all(sql: str, params: tuple[Any, ...]) -> list[dict[str, Any]]:
-    with db_cursor() as (_, cur):
-        cur.execute(sql, params)
-        columns = [item[0] for item in cur.description or []]
-        return [dict(zip(columns, row)) for row in cur.fetchall()]
-
-
 def _print_request(request_id: str) -> bool:
-    rows = _fetch_all(
+    rows = fetch_dicts(
         """
         SELECT status, channel, thread_id, started_at, latency_ms, token_usage, warnings, error_code, error_message
         FROM public.agent_runs
@@ -64,7 +58,7 @@ def _print_request(request_id: str) -> bool:
 
 
 def _print_span_tree(request_id: str) -> None:
-    spans = _fetch_all(
+    spans = fetch_dicts(
         """
         SELECT span_id, parent_span_id, kind, name, status, started_at_ms, finished_at_ms, warnings, error_code
         FROM public.agent_trace_spans
@@ -73,27 +67,31 @@ def _print_span_tree(request_id: str) -> None:
         """,
         (request_id,),
     )
-    children: dict[str | None, list[dict[str, Any]]] = {}
+    children_by_parent: dict[str | None, list[dict[str, Any]]] = {}
     for span in spans:
-        children.setdefault(span["parent_span_id"], []).append(span)
+        children_by_parent.setdefault(span["parent_span_id"], []).append(span)
 
     def walk(parent: str | None, depth: int) -> None:
-        for span in children.get(parent, []):
-            latency = None if span["finished_at_ms"] is None else span["finished_at_ms"] - span["started_at_ms"]
-            suffix = "".join([
-                f" warnings={','.join(span['warnings'])}" if span["warnings"] else "",
-                f" error={span['error_code']}" if span["error_code"] else "",
-            ])
-            print(f"{'  ' * depth}- {span['kind']} {span['name'] or ''} status={span['status']} "
-                  f"latency_ms={latency} span_id={span['span_id']}{suffix}")
+        for span in children_by_parent.get(parent, []):
+            print(_format_span(span, depth))
             walk(span["span_id"], depth + 1)
 
     print("Spans:")
     walk(None, 1)
 
 
+def _format_span(span: dict[str, Any], depth: int) -> str:
+    latency = None if span["finished_at_ms"] is None else span["finished_at_ms"] - span["started_at_ms"]
+    suffix = "".join([
+        f" warnings={','.join(span['warnings'])}" if span["warnings"] else "",
+        f" error={span['error_code']}" if span["error_code"] else "",
+    ])
+    return (f"{'  ' * depth}- {span['kind']} {span['name'] or ''} status={span['status']} "
+            f"latency_ms={latency} span_id={span['span_id']}{suffix}")
+
+
 def _print_model_io(request_id: str, span_id: str | None) -> None:
-    rows = _fetch_all(
+    rows = fetch_dicts(
         f"""
         SELECT s.span_id, s.name, m.input_messages, m.output
         FROM public.agent_model_io m
@@ -109,40 +107,40 @@ def _print_model_io(request_id: str, span_id: str | None) -> None:
     print(json.dumps(rows, ensure_ascii=False, indent=2, default=str))
 
 
-def _usage_medians(column: str) -> str:
+def _usage_median_columns(column: str) -> str:
     return ", ".join(f"{_MEDIAN.format(f'({column}->>{key!r})::numeric')} AS {key}" for key in USAGE_KEYS)
 
 
-def _span_stats(since: str) -> list[dict[str, Any]]:
-    return _fetch_all(
+def _fetch_span_stats(since_timestamp: str) -> list[dict[str, Any]]:
+    return fetch_dicts(
         f"""
         SELECT s.kind, COALESCE(s.name, '') AS name, count(*) AS n,
                {_MEDIAN.format("s.finished_at_ms - s.started_at_ms")} AS latency_ms,
-               {_usage_medians("s.attributes->'usage'")}
+               {_usage_median_columns("s.attributes->'usage'")}
         FROM public.agent_trace_spans s
         JOIN public.agent_runs r ON r.request_id = s.request_id
         WHERE r.started_at >= %s::timestamptz AND s.finished_at_ms IS NOT NULL
         GROUP BY s.kind, s.name
         ORDER BY s.kind, s.name
         """,
-        (since,),
+        (since_timestamp,),
     )
 
 
-def _request_stats(since: str) -> dict[str, Any]:
-    return _fetch_all(
+def _fetch_request_stats(since_timestamp: str) -> dict[str, Any]:
+    return fetch_dicts(
         f"""
-        SELECT count(*) AS n, {_MEDIAN.format("latency_ms")} AS latency_ms, {_usage_medians("token_usage")}
+        SELECT count(*) AS n, {_MEDIAN.format("latency_ms")} AS latency_ms, {_usage_median_columns("token_usage")}
         FROM public.agent_runs
         WHERE started_at >= %s::timestamptz AND latency_ms IS NOT NULL
         """,
-        (since,),
+        (since_timestamp,),
     )[0]
 
 
-def _parallel_steps(since: str) -> list[dict[str, Any]]:
+def _fetch_parallel_steps(since_timestamp: str) -> list[dict[str, Any]]:
     # The tool calls of one step share its step span as parent and run in parallel.
-    return _fetch_all(
+    return fetch_dicts(
         """
         SELECT t.request_id, t.parent_span_id, count(*) AS calls,
                sum(t.finished_at_ms - t.started_at_ms) AS call_ms_sum,
@@ -153,30 +151,31 @@ def _parallel_steps(since: str) -> list[dict[str, Any]]:
         GROUP BY t.request_id, t.parent_span_id
         HAVING count(*) > 1
         """,
-        (since,),
+        (since_timestamp,),
     )
 
 
-def _seconds(ms: Any) -> str:
+def _format_seconds(ms: Any) -> str:
     return "-" if ms is None else f"{float(ms) / 1000:.1f}"
 
 
-def _tokens(value: Any) -> str:
+def _format_tokens(value: Any) -> str:
     return "-" if value is None else f"{float(value):.0f}"
 
 
-def _print_node_stats(day: str) -> None:
-    since = f"{day}T00:00:00+08:00"
-    print(f"Medians per span kind and name, requests started since {day} (UTC+8):")
+def _print_node_stats(since_date: str) -> None:
+    since_timestamp = f"{since_date}T00:00:00+08:00"
+    print(f"Medians per span kind and name, requests started since {since_date} (UTC+8):")
     header = f"{'kind':<10} {'name':<14} {'n':>5} {'sec':>7} " + " ".join(f"{key.split('_')[0]:>9}" for key in USAGE_KEYS)
     print(header)
-    rows = [*_span_stats(since), {"kind": "request", "name": "", **_request_stats(since)}]
+    rows = [*_fetch_span_stats(since_timestamp),
+            {"kind": "request", "name": "", **_fetch_request_stats(since_timestamp)}]
     for row in rows:
-        print(f"{row['kind']:<10} {row['name']:<14} {row['n']:>5} {_seconds(row['latency_ms']):>7} "
-              + " ".join(f"{_tokens(row[key]):>9}" for key in USAGE_KEYS))
+        print(f"{row['kind']:<10} {row['name']:<14} {row['n']:>5} {_format_seconds(row['latency_ms']):>7} "
+              + " ".join(f"{_format_tokens(row[key]):>9}" for key in USAGE_KEYS))
     print("Token columns: input includes cache hits (cache), output includes reasoning.")
 
-    steps = [row for row in _parallel_steps(since) if row["wall_ms"]]
+    steps = [row for row in _fetch_parallel_steps(since_timestamp) if row["wall_ms"]]
     print()
     if not steps:
         print("Parallel gain: no step with several tool calls.")

@@ -135,7 +135,7 @@ def test_items_go_to_the_judge_once_and_scores_compare_it_with_the_person(tmp_pa
     # Every sentence of this group was flagged by the person, so the rate on the others does not exist.
     assert (one.sentences, one.by_judge, one.recall.value, one.balanced_accuracy) == (1, 1, 1.0, None)
     # Without 甲三, which the judge took to state no news facts and the person flagged.
-    factual = scores(records, factual=True)
+    factual = scores(records, factual_only=True)
     assert (factual.sentences, factual.by_person, factual.by_judge, factual.not_factual) == (6, 3, 5, 0)
     assert (factual.precision.value, factual.recall.value) == (0.6, 1.0)
     assert factual.kappa == cohen_kappa(PAIRS[:2] + PAIRS[3:])

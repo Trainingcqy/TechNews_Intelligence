@@ -1,14 +1,12 @@
 from __future__ import annotations
 
-import json
-import re
 from dataclasses import dataclass
 from functools import cache
 from typing import Any, Callable
 
 from langchain_core.messages import AIMessage
 
-from agent.trace import set_model_io, trace_span, usage_from_message
+from agent.trace import Span, set_model_io, trace_span, usage_from_message
 from common import model_settings
 from common.llm_provider import build_chat_model, resolve_model_config
 
@@ -64,20 +62,25 @@ def _invoke(handle: ModelHandle, messages: list, invoke: Callable[[], Any]) -> A
             span.fail(exc, code=_error_code(exc))
             set_model_io(span, messages, {"error": str(exc), "exception_type": type(exc).__name__})
         else:
-            metadata = getattr(result, "response_metadata", None) or {}
-            usage, consistent = usage_from_message(result)
-            reported = {"response_model": metadata.get("model_name"), "finish_reason": metadata.get("finish_reason"),
-                        "usage": usage}
-            span.attributes.update({key: value for key, value in reported.items() if value is not None})
-            if not consistent:
-                span.warn("usage_inconsistent")
-            text = coerce_to_text(getattr(result, "content", result)).strip()
-            span.output = {"chars": len(text), "tool_calls": len(getattr(result, "tool_calls", None) or [])}
-            set_model_io(span, messages, result)
+            _record_result(span, messages, result)
     # Raised outside the span so trace_span does not overwrite the error code recorded above.
     if failure is not None:
         raise ModelCallError(_error_code(failure), str(failure)) from failure
     return result
+
+
+def _record_result(span: Span, messages: list, result: Any) -> None:
+    """Record on the span what the provider reported about the call and what the model returned."""
+    metadata = getattr(result, "response_metadata", None) or {}
+    usage, consistent = usage_from_message(result)
+    reported = {"response_model": metadata.get("model_name"), "finish_reason": metadata.get("finish_reason"),
+                "usage": usage}
+    span.attributes.update({key: value for key, value in reported.items() if value is not None})
+    if not consistent:
+        span.warn("usage_inconsistent")
+    text = coerce_to_text(getattr(result, "content", result)).strip()
+    span.output = {"chars": len(text), "tool_calls": len(getattr(result, "tool_calls", None) or [])}
+    set_model_io(span, messages, result)
 
 
 def _error_code(exc: Exception) -> str:
@@ -88,29 +91,15 @@ def coerce_to_text(content: Any) -> str:
     if isinstance(content, str):
         return content
     if isinstance(content, list):
-        chunks: list[str] = []
-        for part in content:
-            if isinstance(part, str):
-                chunks.append(part)
-            elif isinstance(part, dict) and part.get("text"):
-                chunks.append(str(part.get("text")))
-        return "\n".join(chunks)
+        texts = [_part_text(part) for part in content]
+        return "\n".join(text for text in texts if text is not None)
     return "" if content is None else str(content)
 
 
-def extract_json_object(text: str) -> dict[str, Any] | None:
-    raw = str(text or "").strip()
-    raw = re.sub(r"^```(?:json)?", "", raw).strip()
-    raw = re.sub(r"```$", "", raw).strip()
-    candidates = [raw]
-    match = re.search(r"\{.*\}", raw, flags=re.DOTALL)
-    if match:
-        candidates.append(match.group(0))
-    for candidate in candidates:
-        try:
-            value = json.loads(candidate)
-        except Exception:
-            continue
-        if isinstance(value, dict):
-            return value
+def _part_text(part: Any) -> str | None:
+    """The text of one part of a model's content: a string part, or the text of a block that has any."""
+    if isinstance(part, str):
+        return part
+    if isinstance(part, dict) and part.get("text"):
+        return str(part.get("text"))
     return None

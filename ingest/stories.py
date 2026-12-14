@@ -40,7 +40,7 @@ def link_pending(*, transaction: store.Transaction) -> int:
     """Processes every embedded article. An error stops the stage: stories are assigned in event order, and
     skipping an article would break that order. The next round starts again from the same article."""
     with transaction() as cur:
-        article_ids = store.take_link(cur)
+        article_ids = store.load_link_article_ids(cur)
     for article_id in article_ids:
         with transaction() as cur:
             assign_story(cur, article_id)

@@ -29,14 +29,14 @@ def api_state(api_mod):  # noqa: ANN001
         "approve_link_ttl_sec": security_mod.APPROVE_LINK_TTL_SEC,
         "rate_window": rate_mod.RATE_WINDOW,
         "rate_limit": rate_mod.RATE_LIMIT,
-        "request_log": rate_mod.request_log,
+        "request_times_by_ip": rate_mod.request_times_by_ip,
     }
     yield security_mod, rate_mod
     security_mod.APPROVE_LINK_SECRET = original["approve_link_secret"]
     security_mod.APPROVE_LINK_TTL_SEC = original["approve_link_ttl_sec"]
     rate_mod.RATE_WINDOW = original["rate_window"]
     rate_mod.RATE_LIMIT = original["rate_limit"]
-    rate_mod.request_log = original["request_log"]
+    rate_mod.request_times_by_ip = original["request_times_by_ip"]
 
 
 def test_approve_signature_validation(api_state) -> None:  # noqa: ANN001
@@ -154,7 +154,7 @@ def test_request_access_resends_existing_unlimited_token(api_mod, monkeypatch: p
         service,
         monkeypatch,
         {
-            "SELECT id, token": (1, "existing-token", 200, 201, "active", False, 3, True),
+            "SELECT token, quota": ("existing-token", 200, 201, "active", True),
             "INSERT INTO access_tokens": (99,),
         },
     )
@@ -215,7 +215,7 @@ def test_unlimited_reservation_skips_exhaustion_notifications(api_mod, monkeypat
     quota_mod = api_mod.chat_service.quota_service
     monkeypatch.setattr(quota_mod, "get_conn", lambda: pytest.fail("unlimited accounts must not enter exhaustion DB flow"))
 
-    quota_mod.maybe_send_quota_exhausted_notifications(
+    quota_mod.mark_quota_exhausted_and_notify(
         {"id": 7, "email": "admin@example.com", "unlimited": True},
         {"remaining": 0, "unlimited": True},
     )
@@ -262,7 +262,7 @@ def test_quota_exhausted_sends_admin_then_marks_notified(api_mod, monkeypatch: p
         lambda user: calls.append(("user", user)) or True,
     )
 
-    quota_mod.maybe_send_quota_exhausted_notifications(
+    quota_mod.mark_quota_exhausted_and_notify(
         {"id": 7, "email": "fallback@example.com"},
         {"remaining": 0},
     )
@@ -289,7 +289,7 @@ def test_quota_exhausted_claimed_by_another_request_sends_nothing(
         lambda *_args, **_kwargs: pytest.fail("a notification already claimed must not be sent again"),
     )
 
-    quota_mod.maybe_send_quota_exhausted_notifications({"id": 7, "email": "user@example.com"}, {"remaining": 0})
+    quota_mod.mark_quota_exhausted_and_notify({"id": 7, "email": "user@example.com"}, {"remaining": 0})
 
     assert not any("SET notified = FALSE" in sql for sql, _params in conn.executed)
 
@@ -328,7 +328,7 @@ def test_quota_exhausted_top_tier_sends_capped_notice_once(
         raising=False,
     )
 
-    quota_mod.maybe_send_quota_exhausted_notifications(
+    quota_mod.mark_quota_exhausted_and_notify(
         {"id": 7, "email": "fallback@example.com"},
         {"remaining": 0},
     )
@@ -355,7 +355,7 @@ def test_quota_exhausted_missing_admin_releases_the_claim(api_mod, monkeypatch: 
         lambda *_args, **_kwargs: pytest.fail("user waiting email should not be sent without admin email"),
     )
 
-    quota_mod.maybe_send_quota_exhausted_notifications(
+    quota_mod.mark_quota_exhausted_and_notify(
         {"id": 7, "email": "fallback@example.com"},
         {"remaining": 0},
     )
@@ -375,7 +375,7 @@ def test_quota_exhausted_admin_send_failure_does_not_notify_user_and_releases_th
         lambda *_args, **_kwargs: pytest.fail("user waiting email should not be sent when admin mail fails"),
     )
 
-    quota_mod.maybe_send_quota_exhausted_notifications(
+    quota_mod.mark_quota_exhausted_and_notify(
         {"id": 7, "email": "fallback@example.com"},
         {"remaining": 0},
     )
@@ -393,7 +393,7 @@ def test_reserve_quota_403_triggers_exhausted_notification_retry(api_mod, monkey
     monkeypatch.setattr(quota_mod, "reserve_quota_or_403", _raise_quota_exhausted)
     monkeypatch.setattr(
         quota_mod,
-        "maybe_send_quota_exhausted_notifications",
+        "mark_quota_exhausted_and_notify",
         lambda token_info, reservation: calls.append((token_info, reservation)),
     )
 
@@ -407,22 +407,22 @@ def test_rate_limiter_cache_evicts_oldest_key(api_state) -> None:  # noqa: ANN00
     _, rate_mod = api_state
     rate_mod.RATE_LIMIT = 10
     rate_mod.RATE_WINDOW = 60
-    rate_mod.request_log = rate_mod.new_rate_log_cache(maxsize=2, ttl=60)
+    rate_mod.request_times_by_ip = rate_mod.new_rate_log_cache(maxsize=2, ttl=60)
 
     with patch.object(rate_mod.time, "time", return_value=1000.0):
         rate_mod.check_rate_limit("1.1.1.1")
         rate_mod.check_rate_limit("2.2.2.2")
         rate_mod.check_rate_limit("3.3.3.3")
 
-    assert len(rate_mod.request_log) == 2
-    assert "1.1.1.1" not in rate_mod.request_log
+    assert len(rate_mod.request_times_by_ip) == 2
+    assert "1.1.1.1" not in rate_mod.request_times_by_ip
 
 
 def test_rate_limiter_filters_stale_timestamps(api_state) -> None:  # noqa: ANN001
     _, rate_mod = api_state
     rate_mod.RATE_LIMIT = 10
     rate_mod.RATE_WINDOW = 10
-    rate_mod.request_log = rate_mod.new_rate_log_cache(maxsize=10, ttl=60)
+    rate_mod.request_times_by_ip = rate_mod.new_rate_log_cache(maxsize=10, ttl=60)
 
     with patch.object(rate_mod.time, "time", return_value=1000.0):
         rate_mod.check_rate_limit("9.9.9.9")
@@ -433,7 +433,7 @@ def test_rate_limiter_filters_stale_timestamps(api_state) -> None:  # noqa: ANN0
     with patch.object(rate_mod.time, "time", return_value=1012.0):
         rate_mod.check_rate_limit("9.9.9.9")
 
-    assert rate_mod.request_log["9.9.9.9"] == [1012.0]
+    assert rate_mod.request_times_by_ip["9.9.9.9"] == [1012.0]
 
 
 def _install_token_thread_memory(chat_mod, monkeypatch: pytest.MonkeyPatch):  # noqa: ANN001
@@ -477,7 +477,7 @@ def _install_chat_route(api_mod, monkeypatch: pytest.MonkeyPatch, token_id: int,
     api_mod.app.dependency_overrides[api_mod._verify_token] = lambda: dict(token_state)  # pylint: disable=protected-access
     monkeypatch.setattr(api_mod.rate_limit, "check_rate_limit", lambda *_a, **_k: None)
     monkeypatch.setattr(api_mod.chat_service.quota_service, "reserve_quota_or_notify_403", lambda *_a, **_k: {"remaining": 4, "quota": 10, "used": 6})
-    monkeypatch.setattr(api_mod.chat_service.quota_service, "maybe_send_quota_exhausted_notifications", lambda *_a, **_k: None)
+    monkeypatch.setattr(api_mod.chat_service.quota_service, "mark_quota_exhausted_and_notify", lambda *_a, **_k: None)
     monkeypatch.setattr(api_mod.chat_service.quota_service, "refund_reserved_quota", lambda *_a, **_k: None)
     return _install_token_thread_memory(api_mod.chat_service, monkeypatch)
 

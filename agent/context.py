@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 
@@ -12,6 +12,7 @@ from agent.config import AgentConfig
 from agent.evidence import EvidenceRegistry
 from agent.retrieval.stories import fetch_articles_by_url_keys
 from agent.trace import warn
+from agent.types import Answer, Process
 from common.db import get_conn, put_conn
 from common.urls import extract_urls, url_key
 
@@ -21,12 +22,41 @@ logger = logging.getLogger(__name__)
 @dataclass(frozen=True)
 class TurnContext:
     messages: list[BaseMessage]
-    user_urls: set[str]
+    user_url_keys: set[str]
     history_turns: int  # 历史中的完整轮数
     turns_used: int  # 带入本轮的轮数
 
 
 def build_context(history: list[dict], registry: EvidenceRegistry, config: AgentConfig) -> TurnContext:
+    all_turns = _complete_turns(history)
+    turns = all_turns[max(0, len(all_turns) - config.history_turns):]
+
+    turn_sources = [_sources(reply) for _, reply in turns]
+    # Only the latest answer with sources becomes evidence: a follow-up question is about it. The citations of
+    # earlier answers are dropped from their text.
+    latest_sources = next((sources for sources in reversed(turn_sources) if sources), [])
+    register_history_sources(list(dict.fromkeys(url_key(source["url"]) for source in latest_sources)), registry)
+
+    messages: list[BaseMessage] = []
+    for (user, reply), sources in zip(turns, turn_sources):
+        text = strip_source_section(message_text(reply))
+        text = rewrite_history_citations(text, sources, registry)[: config.history_answer_chars]
+        messages.append(HumanMessage(content=message_text(user)))
+        messages.append(AIMessage(content=text))
+
+    user_url_keys = {
+        url_key(url)
+        for message in history
+        if message.get("role") == "user"
+        for url in extract_urls(message_text(message))
+    }
+    return TurnContext(messages=messages, user_url_keys=user_url_keys, history_turns=len(all_turns),
+                       turns_used=len(turns))
+
+
+def _complete_turns(history: list[dict]) -> list[tuple[dict, dict]]:
+    """The user and model message pairs of the history: a model message pairs with the latest unanswered user message
+    before it, and a message left without a pair is dropped."""
     turns: list[tuple[dict, dict]] = []
     pending_user: dict | None = None
     for message in history:
@@ -35,32 +65,30 @@ def build_context(history: list[dict], registry: EvidenceRegistry, config: Agent
         elif message.get("role") == "model" and pending_user is not None:
             turns.append((pending_user, message))
             pending_user = None
-    history_turns = len(turns)
-    turns = turns[max(0, len(turns) - config.history_turns):]
+    return turns
 
-    turn_sources = [_sources(reply) for _, reply in turns]
-    # Only the latest answer with sources becomes evidence: a follow-up question is about it. The citations of
-    # earlier answers are dropped from their text.
-    latest = next((sources for sources in reversed(turn_sources) if sources), [])
-    _register(list(dict.fromkeys(url_key(source["url"]) for source in latest)), registry)
 
-    messages: list[BaseMessage] = []
-    for (user, reply), sources in zip(turns, turn_sources):
-        text = strip_source_section(_text(reply))
-        text = rewrite_history_citations(text, sources, registry)[: config.history_answer_chars]
-        messages.append(HumanMessage(content=_text(user)))
-        messages.append(AIMessage(content=text))
+def user_history_item(message: str) -> dict:
+    return {"role": "user", "parts": [{"text": str(message or "")}]}
 
-    user_urls = {
-        url_key(url)
-        for message in history
-        if message.get("role") == "user"
-        for url in extract_urls(_text(message))
+
+def model_history_item(answer: Answer) -> dict:
+    item = {
+        "role": "model",
+        "parts": [{"text": answer.text}],
+        "status": answer.status,
+        "sources": [asdict(source) for source in answer.sources],
     }
-    return TurnContext(messages=messages, user_urls=user_urls, history_turns=history_turns, turns_used=len(turns))
+    if answer.process is not None:
+        item["process"] = process_dict(answer.process)
+    return item
 
 
-def _text(message: dict) -> str:
+def process_dict(process: Process) -> dict:
+    return {"summary": process.summary, "items": [asdict(item) for item in process.items]}
+
+
+def message_text(message: dict) -> str:
     return "".join(part.get("text", "") for part in message.get("parts", []))
 
 
@@ -70,7 +98,7 @@ def _sources(reply: dict) -> list[dict]:
     return [{"url": url} for url in reply.get("citation_urls") or []]
 
 
-def _register(keys: list[str], registry: EvidenceRegistry) -> None:
+def register_history_sources(keys: list[str], registry: EvidenceRegistry) -> None:
     if not keys:
         return
     conn = None
@@ -86,7 +114,7 @@ def _register(keys: list[str], registry: EvidenceRegistry) -> None:
     finally:
         if conn is not None:
             put_conn(conn)
-    by_key = {url_key(article.url): article for article in articles}
+    article_by_key = {url_key(article.url): article for article in articles}
     for key in keys:
-        if key in by_key:
-            registry.add_article(by_key[key], "summary", history=True)
+        if key in article_by_key:
+            registry.add_article(article_by_key[key], "summary", history=True)

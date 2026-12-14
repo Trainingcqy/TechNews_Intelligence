@@ -25,7 +25,8 @@ from agent.citations import split_status  # noqa: E402
 from agent.config import DEFAULT_ZONE, AgentConfig  # noqa: E402
 from agent.evidence import EvidenceRegistry  # noqa: E402
 from agent.llm import ModelCallError, ModelHandle, build_models, call_text, call_with_tools, coerce_to_text  # noqa: E402
-from agent.tools.registry import REPLY_TO_USER, PreparedCall, TurnState, prepare_call, tool_schemas  # noqa: E402
+from agent.tools.registry import REPLY_TO_USER, TurnState, prepare_call, tool_schemas  # noqa: E402
+from agent.tools.types import PreparedCall  # noqa: E402
 from agent.types import Article  # noqa: E402
 from common.script_env import load_env  # noqa: E402
 
@@ -75,9 +76,9 @@ def check_gather(handle: ModelHandle, config: AgentConfig) -> bool:
         print("失败：取证模型没有返回工具调用，而问题需要先检索")
         print(f"        回复前 {_PREVIEW_CHARS} 字：{text[:_PREVIEW_CHARS]!r}")
         return False
-    replies = [call for call in calls if call["name"] == REPLY_TO_USER]
-    if replies:
-        text = str(replies[0]["args"].get("text", "")).strip()
+    reply_calls = [call for call in calls if call["name"] == REPLY_TO_USER]
+    if reply_calls:
+        text = str(reply_calls[0]["args"].get("text", "")).strip()
         print("失败：取证模型调用 reply_to_user 直接回复，而问题需要先检索")
         print(f"        回复前 {_PREVIEW_CHARS} 字：{text[:_PREVIEW_CHARS]!r}")
         return False
@@ -85,14 +86,14 @@ def check_gather(handle: ModelHandle, config: AgentConfig) -> bool:
     ok = True
     for call in calls:
         # A fresh state per call, so that the duplicate and read-quota checks do not mask the argument validation.
-        prepared = prepare_call(0, call, state=TurnState(user_urls=set()), config=config)
-        args = json.dumps(call["args"], ensure_ascii=False)
+        prepared = prepare_call(0, call, state=TurnState(user_url_keys=set()), config=config)
+        args_json = json.dumps(call["args"], ensure_ascii=False)
         if isinstance(prepared, PreparedCall):
-            print(f"  {call['name']}  通过参数校验  {args}")
+            print(f"  {call['name']}  通过参数校验  {args_json}")
         else:
             ok = False
             print(f"  {call['name']}  未通过：{prepared.gather_text}")
-            print(f"      参数：{args}")
+            print(f"      参数：{args_json}")
     if not ok:
         print("失败：存在未通过 16.1 参数校验的工具调用")
     return ok

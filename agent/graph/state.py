@@ -13,7 +13,8 @@ from agent.citations import CitationCheck
 from agent.config import AgentConfig
 from agent.evidence import EvidenceRegistry
 from agent.llm import ModelHandle
-from agent.tools.registry import PreparedCall, ToolOutcome, ToolPayload, TurnState
+from agent.tools.registry import ToolPayload, TurnState
+from agent.tools.types import PreparedCall, ToolOutcome
 from agent.trace import Span
 from agent.types import Answer, ProcessItem, Progress
 
@@ -54,15 +55,16 @@ class TurnRuntime:
     followed_queries: list[str]
     now: datetime  # 本轮开始的时刻，在用户时区；两个模型拿到的当前时间都取它
     channel: str  # web, telegram, cli or eval; the gather prompt names where this entrance manages follows
-    process: list[tuple[str, ProcessItem]] = field(default_factory=list)  # each with the tool that produced it
-    read_ids: set[int] = field(default_factory=set)  # articles already in process
-    found: str = ""  # what the last step found, shown while the gather model weighs it
+    process_items: list[tuple[str, ProcessItem]] = field(default_factory=list)  # each with the tool that produced it
+    read_ids: set[int] = field(default_factory=set)  # articles already in process_items
+    found_text: str = ""  # what the last step found, shown while the gather model weighs it
     # 以下供请求记录使用。step 跨 gather、run_tool、collect 三个节点，节点之间不能经 ContextVar 传递，由这里持有。
     step_span: Span | None = None
     provenance: dict[str, dict] = field(default_factory=dict)  # 证据编号到登记与升级的位置
     route: dict | None = None
-    left_out: list[str] = field(default_factory=list)  # ids of the items left out of the brief, and of the reads whose body is
-    citations: CitationCheck | None = None
+    # ids of the items left out of the synthesis brief, and of the reads whose body is left out of it
+    left_out: list[str] = field(default_factory=list)
+    citation_check: CitationCheck | None = None
     stop: threading.Event | None = None  # set from another thread when the page stops the turn
 
     def check_stop(self) -> None:

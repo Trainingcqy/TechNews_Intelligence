@@ -52,7 +52,6 @@ CREATE TABLE IF NOT EXISTS news.article (
     event_at         TIMESTAMPTZ GENERATED ALWAYS AS (COALESCE(published_at, first_seen_at)) STORED,
 
     -- analysis output
-    title_zh         TEXT,
     summary          TEXT,
     topics           TEXT[] NOT NULL DEFAULT '{}',
     kind             TEXT,
@@ -70,7 +69,6 @@ CREATE TABLE IF NOT EXISTS news.article (
 
     search_tsv       tsvector GENERATED ALWAYS AS (
         setweight(to_tsvector('english', COALESCE(title, '')), 'A')
-        || setweight(to_tsvector('simple', COALESCE(title_zh, '')), 'A')
         || setweight(to_tsvector('english', COALESCE(summary, '')), 'B')
         || setweight(to_tsvector('simple', COALESCE(summary, '')), 'B')
     ) STORED,
@@ -79,6 +77,22 @@ CREATE TABLE IF NOT EXISTS news.article (
     updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- title_zh is no longer written. search_tsv reads it, so search_tsv is dropped first and added again without it;
+-- the block runs as one statement, so a failure leaves both columns in place.
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.columns
+               WHERE table_schema = 'news' AND table_name = 'article' AND column_name = 'title_zh') THEN
+        ALTER TABLE news.article DROP COLUMN search_tsv;
+        ALTER TABLE news.article DROP COLUMN title_zh;
+        ALTER TABLE news.article ADD COLUMN search_tsv tsvector GENERATED ALWAYS AS (
+            setweight(to_tsvector('english', COALESCE(title, '')), 'A')
+            || setweight(to_tsvector('english', COALESCE(summary, '')), 'B')
+            || setweight(to_tsvector('simple', COALESCE(summary, '')), 'B')
+        ) STORED;
+    END IF;
+END $$;
+
 CREATE INDEX IF NOT EXISTS idx_article_ready_event ON news.article (event_at DESC) WHERE status = 'ready';
 CREATE INDEX IF NOT EXISTS idx_article_queue ON news.article (status, next_attempt_at)
     WHERE status NOT IN ('ready', 'failed');
@@ -86,7 +100,6 @@ CREATE INDEX IF NOT EXISTS idx_article_publisher ON news.article (publisher_id);
 CREATE INDEX IF NOT EXISTS idx_article_topics ON news.article USING GIN (topics);
 CREATE INDEX IF NOT EXISTS idx_article_search_tsv ON news.article USING GIN (search_tsv);
 CREATE INDEX IF NOT EXISTS idx_article_title_trgm ON news.article USING GIN (title gin_trgm_ops);
-CREATE INDEX IF NOT EXISTS idx_article_title_zh_trgm ON news.article USING GIN (title_zh gin_trgm_ops);
 
 -- CREATE TABLE IF NOT EXISTS leaves an existing table as it is, so checks added later are (re)created here.
 -- A ready article must carry its labels; rows labelled by the legacy mapping are exempt until they are rebuilt.

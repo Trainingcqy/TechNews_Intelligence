@@ -1,0 +1,15 @@
+# The tools as MCP clients see them. A client keeps no evidence between calls, so it reads reports by their links.
+links = 'Evidence ids are valid only inside the result that lists them. The result ends with the link of every report it lists, and read_articles reads reports by these links.'
+scope = 'The news database holds English-language technology news from media outlets and official company sources.'
+
+[search_news]
+topic = 'Topic. Set it ONLY to limit the results to one topic; when empty, all topics are covered.'
+
+[browse_news]
+topic = 'Topic to browse. Set it ONLY to limit the results to one topic; when empty, all topics are covered.'
+
+[read_articles]
+description = '''
+Read the full text of reports by their links. Returns the title, publisher, date and text length of each report, followed by the text read. For a report without stored full text, it returns the title and summary.'''
+urls = 'Links of reports in the news database, such as those listed at the end of a search_news or browse_news result.'
+ids_rejected = 'read_articles reads reports by their urls. Evidence ids are valid only inside the result that lists them: pass the links listed at the end of that result.'

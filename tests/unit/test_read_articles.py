@@ -122,7 +122,7 @@ def test_article_without_body_registers_summary_and_skips_fetch(monkeypatch):
         'evidence',
         "Summary: 谷歌发布 Genie 4。",
     ]
-    assert (outcome.ok, outcome.error) == (False, outcome.gather_text)
+    assert (outcome.ok, outcome.error) == (True, None)
 
 
 def test_without_max_chars_the_whole_body_is_read(monkeypatch):

@@ -20,6 +20,7 @@ from agent.retrieval.search import SearchResult
 from agent.tools import read, registry
 from agent.trace import request_trace
 from agent.types import Article, StoryHit, StoryStats
+from common import prompt_text
 from common.urls import url_key
 
 ARTICLE = Article(
@@ -102,9 +103,7 @@ def test_call_tool_reads_library_url_without_user_provided_check(fake_db):
     assert result == {
         "status": "ok",
         "text": ('read_articles results:\n[E1] "Genie 4 adds audio" TechCrunch · 2026-11-12 | 4 characters in full; '
-                 'added to the evidence\n文章正文'),
-        "evidence": [{"eid": "E1", "url": ARTICLE.url, "title": "Genie 4 adds audio",
-                      "source": "TechCrunch", "published_at": "2026-11-12"}],
+                 f'added to the evidence\n文章正文\n\nLinks:\n[E1] {ARTICLE.url}'),
     }
 
 
@@ -124,27 +123,32 @@ def test_call_tool_search_and_browse_list_every_registered_evidence(monkeypatch,
 
     assert result["status"] == "ok"
     assert result["text"].startswith(header + ": 1 story\n[E1] Genie 4 adds audio")
-    assert [(row["eid"], row["source"], row["published_at"]) for row in result["evidence"]] == [
-        ("E1", "TechCrunch", "2026-11-12"), ("E2", "Example", "2026-11-10")]
+    assert result["text"].endswith(f"Links:\n[E1] {ARTICLE.url}\n[E2] {related.url}")
 
 
-def test_call_tool_errors_have_status_error(fake_db):
+def test_call_tool_errors_have_status_error(fake_db, persisted):
     assert call_tool("read_articles", {"urls": ["https://example.com/other"]}) == {
         "status": "error",
         "text": "read_articles results:\n[https://example.com/other] read failed: the link is not in the news database.",
-        "evidence": [],
     }
+    assert persisted[0].error_code == mcp_server.READ_FAILED
     assert call_tool("read_articles", {})["status"] == "error"
     unknown = call_tool("compare_sources", {})
-    assert (unknown["status"], unknown["text"], unknown["evidence"]) == (
-        "error", "Unknown tool: compare_sources. Available tools: search_news, browse_news, read_articles.", [])
+    assert (unknown["status"], unknown["text"]) == (
+        "error", "Unknown tool: compare_sources. Available tools: search_news, browse_news, read_articles.")
+
+
+def test_read_by_evidence_id_is_turned_away_toward_links(fake_db, persisted):
+    result = call_tool("read_articles", {"ids": ["E1"], "urls": [ARTICLE.url]})
+    assert result == {"status": "error", "text": prompt_text.text("mcp.read_articles.ids_rejected")}
+    assert persisted[0].error_code == mcp_server.IDS_NOT_ACCEPTED
 
 
 def test_each_call_starts_a_new_registry(fake_db):
     first = call_tool("read_articles", {"urls": [ARTICLE.url]})
     second = call_tool("read_articles", {"urls": [SECOND.url]})
-    assert [row["eid"] for row in first["evidence"]] == ["E1"]
-    assert [row["eid"] for row in second["evidence"]] == ["E1"]
+    assert first["text"].endswith(f"Links:\n[E1] {ARTICLE.url}")
+    assert second["text"].endswith(f"Links:\n[E1] {SECOND.url}")
     again = call_tool("read_articles", {"urls": [ARTICLE.url]})
     assert again["status"] == "ok"
 
@@ -189,8 +193,9 @@ def test_an_unexpected_failure_ends_the_trace_as_an_error(fake_db, persisted, mo
 
 
 def test_tools_and_corpus_are_served_over_the_protocol(fake_db, monkeypatch):
-    day = datetime(2026, 11, 20, tzinfo=timezone.utc)
-    monkeypatch.setattr(corpus, "_cache", (time.monotonic(), ([("media", 3, day, day, day)], [])))
+    earlier = datetime(2026, 11, 20, tzinfo=timezone.utc)
+    collected = datetime(2026, 11, 24, tzinfo=timezone.utc)
+    monkeypatch.setattr(corpus, "_cache", (time.monotonic(), ([("media", 3, earlier, collected, collected)], [])))
 
     async def session():
         async with Client(build_newsdb_server(), mode="legacy") as client:
@@ -201,11 +206,13 @@ def test_tools_and_corpus_are_served_over_the_protocol(fake_db, monkeypatch):
 
     listed, called, overview = asyncio.run(session())
 
-    specs = {spec.name: spec for spec in registry.TOOLS}
-    assert [(tool.name, tool.description, tool.input_schema) for tool in listed.tools] == [
-        (name, specs[name].description, specs[name].args_model.model_json_schema())
-        for name in ("search_news", "browse_news", "read_articles")]
+    tools = {tool.name: tool for tool in listed.tools}
+    assert list(tools) == ["search_news", "browse_news", "read_articles"]
+    note = corpus.format_collection_start(date(2026, 11, 24))
+    assert [note in tools[name].description for name in ("search_news", "browse_news")] == [True, True]
+    read_schema = tools["read_articles"].input_schema
+    assert ("ids" in read_schema["properties"], read_schema["required"]) == (False, ["urls"])
     expected = call_tool("read_articles", {"urls": ["https://example.com/other"]})
     assert ([block.text for block in called.content], called.structured_content, called.is_error) == (
-        [expected["text"]], expected, True)
+        [expected["text"]], None, True)
     assert [content.text for content in overview.contents] == [corpus.load_corpus_overview()]

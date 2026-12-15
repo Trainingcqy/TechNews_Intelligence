@@ -44,9 +44,10 @@ def calls(api, monkeypatch):  # noqa: ANN001
 
     def call_tool(name, arguments, *, transport="stdio", token_id=None):  # noqa: ANN001
         recorded.append((name, arguments, transport, token_id))
-        return {"status": "error", "text": "no stories", "evidence": []}
+        return {"status": "error", "text": "no stories"}
 
     monkeypatch.setattr(mcp_server, "call_tool", call_tool)
+    monkeypatch.setattr(mcp_server, "load_collection_start", lambda: None)
     return recorded
 
 
@@ -152,4 +153,4 @@ def test_tool_call_over_streamable_http_carries_the_token_id(api, calls, mode): 
     assert [tool.name for tool in listed.tools] == ["search_news", "browse_news", "read_articles"]
     assert calls == [("search_news", {"query": "Genie 4"}, "http", 2)]
     assert ([block.text for block in called.content], called.structured_content, called.is_error) == (
-        ["no stories"], {"status": "error", "text": "no stories", "evidence": []}, True)
+        ["no stories"], None, True)

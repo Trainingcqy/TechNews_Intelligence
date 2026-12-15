@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import time
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -70,7 +70,8 @@ def test_corpus_lookup_failure_returns_the_unavailable_text_and_warns(monkeypatc
 
 def test_corpus_range_is_rendered_in_the_user_zone(monkeypatch):
     # 11-20 00:00 and 11-24 20:00 UTC: 11-20 and 11-25 in Beijing, 11-19 and 11-24 in New York.
-    rows = [("media", 3, datetime(2026, 11, 20, tzinfo=timezone.utc), datetime(2026, 11, 24, 20, tzinfo=timezone.utc))]
+    first = datetime(2026, 11, 20, tzinfo=timezone.utc)
+    rows = [("media", 3, first, datetime(2026, 11, 24, 20, tzinfo=timezone.utc), first)]
     monkeypatch.setattr(corpus, "_cache", (time.monotonic(), (rows, [])))
     assert "from 2026-11-20 to 2026-11-25" in corpus.load_corpus_overview()
     with using_zone(ZoneInfo("America/New_York")):
@@ -79,11 +80,21 @@ def test_corpus_range_is_rendered_in_the_user_zone(monkeypatch):
 
 def test_corpus_roles_name_other_publishers_only_when_there_are_some(monkeypatch):
     day = datetime(2026, 11, 20, tzinfo=timezone.utc)
-    rows = [("media", 3, day, day), ("official", 2, day, day)]
+    rows = [("media", 3, day, day, day), ("official", 2, day, day, day)]
     monkeypatch.setattr(corpus, "_cache", (time.monotonic(), (rows, [])))
     assert "Articles by publisher role: official 2, media 3." in corpus.load_corpus_overview()
-    monkeypatch.setattr(corpus, "_cache", (time.monotonic(), ([*rows, ("unknown", 1, day, day)], [])))
+    monkeypatch.setattr(corpus, "_cache", (time.monotonic(), ([*rows, ("unknown", 1, day, day, day)], [])))
     assert "Articles by publisher role: official 2, media 3, other 1." in corpus.load_corpus_overview()
+
+
+def test_corpus_range_says_when_collection_began_only_when_reports_are_dated_earlier(monkeypatch):
+    earlier = datetime(2026, 11, 20, tzinfo=timezone.utc)
+    collected = datetime(2026, 11, 24, tzinfo=timezone.utc)
+    note = corpus.format_collection_start(date(2026, 11, 24))
+    monkeypatch.setattr(corpus, "_cache", (time.monotonic(), ([("media", 3, earlier, collected, collected)], [])))
+    assert note in corpus.load_corpus_overview()
+    monkeypatch.setattr(corpus, "_cache", (time.monotonic(), ([("media", 3, collected, collected, collected)], [])))
+    assert note not in corpus.load_corpus_overview()
 
 
 def test_call_tool_reads_library_url_without_user_provided_check(fake_db):
@@ -179,7 +190,7 @@ def test_an_unexpected_failure_ends_the_trace_as_an_error(fake_db, persisted, mo
 
 def test_tools_and_corpus_are_served_over_the_protocol(fake_db, monkeypatch):
     day = datetime(2026, 11, 20, tzinfo=timezone.utc)
-    monkeypatch.setattr(corpus, "_cache", (time.monotonic(), ([("media", 3, day, day)], [])))
+    monkeypatch.setattr(corpus, "_cache", (time.monotonic(), ([("media", 3, day, day, day)], [])))
 
     async def session():
         async with Client(build_newsdb_server(), mode="legacy") as client:

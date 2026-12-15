@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
+from datetime import date, datetime
 
 from agent.config import user_zone
 from agent.evidence import counted
@@ -20,18 +21,31 @@ UNAVAILABLE_TEXT = "The news database overview is temporarily unavailable."
 _cache: tuple[float, tuple[list[tuple], list[tuple]]] | None = None
 
 
+def format_collection_start(start: date) -> str:
+    return f"Collection began on {start.isoformat()}, so earlier dates are covered only partly."
+
+
+def _local_day(moment: datetime) -> date:
+    return moment.astimezone(user_zone()).date()
+
+
 def _render(kind_rows: list[tuple], publisher_rows: list[tuple]) -> str:
-    count_by_kind = {kind: count for kind, count, _, _ in kind_rows}
+    count_by_kind = {row[0]: row[1] for row in kind_rows}
     total = sum(count_by_kind.values())
-    first = min(row[2] for row in kind_rows).astimezone(user_zone()).date()
-    last = max(row[3] for row in kind_rows).astimezone(user_zone()).date()
+    first = _local_day(min(row[2] for row in kind_rows))
+    last = _local_day(max(row[3] for row in kind_rows))
+    start = _local_day(min(row[4] for row in kind_rows))
+    span =f"Range: {counted(total, 'article', 'articles')} from {first.isoformat()} to {last.isoformat()}."
+    # Feeds and sitemaps also list reports published before the first poll, so the earliest dates are sparse.
+    if first < start:
+        span += " " + format_collection_start(start)
     official = count_by_kind.get("official", 0)
     media = count_by_kind.get("media", 0)
     roles = f"Articles by publisher role: official {official}, media {media}"
     if total - official - media:
         roles += f", other {total - official - media}"
     return "\n".join([
-        f"Range: {counted(total, 'article', 'articles')} from {first.isoformat()} to {last.isoformat()}.",
+        span,
         roles + ".",
         "Main publishers: " + ", ".join(name for name, _ in publisher_rows) + ".",
         "Topics:",
@@ -40,17 +54,16 @@ def _render(kind_rows: list[tuple], publisher_rows: list[tuple]) -> str:
     ])
 
 
-def load_corpus_overview() -> str:
+def _load_rows() -> tuple[list[tuple], list[tuple]]:
     global _cache
     if _cache is not None and time.monotonic() - _cache[0] < CACHE_SECONDS:
-        return _render(*_cache[1])
-    conn = None
+        return _cache[1]
+    conn = get_conn()
     try:
-        conn = get_conn()
         cur = conn.cursor()
         cur.execute(
             """
-            SELECT p.kind, COUNT(*), MIN(a.event_at), MAX(a.event_at)
+            SELECT p.kind, COUNT(*), MIN(a.event_at), MAX(a.event_at), MIN(a.first_seen_at)
             FROM news.article a
             JOIN news.publisher p ON p.publisher_id = a.publisher_id
             WHERE a.status = 'ready'
@@ -72,13 +85,26 @@ def load_corpus_overview() -> str:
         )
         publisher_rows = cur.fetchall()
         cur.close()
-        text = _render(kind_rows, publisher_rows)
+    finally:
+        put_conn(conn)
+    _cache = (time.monotonic(), (kind_rows, publisher_rows))
+    return _cache[1]
+
+
+def load_corpus_overview() -> str:
+    try:
+        return _render(*_load_rows())
     except Exception:
         logger.exception("load_corpus_overview failed")
         warn("corpus_unavailable")
         return UNAVAILABLE_TEXT
-    finally:
-        if conn is not None:
-            put_conn(conn)
-    _cache = (time.monotonic(), (kind_rows, publisher_rows))
-    return text
+
+
+def load_collection_start() -> date | None:
+    """The day the first ready article was collected, or None when the database cannot be read."""
+    try:
+        kind_rows, _ = _load_rows()
+        return _local_day(min(row[4] for row in kind_rows))
+    except Exception:
+        logger.exception("load_collection_start failed")
+        return None

@@ -21,6 +21,7 @@ logger = logging.getLogger(__name__)
 
 _DETAIL_OUTPUT_CHARS = 2000
 _SUMMARY_ENDINGS = (".", "?", "!")
+_CLOSING_QUOTES = "\"'”’"
 
 
 class InvalidJson(ValueError):
@@ -64,7 +65,8 @@ def parse_analysis(raw: str) -> Analysis:
         validate_kind(analysis.kind)
     except ValueError as exc:
         raise SchemaViolation(str(exc)) from exc
-    if not analysis.summary.endswith(_SUMMARY_ENDINGS):
+    # American punctuation puts the final period inside a closing quote.
+    if not analysis.summary.rstrip(_CLOSING_QUOTES).endswith(_SUMMARY_ENDINGS):
         raise SchemaViolation("summary does not end with a period, a question mark or an exclamation mark")
     return analysis
 

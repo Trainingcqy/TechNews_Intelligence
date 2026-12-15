@@ -50,6 +50,12 @@ def test_parse_analysis_accepts_valid_output():
     assert analysis.model_dump() == _VALID
 
 
+@pytest.mark.parametrize("ending", ['."', ".”"])
+def test_parse_analysis_accepts_a_period_inside_closing_quotes(ending):
+    summary = 'Capital Group investment director Jayme Colosimo joins Ed Ludlow on "Bloomberg Tech' + ending
+    assert parse_analysis(_raw(summary=summary)).summary == summary
+
+
 @pytest.mark.parametrize("raw", ["Here is the result: {}", '```json\n{"kind": "news"}\n```', "[]"])
 def test_parse_analysis_rejects_non_object(raw):
     with pytest.raises(InvalidJson):
@@ -65,6 +71,7 @@ def test_parse_analysis_rejects_non_object(raw):
         {"summary": "Too short."},
         {"summary": "Swedish AI app builder Lovable reached $400 million in annual recurring revenue"},
         {"summary": "Swedish AI app builder Lovable reached $400 million in annual recurring revenue。"},
+        {"summary": 'Capital Group investment director Jayme Colosimo joins Ed Ludlow on "Bloomberg Tech"'},
     ],
 )
 def test_parse_analysis_rejects_schema_violations(changes):

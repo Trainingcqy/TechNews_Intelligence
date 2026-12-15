@@ -93,7 +93,7 @@ def _run(tmp_path, cases, fetch, models, **kwargs):
 
 
 def _row(article_id, story_id, text_score, semantic_score, exact_score):
-    return (article_id, f"https://example.com/{article_id}", f"Title {article_id}", "", f"Summary {article_id}",
+    return (article_id, f"https://example.com/{article_id}", f"Title {article_id}", f"Summary {article_id}",
             ["ai"], "news", "TechCrunch", "media", "en", PUBLISHED, PUBLISHED, "full", story_id,
             1.0, text_score, semantic_score, exact_score, 0.8)
 
@@ -115,7 +115,7 @@ def test_turn_record_carries_story_ids_retrieval_stages_and_the_brief(monkeypatc
     monkeypatch.setattr(retrieval_mod, "put_conn", lambda conn: None)
     monkeypatch.setattr(retrieval_mod, "get_query_embedding", lambda query: None)
     monkeypatch.setattr(retrieval_mod, "fetch_hybrid_rows", lambda cur, **kwargs: rows)
-    members = {row[13]: [retrieval_mod.candidate_from_row(row)["article"]] for row in rows}
+    members = {row[12]: [retrieval_mod.candidate_from_row(row)["article"]] for row in rows}
     monkeypatch.setattr(retrieval_mod, "fetch_story_members", lambda cur, ids: {i: members[i] for i in ids})
     monkeypatch.setattr(rerank_mod, "_call_jina_rerank", lambda *, candidates, **kwargs: [
         {**candidates[2], "rerank_score": 0.9}, {**candidates[0], "rerank_score": 0.5}])
@@ -192,8 +192,8 @@ def test_turn_record_puts_the_spans_in_step_order_and_attaches_retrieval_to_its_
         model_io={"f1": {"input_messages": [{"type": "system", "content": "rules"},
                                             {"type": "human", "content": message}], "output": {}}})
     answer = Answer(status="answered", text="Text [1][2].", request_id="r1", followed_queries=("OpenAI",),
-                    sources=(Source(1, "https://a.com/1", "A", "", "TechCrunch", "2026-11-29"),
-                             Source(2, "https://b.com/2", "B", "", "Verge", "2026-11-28")))
+                    sources=(Source(1, "https://a.com/1", "A", "TechCrunch", "2026-11-29"),
+                             Source(2, "https://b.com/2", "B", "Verge", "2026-11-28")))
     follows = [{"query": "OpenAI", "search_query": "OpenAI"}]
     clock = TAKEN_AT.astimezone(DEFAULT_ZONE)
 
@@ -301,7 +301,7 @@ def test_a_follow_applies_from_the_next_ask_and_record_turn_runs_on_the_turn_clo
     monkeypatch.setattr(memory, "add_follow", add_follow)
     monkeypatch.setattr(memory, "record_turn",
                         lambda user_key, answer: events.append(("record_turn", user_key, now_utc(), user_zone())))
-    article = Article(article_id=7, url="https://example.com/7", title="OpenAI launches", title_zh="", summary="",
+    article = Article(article_id=7, url="https://example.com/7", title="OpenAI launches", summary="",
                       topics=(), kind=None, publisher="TechCrunch", publisher_kind="media", lang="en",
                       published_at=PUBLISHED, first_seen_at=PUBLISHED, body_level="full", story_id=70)
     stats = StoryStats(story_id=70, report_count=1, publisher_count=1, publisher_kinds=("media",),

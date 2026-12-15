@@ -24,7 +24,7 @@ from app.schemas import ChatRequest
 from app import chat_service
 
 SOURCE = Source(
-    n=1, url="https://example.com/a", title="Title", title_zh="标题", source="Example", published_at="2026-11-12"
+    n=1, url="https://example.com/a", title="Title", source="Example", published_at="2026-11-12"
 )
 PROCESS = Process("检索 1 次", (ProcessItem("检索", "Genie 4", "最近 14 天内找到 1 条新闻"),))
 PROCESS_JSON = {"summary": "检索 1 次",
@@ -202,7 +202,6 @@ def test_persisted_turn_uses_history_message_format(env) -> None:  # noqa: ANN00
                         "n": 1,
                         "url": "https://example.com/a",
                         "title": "Title",
-                        "title_zh": "标题",
                         "source": "Example",
                         "published_at": "2026-11-12",
                     }

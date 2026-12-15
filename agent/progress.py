@@ -139,7 +139,7 @@ def _joined(actions: list[str]) -> str:
 
 
 def _read_titles(reads: list[ReadArticlesArgs], registry: EvidenceRegistry) -> list[str]:
-    titles = [_title(evidence.article) for args in reads for evidence in map(registry.get, args.ids) if evidence]
+    titles = [evidence.article.title for args in reads for evidence in map(registry.get, args.ids) if evidence]
     return titles + [(urlsplit(url).hostname or url).removeprefix("www.") for args in reads for url in args.urls]
 
 
@@ -198,17 +198,13 @@ def _first_reads(result: ReadResult, read_ids: set[int]) -> list[ProcessItem]:
     for item in result.items:
         if item.error is None and item.article.article_id not in read_ids:
             read_ids.add(item.article.article_id)
-            listed.append(ProcessItem(READ, _title(item.article), _published(item.article)))
+            listed.append(ProcessItem(READ, item.article.title, _published(item.article)))
     return listed
 
 
 def _joint(text: str) -> str:
     """The space that separates a date ending text from the Chinese that follows."""
     return " " if text and text[-1].isascii() else ""
-
-
-def _title(article: Article) -> str:
-    return article.title_zh or article.title
 
 
 def _published(article: Article) -> str:

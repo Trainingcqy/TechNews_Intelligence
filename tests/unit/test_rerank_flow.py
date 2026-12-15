@@ -55,9 +55,9 @@ class _FakeResponse:
         return dict(self._payload)
 
 
-def _row(article_id: int, title: str, title_zh: str, publisher: str, *, score: float, match_score: float = 0.5) -> tuple:
+def _row(article_id: int, title: str, publisher: str, *, score: float, match_score: float = 0.5) -> tuple:
     return (
-        article_id, f"https://{article_id}.com", title, title_zh, f"Summary {article_id}", ["ai"], "news",
+        article_id, f"https://{article_id}.com", title, f"Summary {article_id}", ["ai"], "news",
         publisher, "media", "en", datetime(2026, 4, 10, 10, 0, 0), datetime(2026, 4, 10, 11, 0, 0), "full",
         100 + article_id,
         score, 0.1, 0.2, 0.0, match_score,
@@ -65,8 +65,8 @@ def _row(article_id: int, title: str, title_zh: str, publisher: str, *, score: f
 
 
 ROWS = [
-    _row(1, "Headline A", "标题A", "TechCrunch", score=1.11),
-    _row(2, "Headline B", "", "The Verge", score=1.01),
+    _row(1, "Headline A", "TechCrunch", score=1.11),
+    _row(2, "Headline B", "The Verge", score=1.01),
 ]
 
 
@@ -195,8 +195,8 @@ def test_fetch_candidates_by_query_without_semantic_recall_never_warns_of_a_skip
 
 def test_fetch_candidates_by_query_keeps_sql_order_and_maps_columns() -> None:
     rows = [
-        _row(1, "Headline A", "标题A", "TechCrunch", score=2.0, match_score=0.3),
-        _row(2, "Headline B", "", "The Verge", score=1.5, match_score=0.9),
+        _row(1, "Headline A", "TechCrunch", score=2.0, match_score=0.3),
+        _row(2, "Headline B", "The Verge", score=1.5, match_score=0.9),
     ]
     fake_conn = _FakeConn(rows)
 
@@ -215,7 +215,7 @@ def test_fetch_candidates_by_query_keeps_sql_order_and_maps_columns() -> None:
     assert [item["url"] for item in candidates] == ["https://1.com", "https://2.com"]
     assert [item["score"] for item in candidates] == [2.0, 1.5]
     assert [item["match_score"] for item in candidates] == [0.3, 0.9]
-    assert [item["title"] for item in candidates] == ["标题A", "Headline B"]
+    assert [item["title"] for item in candidates] == ["Headline A", "Headline B"]
     assert [item["source_type"] for item in candidates] == ["TechCrunch", "The Verge"]
     assert candidates[0]["article"].story_id == 101
     assert (candidates[0]["article"].published_at, candidates[0]["article"].first_seen_at) == (
@@ -235,7 +235,7 @@ def test_fetch_candidates_by_query_rerank_on_uses_reranker_order(monkeypatch, tr
         assert json is not None
         assert json["query"] == "OpenAI"
         assert json["documents"] == [
-            "Title: 标题A\nSummary: Summary 1\nSource: TechCrunch\nURL: https://1.com",
+            "Title: Headline A\nSummary: Summary 1\nSource: TechCrunch\nURL: https://1.com",
             "Title: Headline B\nSummary: Summary 2\nSource: The Verge\nURL: https://2.com",
         ]
         assert timeout is not None

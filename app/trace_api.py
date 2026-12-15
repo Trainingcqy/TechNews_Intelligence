@@ -204,7 +204,7 @@ def _fetch_articles(article_ids: set[int]) -> dict[int, dict[str, Any]]:
         return {}
     rows = fetch_dicts(
         """
-        SELECT a.article_id, a.title, COALESCE(a.title_zh, '') AS title_zh, p.name AS publisher, a.url, a.event_at
+        SELECT a.article_id, a.title, p.name AS publisher, a.url, a.event_at
         FROM news.article a
         JOIN news.publisher p ON p.publisher_id = a.publisher_id
         WHERE a.article_id = ANY(%s)

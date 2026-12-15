@@ -130,8 +130,6 @@ def _render_article(evidence: Evidence, told_on: date | None, follows: list[str]
     lines = [f"[{evidence.eid}] Publisher: {article.publisher}, {PUBLISHER_KIND_LABELS[article.publisher_kind]} | "
              f"Date: {local_day(article.published_at)}",
              f"Title: {article.title}"]
-    if article.title_zh:
-        lines.append(f"Chinese title: {article.title_zh}")
     meta = []
     if article.topics:
         meta.append("Topics: " + ", ".join(article.topics))

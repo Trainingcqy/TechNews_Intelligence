@@ -238,7 +238,6 @@ def _source(n: int, evidence: Evidence) -> Source:
         n=n,
         url=article.url,
         title=article.title,
-        title_zh=article.title_zh,
         source=article.publisher,
         published_at=local_day(article.published_at),
     )

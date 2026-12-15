@@ -104,7 +104,7 @@ function scrollToBottom() {
 function sourceView(source) {
   return {
     n: source.n,
-    title: source.title_zh || source.title,
+    title: source.title,
     // Vue binds href verbatim and source URLs come from external feeds.
     href: /^https?:\/\//i.test(source.url) ? source.url : null,
     meta: [source.source, source.published_at].filter(Boolean).join(" ")

@@ -24,7 +24,6 @@ class SourceItem(BaseModel):
     n: int
     url: str
     title: str
-    title_zh: str = ""
     source: str = ""
     published_at: str = ""
 

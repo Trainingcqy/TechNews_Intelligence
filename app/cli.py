@@ -35,7 +35,7 @@ def main():
 def _print_answer(answer) -> None:
     print(f"Agent: {answer.text}")
     for source in answer.sources:
-        print(f"  [{source.n}] {source.title_zh or source.title} {source.url}")
+        print(f"  [{source.n}] {source.title} {source.url}")
     print()
 
 

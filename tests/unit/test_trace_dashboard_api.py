@@ -99,8 +99,8 @@ def test_get_run_returns_spans_and_resolves_referenced_materials(trace_api_mod, 
             return (["span_id", "parent_span_id", "kind", "name", "status", "started_at_ms", "finished_at_ms",
                      "input", "output", "attributes", "warnings", "error_code", "error_message", "exception"], spans)
         assert "FROM news.article" in sql and params == ([30, 31, 32],)
-        return (["article_id", "title", "title_zh", "publisher", "url", "event_at"],
-                [(30, "Genie 4 adds audio", "", "TechCrunch", "https://techcrunch.com/genie-4", STARTED)])
+        return (["article_id", "title", "publisher", "url", "event_at"],
+                [(30, "Genie 4 adds audio", "TechCrunch", "https://techcrunch.com/genie-4", STARTED)])
 
     _install_db(monkeypatch, trace_api_mod, _handler)
     response = _get(trace_api_mod, "/trace-api/runs/r1")
@@ -110,6 +110,6 @@ def test_get_run_returns_spans_and_resolves_referenced_materials(trace_api_mod, 
     assert payload["run"]["started_at"] == "2026-11-22T08:30:00+00:00"
     assert [(span["span_id"], span["parent_span_id"], span["kind"]) for span in payload["spans"]] == [
         ("s1", None, "step"), ("s2", "s1", "tool"), ("s3", "s2", "retrieval")]
-    assert payload["articles"] == {"30": {"title": "Genie 4 adds audio", "title_zh": "", "publisher": "TechCrunch",
+    assert payload["articles"] == {"30": {"title": "Genie 4 adds audio", "publisher": "TechCrunch",
                                           "url": "https://techcrunch.com/genie-4",
                                           "event_at": "2026-11-22T08:30:00+00:00"}}

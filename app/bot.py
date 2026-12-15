@@ -291,7 +291,7 @@ def _format_for_telegram(text: str, sources=()) -> str:
     - everything else is HTML-escaped, so that Telegram can parse it
     """
     url_by_citation = {str(s.n): s.url for s in sources}
-    title_by_url = {s.url: s.title_zh or s.title for s in sources}
+    title_by_url = {s.url: s.title for s in sources}
     html_lines = []
     for line in text.split("\n"):
         html_line = _render_line(line, title_by_url)
@@ -299,7 +299,7 @@ def _format_for_telegram(text: str, sources=()) -> str:
             html_lines.append(_linkify_numeric_citations_html(html_line, url_by_citation))
     if sources:
         html_lines += ["", "<b>来源</b>"]
-        html_lines += [f"- [{s.n}] {_render_anchor(s.url, s.title_zh or s.title)}" for s in sources]
+        html_lines += [f"- [{s.n}] {_render_anchor(s.url, s.title)}" for s in sources]
     return "\n".join(html_lines)
 
 

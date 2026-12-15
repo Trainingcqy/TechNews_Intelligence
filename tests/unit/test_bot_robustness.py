@@ -61,10 +61,10 @@ class _ThinkingMessage:
         return None
 
 
-def _source(n: int, url: str, title: str, title_zh: str = ""):
+def _source(n: int, url: str, title: str):
     from agent.types import Source
 
-    return Source(n=n, url=url, title=title, title_zh=title_zh, source="Pub", published_at="2026-11-12")
+    return Source(n=n, url=url, title=title, source="Pub", published_at="2026-11-12")
 
 
 def _answer(status: str = "answered", text: str = "", sources=()):
@@ -95,7 +95,7 @@ def test_reply_text_with_retry_raises_after_max_attempts(bot_mod) -> None:  # no
 def test_send_reply_uses_answer_and_html_fallback(bot_mod) -> None:  # noqa: ANN001
     os.environ["BOT_SEND_RETRY_ATTEMPTS"] = "0"
     msg = _FakeMessage(fail_html=True)
-    answer = _answer(text="结论 [1]", sources=[_source(1, "https://a.com/n1", "A", "中文A")])
+    answer = _answer(text="结论 [1]", sources=[_source(1, "https://a.com/n1", "Title A")])
 
     with patch.object(bot_mod, "get_conn", side_effect=AssertionError("bot should not query DB when sending")):
         asyncio.run(bot_mod._send_reply(msg, answer))  # pylint: disable=protected-access
@@ -103,12 +103,12 @@ def test_send_reply_uses_answer_and_html_fallback(bot_mod) -> None:  # noqa: ANN
     assert len(msg.calls) == 2
     first_text, first_kwargs = msg.calls[0]
     assert first_kwargs.get("parse_mode") == "HTML"
-    assert '<a href="https://a.com/n1">中文A</a>' in first_text
+    assert '<a href="https://a.com/n1">Title A</a>' in first_text
 
     second_text, second_kwargs = msg.calls[-1]
     assert second_kwargs.get("parse_mode") is None
     assert "<a" not in second_text
-    assert "- [1] 中文A" in second_text
+    assert "- [1] Title A" in second_text
 
 
 def test_rate_limit_blocks_with_retry_after(bot_mod) -> None:  # noqa: ANN001
@@ -166,7 +166,7 @@ def test_handle_message_error_answer_not_pollute_history(bot_mod) -> None:  # no
 def test_handle_message_appends_model_message_format_and_passes_history(bot_mod) -> None:  # noqa: ANN001
     chat_id = 1001
     calls: list[tuple[str, list[dict], dict]] = []
-    sources = [_source(1, "https://a.com/n1", "A", "中文A")]
+    sources = [_source(1, "https://a.com/n1", "Title A")]
     answers = [
         _answer(text="第一轮 [1]", sources=sources),
         _answer(status="insufficient", text="第二轮"),
@@ -185,7 +185,7 @@ def test_handle_message_appends_model_message_format_and_passes_history(bot_mod)
         "parts": [{"text": "第一轮 [1]"}],
         "status": "answered",
         "sources": [
-            {"n": 1, "url": "https://a.com/n1", "title": "A", "title_zh": "中文A", "source": "Pub", "published_at": "2026-11-12"}
+            {"n": 1, "url": "https://a.com/n1", "title": "Title A", "source": "Pub", "published_at": "2026-11-12"}
         ],
     }
     assert calls[0][1] == []

@@ -20,7 +20,7 @@ from common import prompt_text
 from common.urls import url_key
 
 RAISED = Article(
-    article_id=41, url="https://www.datacenterdynamics.com/megaspeed/", title="Megaspeed raises funds", title_zh="",
+    article_id=41, url="https://www.datacenterdynamics.com/megaspeed/", title="Megaspeed raises funds",
     summary="Megaspeed raised funds.", topics=("chips",), kind="news", publisher="Data Center Dynamics",
     publisher_kind="media", lang="en",
     published_at=datetime(2026, 11, 23, 18, 0, tzinfo=timezone.utc),  # 11-24 in Beijing, 11-23 in New York

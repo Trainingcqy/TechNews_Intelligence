@@ -30,7 +30,7 @@ from agent.trace import request_trace, trace_span
 from agent.types import Article, StoryHit, StoryStats
 
 PUBLISHED = datetime(2026, 11, 24, 8, 0, tzinfo=timezone.utc)
-ARTICLE = Article(article_id=30, url="https://example.com/a", title="Nvidia unveils Rubin", title_zh="",
+ARTICLE = Article(article_id=30, url="https://example.com/a", title="Nvidia unveils Rubin",
                   summary="Nvidia announced Rubin.", topics=("chips",), kind="release", publisher="TechCrunch",
                   publisher_kind="media", lang="en", published_at=PUBLISHED, first_seen_at=PUBLISHED,
                   body_level="full", story_id=5)

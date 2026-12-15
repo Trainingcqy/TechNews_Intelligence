@@ -13,7 +13,6 @@ ARTICLE_COLUMNS = """
             a.article_id,
             a.url,
             a.title,
-            COALESCE(a.title_zh, '') AS title_zh,
             COALESCE(a.summary, '') AS summary,
             a.topics,
             a.kind,
@@ -31,13 +30,12 @@ ARTICLE_JOINS = """
 
 
 def article_from_row(row: tuple) -> Article:
-    (article_id, url, title, title_zh, summary, topics, kind, publisher, publisher_kind,
-     lang, event_at, first_seen_at, body_level, story_id) = row[:14]
+    (article_id, url, title, summary, topics, kind, publisher, publisher_kind,
+     lang, event_at, first_seen_at, body_level, story_id) = row[:13]
     return Article(
         article_id=article_id,
         url=url,
         title=title,
-        title_zh=title_zh,
         summary=summary,
         topics=tuple(topics or ()),
         kind=kind,

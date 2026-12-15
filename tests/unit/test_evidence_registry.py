@@ -10,7 +10,6 @@ ARTICLE = Article(
     article_id=30,
     url="https://techcrunch.com/genie-4",
     title="Google’s Genie 4 world model adds audio, more realistic worlds",
-    title_zh="谷歌 Genie 4 世界模型新增音频与更真实的场景",
     summary="谷歌发布 Genie 4。",
     topics=("ai",),
     kind="release",
@@ -30,7 +29,7 @@ STATS = StoryStats(
     first_at=datetime(2026, 11, 10, 16, tzinfo=timezone.utc),
     last_at=datetime(2026, 11, 12, 16, tzinfo=timezone.utc),
 )
-OTHER = replace(ARTICLE, article_id=31, url="https://theverge.com/genie-4", title="Genie 4 arrives", title_zh="",
+OTHER = replace(ARTICLE, article_id=31, url="https://theverge.com/genie-4", title="Genie 4 arrives",
                 kind="news", publisher="The Verge")
 
 
@@ -84,7 +83,6 @@ def _two_fulltext_registry() -> EvidenceRegistry:
 ARTICLE_BLOCK = (
     "[E2] Publisher: TechCrunch, media | Date: 2026-11-12\n"
     "Title: Google’s Genie 4 world model adds audio, more realistic worlds\n"
-    "Chinese title: 谷歌 Genie 4 世界模型新增音频与更真实的场景\n"
     "Topics: ai | Type: release\n"
     "Coverage: 5 reports, 3 publishers, including an official publisher, first 2026-11-11, latest 2026-11-13\n"
     "Summary: 谷歌发布 Genie 4。"
@@ -109,7 +107,7 @@ def test_render_omits_optional_lines_and_marks_missing_body() -> None:
     registry = EvidenceRegistry()
     registry.add_article(_article(9, "https://a.com/listed"), "listed")
     registry.add_article(
-        replace(ARTICLE, title_zh="", body_level="excerpt", topics=("ai", "software"), kind=None),
+        replace(ARTICLE, body_level="excerpt", topics=("ai", "software"), kind=None),
         "summary",
         replace(STATS, publisher_kinds=("media",)),
     )
@@ -174,7 +172,6 @@ def test_brief_marks_entries_cited_in_a_past_answer_once_told_is_written() -> No
     assert marked == (
         "[E1] Publisher: TechCrunch, media | Date: 2026-11-12\n"
         "Title: Google’s Genie 4 world model adds audio, more realistic worlds\n"
-        "Chinese title: 谷歌 Genie 4 世界模型新增音频与更真实的场景\n"
         "Topics: ai | Type: release\n"
         "Coverage: 5 reports, 3 publishers, including an official publisher, first 2026-11-11, latest 2026-11-13\n"
         "Cited in the answer on 2026-11-25\n"

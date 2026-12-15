@@ -178,7 +178,7 @@ export function hasStages(node) {
 
 export function articleTitle(trace, articleId) {
   const article = trace.articles[String(articleId)];
-  return article ? article.title_zh || article.title : `文章 ${articleId}`;
+  return article ? article.title : `文章 ${articleId}`;
 }
 
 export function articleMeta(trace, articleId) {

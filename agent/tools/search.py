@@ -103,8 +103,6 @@ def _render_scope(args: SearchNewsArgs | BrowseNewsArgs) -> str:
 def render_hit(hit: StoryHit, lead_eid: str, related_eids: list[str], told_on: date | None) -> list[str]:
     lead = hit.lead
     lines = [f"[{lead_eid}] {lead.title}"]
-    if lead.title_zh:
-        lines.append(INDENT + lead.title_zh)
     coverage = _render_stats(hit.stats)
     if told_on is not None:
         coverage += f"; cited in the answer on {told_on}"

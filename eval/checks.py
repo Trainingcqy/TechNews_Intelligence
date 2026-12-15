@@ -433,7 +433,6 @@ def absent(term: str) -> Precondition:
             LEFT JOIN news.article_body b ON b.article_id = a.article_id
             WHERE a.status = 'ready'
               AND (strpos(lower(a.title), lower(%(term)s)) > 0
-                   OR strpos(lower(COALESCE(a.title_zh, '')), lower(%(term)s)) > 0
                    OR strpos(lower(COALESCE(a.summary, '')), lower(%(term)s)) > 0
                    OR strpos(lower(COALESCE(b.text, '')), lower(%(term)s)) > 0)
             ORDER BY a.article_id
@@ -483,8 +482,7 @@ def stories(term: str, *, days: int, at_least: int) -> Precondition:
             WHERE a.status = 'ready'
               AND a.event_at <= %(taken_at)s
               AND a.event_at > %(taken_at)s - make_interval(days => %(days)s)
-              AND (strpos(lower(a.title), lower(%(term)s)) > 0
-                   OR strpos(lower(COALESCE(a.title_zh, '')), lower(%(term)s)) > 0)
+              AND strpos(lower(a.title), lower(%(term)s)) > 0
             """,
             {"term": term, "days": days, "taken_at": snapshot.taken_at},
         )

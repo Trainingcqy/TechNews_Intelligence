@@ -24,7 +24,7 @@ from eval.judge import (
 from eval.records import read_jsonl
 
 ARTICLE = Article(
-    article_id=1, url="https://a.com/1", title="Nvidia revenue rises", title_zh="英伟达营收增长", summary="营收增长。",
+    article_id=1, url="https://a.com/1", title="Nvidia revenue rises", summary="营收增长。",
     topics=("ai",), kind="news", publisher="Reuters", publisher_kind="media", lang="en",
     published_at=datetime(2026, 11, 11, 16, 30, tzinfo=timezone.utc),
     first_seen_at=datetime(2026, 11, 11, 16, 30, tzinfo=timezone.utc), body_level="full", story_id=5,
@@ -140,7 +140,7 @@ def test_split_brief_round_trip():
     stats = StoryStats(story_id=5, report_count=4, publisher_count=3, publisher_kinds=("media",),
                        first_at=ARTICLE.published_at, last_at=ARTICLE.published_at)
     registry.add_article(ARTICLE, "summary", stats)
-    registry.add_article(replace(ARTICLE, article_id=2, url="https://a.com/2", title_zh=""), "listed")
+    registry.add_article(replace(ARTICLE, article_id=2, url="https://a.com/2"), "listed")
     registry.add_article(replace(ARTICLE, article_id=3, url="https://a.com/3", body_level="excerpt"), "summary")
     registry.add_article(replace(ARTICLE, article_id=4, url="https://a.com/4", title="Full"), "listed")
     registry.set_fulltext("E4", "First paragraph.\n\nSecond paragraph cites [E1] Title: x.\n", 60, False)

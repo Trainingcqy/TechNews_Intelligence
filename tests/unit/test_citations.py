@@ -21,7 +21,6 @@ ARTICLE = Article(
     article_id=1,
     url="https://a.com/1",
     title="Title 1",
-    title_zh="标题 1",
     summary="",
     topics=("ai",),
     kind="news",
@@ -41,12 +40,12 @@ def _registry() -> EvidenceRegistry:
     registry.add_article(ARTICLE, "summary")
     registry.add_article(replace(ARTICLE, article_id=2, url="https://a.com/2", story_id=20), "listed")
     registry.add_article(
-        replace(ARTICLE, article_id=3, url="https://b.com/3", title="Title 3", title_zh="", publisher="Google",
+        replace(ARTICLE, article_id=3, url="https://b.com/3", title="Title 3", publisher="Google",
                 published_at=datetime(2026, 11, 10, 16, tzinfo=timezone.utc), story_id=30),
         "summary",
     )
     registry.add_article(
-        replace(ARTICLE, article_id=4, url="https://c.com/4", title="Title 4", title_zh="", publisher="The Verge",
+        replace(ARTICLE, article_id=4, url="https://c.com/4", title="Title 4", publisher="The Verge",
                 story_id=30),
         "listed",
     )
@@ -92,10 +91,10 @@ def test_resolve_renumbers_in_first_appearance_order() -> None:
     assert text == "甲 [1]，乙 [2]，丙 [1][3]。"
     assert check == CitationCheck(cited=(("E3", 1), ("E1", 2), ("E4", 3)))
     assert sources == (
-        Source(n=1, url="https://b.com/3", title="Title 3", title_zh="", source="Google", published_at="2026-11-11"),
-        Source(n=2, url="https://a.com/1", title="Title 1", title_zh="标题 1", source="TechCrunch",
+        Source(n=1, url="https://b.com/3", title="Title 3", source="Google", published_at="2026-11-11"),
+        Source(n=2, url="https://a.com/1", title="Title 1", source="TechCrunch",
                published_at="2026-11-12"),
-        Source(n=3, url="https://c.com/4", title="Title 4", title_zh="", source="The Verge",
+        Source(n=3, url="https://c.com/4", title="Title 4", source="The Verge",
                published_at="2026-11-12"),
     )
 

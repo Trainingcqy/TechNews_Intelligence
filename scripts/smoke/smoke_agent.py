@@ -40,7 +40,6 @@ def _synthetic_registry() -> EvidenceRegistry:
         article_id=1,
         url="https://example.com/genie-4",
         title="Google’s Genie 4 world model adds audio, more realistic worlds",
-        title_zh="谷歌 Genie 4 世界模型新增音频与更真实的场景",
         summary="谷歌发布 Genie 4 世界模型，新增音频生成，生成的虚拟场景在物理表现上更接近真实。",
         topics=("ai",),
         kind="release",

@@ -10,15 +10,15 @@ from eval.gold import ArticleFacts, Corpus, check
 CORPUS = Corpus(
     stories={10: [100, 101], 20: [200], 30: [300], 40: [400], 50: [500]},
     articles={
-        100: ArticleFacts(10, "OpenAI closes funding round", "OpenAI 完成融资", "OpenAI raised $6.6 billion.",
+        100: ArticleFacts(10, "OpenAI closes funding round", "OpenAI raised $6.6 billion.",
                           "OpenAI said it raised $6.6 billion at a valuation of $157 billion."),
-        101: ArticleFacts(10, "New funding for OpenAI", None, None, None),
-        200: ArticleFacts(20, "Chip export rules tightened", "芯片出口规则收紧", "The rules cover advanced chips.",
+        101: ArticleFacts(10, "New funding for OpenAI", None, None),
+        200: ArticleFacts(20, "Chip export rules tightened", "The rules cover advanced chips.",
                           "The rules take effect on March 3, according to the notice."),
-        300: ArticleFacts(30, "Rollout continues", None, "The rollout continues.", "Phase two began in April."),
-        400: ArticleFacts(40, "A mention", None, None, None),
-        500: ArticleFacts(50, "Unrelated", None, None, None),
-        600: ArticleFacts(None, "Bodiless", None, "No body.", None),
+        300: ArticleFacts(30, "Rollout continues", "The rollout continues.", "Phase two began in April."),
+        400: ArticleFacts(40, "A mention", None, None),
+        500: ArticleFacts(50, "Unrelated", None, None),
+        600: ArticleFacts(None, "Bodiless", "No body.", None),
     },
     present_terms={"Zorblax"},
     first_day=date(2026, 10, 1),
@@ -147,7 +147,6 @@ def test_fact(change, expected):
 
 @pytest.mark.parametrize("change, expected", [
     (setting(["facts", 0, "keys"], ["Export"]), ["body_only"]),
-    (setting(["facts", 0, "keys"], ["芯片"]), ["body_only"]),
     (setting(["facts", 0, "keys"], ["advanced CHIPS"]), ["body_only"]),
     (setting(["facts", 0, "keys"], ["march 3", "rules", "notice"]), ["body_only"]),
     (lambda q: q["facts"].append({**q["facts"][0], "keys": ["rules"]}), ["body_only"]),

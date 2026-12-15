@@ -38,8 +38,7 @@ _FILTERS = """
               AND (%(seen_after)s::timestamptz IS NULL OR a.first_seen_at > %(seen_after)s)
               AND (%(exclude_url_keys)s::text[] IS NULL OR a.url_key <> ALL(%(exclude_url_keys)s::text[]))"""
 
-_TRGM_HIT = """(similarity(LOWER(COALESCE(a.title, '')), LOWER(q.raw_query)) >= %(trgm_threshold)s
-                     OR similarity(LOWER(COALESCE(a.title_zh, '')), LOWER(q.raw_query)) >= %(trgm_threshold)s)"""
+_TRGM_HIT = "similarity(LOWER(COALESCE(a.title, '')), LOWER(q.raw_query)) >= %(trgm_threshold)s"
 
 
 def clamp_int(value: int, minimum: int, maximum: int) -> int:
@@ -112,8 +111,7 @@ def fetch_hybrid_rows(
         lexical_order = ""
 
     pattern = exact_pattern(query_clean)
-    title_hit = "(" + " OR ".join(literal_match(column, pattern, "q.raw_query")
-                                  for column in ("a.title", "COALESCE(a.title_zh, '')")) + ")"
+    title_hit = literal_match("a.title", pattern, "q.raw_query")
     summary_hit = literal_match("COALESCE(a.summary, '')", pattern, "q.raw_query")
 
     semantic_cte = f"""
@@ -286,7 +284,7 @@ def candidate_from_row(row: tuple) -> dict[str, Any]:
         "semantic_score": semantic_score,
         "exact_score": exact_score,
         "match_score": match_score,
-        "title": article.title_zh or article.title,
+        "title": article.title,
         "summary": article.summary,
         "source_type": article.publisher,
         "url": article.url,

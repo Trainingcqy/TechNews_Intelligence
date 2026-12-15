@@ -10,7 +10,6 @@ class Article:
     article_id: int
     url: str
     title: str  # 原标题
-    title_zh: str  # 中文标题，可为空串
     summary: str
     topics: tuple[str, ...]
     kind: str | None
@@ -59,7 +58,6 @@ class Source:
     n: int
     url: str
     title: str
-    title_zh: str
     source: str  # 发布方名称
     published_at: str  # YYYY-MM-DD
 

@@ -110,7 +110,7 @@ function upgradeLabel(row) {
                 :href="source.url"
                 target="_blank"
                 rel="noreferrer"
-              >{{ source.title_zh || source.title }}</a> <span class="muted">{{ source.source }} {{ source.published_at }}</span>
+              >{{ source.title }}</a> <span class="muted">{{ source.source }} {{ source.published_at }}</span>
             </span>
           </li>
         </ol>

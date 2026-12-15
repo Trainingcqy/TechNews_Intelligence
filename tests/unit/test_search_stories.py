@@ -19,7 +19,7 @@ def _at(day: int) -> datetime:
 
 
 BASE = Article(
-    article_id=0, url="", title="t", title_zh="", summary="", topics=("ai",), kind="news",
+    article_id=0, url="", title="t", summary="", topics=("ai",), kind="news",
     publisher="TechCrunch", publisher_kind="media", lang="en", published_at=_at(10), first_seen_at=_at(10),
     body_level="full", story_id=0,
 )

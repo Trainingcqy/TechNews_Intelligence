@@ -33,7 +33,6 @@ _STORY_KEY_RE = re.compile(r"[1-9][0-9]*")
 class ArticleFacts:
     story_id: int | None
     title: str
-    title_zh: str | None
     summary: str | None
     body: str | None  # loaded only for the articles a question names
 
@@ -86,7 +85,7 @@ def load(questions: Mapping[str, Question], cur: Any, snapshot: Snapshot) -> Cor
     story_ids, article_ids, terms = _named(questions)
     cur.execute(
         """
-        SELECT a.article_id, m.story_id, a.title, a.title_zh, a.summary,
+        SELECT a.article_id, m.story_id, a.title, a.summary,
                CASE WHEN a.article_id = ANY(%(articles)s::bigint[]) THEN b.text END
         FROM news.article a
         LEFT JOIN news.story_member m ON m.article_id = a.article_id
@@ -99,8 +98,8 @@ def load(questions: Mapping[str, Question], cur: Any, snapshot: Snapshot) -> Cor
     )
     articles: dict[int, ArticleFacts] = {}
     stories: dict[int, list[int]] = {}
-    for article_id, story_id, title, title_zh, summary, body in cur.fetchall():
-        articles[article_id] = ArticleFacts(story_id, title, title_zh, summary, body)
+    for article_id, story_id, title, summary, body in cur.fetchall():
+        articles[article_id] = ArticleFacts(story_id, title, summary, body)
         if story_id in story_ids:
             stories.setdefault(story_id, []).append(article_id)
     cur.execute(
@@ -113,7 +112,6 @@ def load(questions: Mapping[str, Question], cur: Any, snapshot: Snapshot) -> Cor
             LEFT JOIN news.article_body b ON b.article_id = a.article_id
             WHERE a.status = 'ready'
               AND (strpos(lower(a.title), lower(t.term)) > 0
-                   OR strpos(lower(COALESCE(a.title_zh, '')), lower(t.term)) > 0
                    OR strpos(lower(COALESCE(a.summary, '')), lower(t.term)) > 0
                    OR strpos(lower(COALESCE(b.text, '')), lower(t.term)) > 0))
         """,
@@ -292,7 +290,7 @@ def _keys_outside_body(keys: list[str], groups: list[list[int]], corpus: Corpus)
     members = [member for group in groups for story in group for member in corpus.stories.get(story, [])]
     found = []
     for key in keys:
-        places = ((member, field) for member in members for field in ("title", "title_zh", "summary")
+        places = ((member, field) for member in members for field in ("title", "summary")
                   if _contains(getattr(corpus.articles[member], field), key))
         place = next(places, None)
         if place is not None:

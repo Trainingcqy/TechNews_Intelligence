@@ -73,7 +73,7 @@ def prepare(state, config) -> dict:
     runtime.emit(progress.UNDERSTANDING)
     return {
         "context_messages": context.messages,
-        "messages": [SystemMessage(system), *context.messages, HumanMessage(question)],
+        "messages": [SystemMessage(system), *context.messages, HumanMessage(prompts.render_gather_user(question))],
         "step": 0,
     }
 
@@ -283,13 +283,15 @@ def _route_after_tools(runtime: TurnRuntime, state, citable_count: int) -> dict:
         runtime.route["reply"] = follows_reply
     if decision == "synthesize":
         return {}
-    text = _render_not_found(follows_reply, follow_checks, reply_language(state["question"]))
+    text = _render_not_found(follows_reply, follow_checks, reply_language(state["question"]),
+                             prompts.follow_entrance(runtime.channel))
     return {"answer": Answer(status="not_found", text=text)}
 
 
-def _render_not_found(follows_reply: str | None, follow_checks: list[FollowCheck], language: str) -> str:
+def _render_not_found(follows_reply: str | None, follow_checks: list[FollowCheck], language: str,
+                      entrance: str) -> str:
     if follows_reply == "no_follows":
-        return NO_FOLLOWS_TEXT[language]
+        return NO_FOLLOWS_TEXT[language][entrance]
     if follows_reply == "no_new_reports":
         return no_new_reports_text(language, [
             (check.follow.query, _local_date(searched_since(check)), check.days) for check in follow_checks])

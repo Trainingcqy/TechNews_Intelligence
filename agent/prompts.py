@@ -31,14 +31,28 @@ def final_clock(now: datetime) -> str:
     return _clock("final.clock", now)
 
 
+def follow_entrance(channel: str) -> str:
+    """Where the user manages follows: telegram, or web for every other channel."""
+    return "telegram" if channel == "telegram" else "web"
+
+
+def _question_language(question: str) -> str:
+    return "Chinese" if has_cjk(question) else "English"
+
+
 def render_gather_system(now: datetime, corpus: str, omitted: int, shown: int, channel: str) -> str:
     clock = gather_clock(now)
     if omitted > 0:
         note = prompt_text.render("gather.omitted_turns", omitted=counted(omitted, "earlier turn", "earlier turns"),
                                   shown=counted(shown, "turn", "turns"))
         clock = f"{clock}\n{note}"
-    place = prompt_text.text(f"gather.follow_place.{'telegram' if channel == 'telegram' else 'web'}")
+    place = prompt_text.text(f"gather.follow_place.{follow_entrance(channel)}")
     return prompt_text.render("gather.system", clock=clock, corpus=corpus, follow_place=place)
+
+
+def render_gather_user(question: str) -> str:
+    # Named next to the question, since the system prompt's rule alone does not keep direct replies to its language.
+    return prompt_text.render("gather.user", language=_question_language(question), question=question)
 
 
 def render_final_user(question: str, registry: EvidenceRegistry, max_chars: int,
@@ -46,6 +60,5 @@ def render_final_user(question: str, registry: EvidenceRegistry, max_chars: int,
     """The synthesis user message, and the evidence ids left out of its brief, see render_for_synthesis."""
     brief, left_out = render_for_synthesis(registry, max_chars)
     # Named next to the question, since the system prompt's rule alone does not keep the writer to its language.
-    language = "Chinese" if has_cjk(question) else "English"
-    return prompt_text.render("final.user", clock=final_clock(now), language=language, question=question,
-                              brief=brief), left_out
+    return prompt_text.render("final.user", clock=final_clock(now), language=_question_language(question),
+                              question=question, brief=brief), left_out

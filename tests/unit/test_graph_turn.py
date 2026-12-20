@@ -11,7 +11,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, Tool
 
 from agent import Answer, Progress, run_turn
 from agent import context, prompts, trace_store
-from agent.citations import BLOCKED_TEXT, ERROR_TEXT, GREETING_TEXT, NOT_FOUND_TEXT
+from agent.citations import BLOCKED_TEXT, ERROR_TEXT, GREETING_TEXT, NO_FOLLOWS_TEXT, NOT_FOUND_TEXT
 from agent.config import AgentConfig
 from agent.graph import nodes
 from agent.llm import ModelHandle
@@ -103,11 +103,11 @@ def turn(monkeypatch):
     monkeypatch.setattr(read, "fetch_bodies", lambda cur, ids: {30: BODY} if 30 in ids else {})
 
     def run(gather_replies, final_replies=(), *, config=None, history=None, user_key=None, zone=None,
-            history_reader=None, question=QUESTION):
+            history_reader=None, question=QUESTION, channel="web"):
         gather, final = FakeChat(gather_replies), FakeChat(final_replies)
         events: list = []
         answer = run_turn(
-            question, history, channel="web", request_id="r1", user_key=user_key, zone=zone, on_event=events.append,
+            question, history, channel=channel, request_id="r1", user_key=user_key, zone=zone, on_event=events.append,
             config=config or AgentConfig(),
             models=(ModelHandle("gather", "fake", "g", gather), ModelHandle("final", "fake", "f", final)),
             history_reader=history_reader,
@@ -139,7 +139,7 @@ def test_direct_reply(turn):
     expected = Answer(status="direct", text="你好！有什么想了解的科技新闻？", request_id="r1")
     assert r.answer == expected
     assert r.events == [UNDERSTANDING]
-    assert r.gather.calls == [[_gather_system(r.trace), HumanMessage(QUESTION)]]
+    assert r.gather.calls == [[_gather_system(r.trace), HumanMessage(prompts.render_gather_user(QUESTION))]]
     assert r.final.calls == []
     route = r.trace.output["route"]
     assert route == {"decision": "direct", "via": "text", "tools_called": False, "citable": 0}
@@ -605,16 +605,16 @@ def test_follow_check_turn_leaves_out_the_reports_told_before(turn, monkeypatch)
     assert check.output["excluded"] == 1
 
 
-@pytest.mark.parametrize("user_key, found, question, text", [
-    ("tg:1", [], "我关注的有什么新进展", "你还没有关注项，添加后可以问我它们的新进展。"),
-    (None, FOLLOWS, "我关注的有什么新进展", "你还没有关注项，添加后可以问我它们的新进展。"),
-    ("tg:1", [], "What's new with my follows?",
-     "You have no follows yet. Once you add some, you can ask me about their new developments."),
-], ids=["no_follows", "no_user_key", "english"])
-def test_follow_check_without_follows_says_so(turn, monkeypatch, user_key, found, question, text):
+@pytest.mark.parametrize("user_key, found, question, channel, text", [
+    ("tg:1", [], "我关注的有什么新进展", "web", NO_FOLLOWS_TEXT["zh"]["web"]),
+    (None, FOLLOWS, "我关注的有什么新进展", "web", NO_FOLLOWS_TEXT["zh"]["web"]),
+    ("tg:1", [], "What's new with my follows?", "web", NO_FOLLOWS_TEXT["en"]["web"]),
+    ("tg:1", [], "我关注的有什么新进展", "telegram", NO_FOLLOWS_TEXT["zh"]["telegram"]),
+], ids=["no_follows", "no_user_key", "english", "telegram"])
+def test_follow_check_without_follows_says_so(turn, monkeypatch, user_key, found, question, channel, text):
     _follows(monkeypatch, found=found)
 
-    r = turn([CHECK], user_key=user_key, question=question)
+    r = turn([CHECK], user_key=user_key, question=question, channel=channel)
 
     assert (r.answer.status, r.answer.text, r.answer.followed_queries) == ("not_found", text, ())
     assert len(r.gather.calls) == 1

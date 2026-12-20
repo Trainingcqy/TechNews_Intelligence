@@ -16,9 +16,18 @@ NOT_FOUND_TEXT = {
     "and official company channels, so this may be outside its coverage. "
     "You can also rephrase the question or widen the time range and ask again.",
 }
+# By language, then by where the user manages follows.
 NO_FOLLOWS_TEXT = {
-    "zh": "你还没有关注项，添加后可以问我它们的新进展。",
-    "en": "You have no follows yet. Once you add some, you can ask me about their new developments.",
+    "zh": {
+        "web": "你还没有关注项，在页面侧边栏的关注列表里添加后，可以问我它们的新进展。",
+        "telegram": "你还没有关注项，用 /follow <检索词> 添加后，可以问我它们的新进展。",
+    },
+    "en": {
+        "web": "You have no follows yet. Once you add some in the follow list in the page's sidebar, "
+        "you can ask me about their new developments.",
+        "telegram": "You have no follows yet. Once you add some with /follow <query>, "
+        "you can ask me about their new developments.",
+    },
 }
 BLOCKED_TEXT = {
     "zh": "抱歉，这个问题我没能依据新闻库里的报道给出有把握的回答。新闻库里可能没有直接相关的报道，"

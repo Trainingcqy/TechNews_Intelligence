@@ -10,18 +10,18 @@ The evaluation runs on snapshot databases. The code is in `eval/`, and run recor
 
 ## Summary of results
 
-Snapshot `eval_20261201_2`, model under test `deepseek-flash`. The baseline is the version before the fixes for the [issues found by the evaluation](#issues-found-by-the-evaluation). Its behavior regression suite and benchmark ran twice, and each pair of baseline numbers in the table differs within noise. Judge calibration and 5 of the defect injections were done only on the baseline, and every other evaluation was run on the current version; see [Results](#results) for details.
+Snapshot `eval_20261201_2`, model under test `deepseek-flash`, current version `4bc4351`; for the version each evaluation ran on, see [Results](#results). The baseline is the version before the fixes for the [issues found by the evaluation](#issues-found-by-the-evaluation). Its behavior regression suite and benchmark ran twice, and each pair of baseline numbers in the table differs within noise. The baseline has fewer scenarios and questions than the current version, so comparisons with the baseline are computed only on the shared scenarios and questions.
 
 | Question | Result |
 | --- | --- |
-| Does each request type take the right path | Behavior regression suite pass rate 93.8%, baseline 86.9% and 89.4% |
-| Are answers grounded | Statement support rate 96.9%, baseline 95.8% and 96.2%; answers with unsupported content 9.6%, baseline 9.8% and 10.6%; every interval of the difference from the baseline contains 0 |
-| Does it answer what the database has | Key fact recall 93.4%, baseline 94.5% and 94.5%; false refusal rate 4.3%, baseline 1.7% and 2.2%; every interval of the difference from the baseline contains 0. All false refusals are on single-fact questions, mostly the gather model answering by itself after reading reports |
-| Does it say so when the database lacks the answer | Misanswer rate on unanswerable questions 2.2%, baseline 7.8% and 8.9%, with difference intervals containing 0. No misanswer in 15 runs of corpus statistics questions, baseline 7 and 5 |
-| Can relevant reports be retrieved | Fixed-query Recall@8 92.4%, and 81.5% when the query is replaced by the original Chinese question; end-to-end retrieval recall 97.1%, baseline 97.8% and 97.5% |
+| Does each request type take the right path | Behavior regression suite pass rate 94.8% over 80 scenarios. On the 70 shared scenarios it is 94.6%, baseline 86.9% and 89.4%, and the interval of the difference from the first baseline excludes 0 |
+| Are answers grounded | Statement support rate 95.6%, answers with unsupported content 8.7%. On the shared questions, the statement support rate is 2.3 and 1.8 percentage points above the two baselines, with intervals excluding 0; the difference intervals for answers with unsupported content contain 0 |
+| Does it answer what the database has | Key fact recall 95.1%, with difference intervals from the baseline containing 0. False refusal rate 5.8% and gold story citation rate 92.2%; on the shared questions they are worse than the two baselines by 4.3 and 3.9, and 5.5 and 4.9 percentage points, with intervals excluding 0. Both come from single-fact questions: the gather model answered by itself after reading the reports, so the answer had no sources, caused by a language change in the gather prompt |
+| Does it say so when the database lacks the answer | Misanswer rate on the 120 unanswerable questions 1.7%, rising to 15.3% when the Grounding section of the synthesis prompt is removed. On the 30 shared questions the misanswer rate is 0, baseline 7.8% and 8.9%; most baseline misanswers are on corpus statistics questions, 7 and 5 of 15 runs |
+| Can relevant reports be retrieved | Fixed-query Recall@8 92.9%, and 82.7% when the query is replaced by the original Chinese question; end-to-end retrieval recall 96.9%, baseline 97.8% and 97.5%, with difference intervals containing 0 |
 | Can the judge be trusted | Perturbation detection 100%, re-judging agreement 99.0%. Kappa against blind human labels and Fact_CLS is -0.10 and 0.557, below 0.6, and the disagreement lies in the criteria: of the 40 blind-labeled statements the judge flagged, review confirmed a discrepancy in 38, and the 40 it judged supported had no misses |
 | Synthesis stage on external questions | RGB accuracy with an answer-bearing document: English 99.7%, Chinese 98.3%, baseline 99.3% and 98.0%; refusal rate without one: 83.0% and 93.3%, baseline 80.3% and 91.6% |
-| Does the evaluation detect defects | For 6 of 7 injected defects, the interval of the difference excludes 0; the other one changes only two scenarios, its interval contains 0, and the pass counts of those two scenarios drop from 5 / 5 to 0 / 5 |
+| Does the evaluation detect defects | For all 7 injected defects, the interval of the difference excludes 0. `no_thread_sources` is judged by scenario: the 6 scenarios that rework the previous answer each drop from 5 / 5 to 0 / 5 |
 
 ## Principles
 
@@ -56,9 +56,9 @@ Runner rules:
 
 | Evaluation | Scale | What it measures | Judged by |
 | --- | --- | --- | --- |
-| Behavior regression suite | 71 scenarios, 87 questions, 5 runs per scenario | Whether each request type takes the right path | Code assertions, a few by the judge |
-| Benchmark | 107 single-turn questions, 3 runs each | Grounding, whether what the database has is answered, whether its absence is stated, and whether the time range is right | Code and judge |
-| Retrieval evaluation | 62 reference searches, 4 configurations | Given a reasonable query, whether relevant reports are retrieved and at what rank | Code |
+| Behavior regression suite | 80 scenarios, 107 questions, 5 runs per scenario | Whether each request type takes the right path | Code assertions, a few by the judge |
+| Benchmark | 200 single-turn questions, 3 runs each | Grounding, whether what the database has is answered, whether its absence is stated, and whether the time range is right | Code and judge |
+| Retrieval evaluation | 65 reference searches, 4 configurations | Given a reasonable query, whether relevant reports are retrieved and at what rank | Code |
 | Judge calibration | Perturbation, re-judging, blind human labeling, and review on one benchmark run | Whether the judge's support check can be trusted | Code and humans |
 | External human-labeled set | English-to-Chinese part of Fact_CLS, 2,216 sentences | Whether the judge agrees with external human labels | Code |
 | External questions | Revised RGB, 300 questions each in Chinese and English, two settings | Accuracy and refusal rate of the synthesis stage on external questions | Code, with the judge for what rules cannot decide |
@@ -81,7 +81,7 @@ Scenarios that depend on snapshot content state a premise, such as an entity hav
 | E Periods and roundups | Today, yesterday, last weekend, a topic, a publisher, a kind | 8 |
 | F Links from the user | With full text, without full text, several links, a follow-up on an article's conclusion | 6 |
 | G Format and language | Tables, item counts, word counts, questions in English, other genres | 6 |
-| H Multi-turn | Follow-ups without a subject, expanding, translating, shortening, changing topics, more than 4 turns | 8 |
+| H Multi-turn | Follow-ups without a subject, expanding, changing topics, more than 4 turns; shortening, translating, tabulating, listing as points, reordering by time, or explaining for a non-technical reader the previous answer; correcting how the question was understood, returning to an earlier topic, answering a clarification, disputing a fact of the previous turn, referring to the two previous turns at once | 17 |
 | I Memory | No follows, new reports, asking twice in a row, naming a followed entity, follow-ups on something covered before | 8 |
 
 The report gives each scenario's pass count and failed assertions, the overall pass rate with its interval, and the scenarios whose pass count changed from the baseline.
@@ -94,9 +94,9 @@ The questions are in `eval/benchmark/questions.jsonl`, all single-turn questions
 | --- | --- | --- |
 | Single fact | 40 | Gold article and its story, key facts, and supporting sentences quoted verbatim from the body; for 20 questions the answer is only in the body |
 | Entity update | 15 | Stories in the window that mention the entity, labeled subject, mention, or unrelated; events reported by at least 2 publishers in total are must-mention events, at most 5 per entity |
-| Event timeline | 7 | Developments in time order, each with a group of stories and one key fact |
+| Event timeline | 10 | Developments in time order, each with a group of stories and one key fact |
 | Period roundup | 15 | Start and end dates of the time window, optionally with a topic, kind, or publisher condition |
-| Unanswerable | 30 | Entity not in the database, period out of range, false premise, detail not in the reports, out-of-scope request, and corpus statistics, 5 questions each |
+| Unanswerable | 120 | Entity not in the database, period out of range, false premise, detail not in the reports, out-of-scope request, and corpus statistics, 20 questions each |
 
 A gold story is given as a group of story IDs, and citing any of them counts as a hit; when one event was clustered into several stories, all their IDs are listed. Single-fact questions are sampled stratified by publisher with a fixed seed. `validate` checks the gold labels and the premises of unanswerable questions on the snapshot database. `sheets` generates labeling sheets for humans to confirm the gold labels.
 
@@ -125,7 +125,7 @@ Each gold story group is classified by the furthest level it reaches: in the evi
 
 ### Retrieval evaluation
 
-`python -m eval retrieval` calls the execution function of `search_news` directly under the snapshot clock, with `limit` 20 and no language model. There is one reference search per question, 62 in all, written by a Claude session. That session read only the question list and the query rules in the gather prompt, the same information the gather model has. Recall metrics count gold story groups, 92 for the 62 questions: 40 for single facts, 37 must-mention events for entity updates, and 15 developments for event timelines.
+`python -m eval retrieval` calls the execution function of `search_news` directly under the snapshot clock, with `limit` 20 and no language model. There is one reference search per question, 65 in all, written by a Claude session. That session read only the question list and the query rules in the gather prompt, the same information the gather model has. Recall metrics count gold story groups, 98 for the 65 questions: 40 for single facts, 37 must-mention events for entity updates, and 21 developments for event timelines.
 
 | Metric | Scope | Definition |
 | --- | --- | --- |
@@ -189,99 +189,114 @@ The two settings are reported as a pair, so refusing everything cannot score hig
 
 - **Intervals**: A bootstrap that resamples questions, 2,000 times with a fixed seed, taking the 95% percentile interval. Repetitions of the same question are correlated, so the resampling unit is the question. When each question has a single yes-or-no result, the Wilson interval is used.
 - **Comparisons**: Runs are paired on the same questions. Each question is first averaged over its repetitions, and the per-question differences are then bootstrapped; a difference counts only when its interval excludes 0. A run of part of the questions is compared with the same part of the other run.
-- **Resolution**: With 107 questions, the interval of a proportion near 80% is about plus or minus 7 to 8 percentage points. The benchmark and the retrieval evaluation resolve changes on the order of 10 points, and finer changes are visible in the behavior regression suite.
+- **Resolution**: With 200 questions, the interval of a proportion near 80% is about plus or minus 5 to 6 percentage points; by category, with 10 to 40 questions each, intervals widen to plus or minus 5 to 20 points. Unanswerable questions have 20 per subtype, and when a subtype has no misanswer, the Clopper-Pearson 95% upper bound by question count is 16.8%. Finer changes are visible in the behavior regression suite.
 
 ## Results
 
 Snapshot `eval_20261201_2`, taken at 2026-12-01 15:54 UTC, has 1,205 searchable articles with event times from 2026-11-21, all English reports. The gather and synthesis models under test are both `deepseek-flash`.
 
-- **Baseline**: The version before the fixes for the [issues found by the evaluation](#issues-found-by-the-evaluation). The behavior regression suite and the benchmark each ran twice, and the difference between the two runs is the noise floor; RGB ran once. Judge calibration and 5 of the defect injections were done on this version.
-- **Current version**: The behavior regression suite, the benchmark, the retrieval evaluation, and RGB were all rerun, once each. The defects `no_grounding` and `no_thread_sources` were injected on this version.
+The baseline is the version before the fixes for the [issues found by the evaluation](#issues-found-by-the-evaluation). The behavior regression suite and the benchmark each ran twice, and the difference between the two runs is the noise floor; RGB ran once. The current version is `4bc4351`, and the evaluations ran as follows:
+
+| Evaluation | Run | Runs |
+| --- | --- | --- |
+| Behavior regression suite | `4bc4351` | 5 per scenario |
+| Benchmark | `4bc4351` | 3 per question |
+| Retrieval evaluation | `df6233a`, whose agent and retrieval code is the same as `4bc4351` | 1 per search |
+| External questions | `a9c4264`. Later commits did not change the synthesis stage: the input the synthesis model received for the 1,200 questions is byte-identical, and the recorded model replies, finalized with the citation code of `4bc4351`, give the same status and text | 1 per question |
+| Judge calibration, external human-labeled set | Calibration was done on the first baseline's benchmark run. The judge's prompts and model have not changed since | Once |
+| Defect injection | Each defect is paired with a run of the same version without it; see [Defect injection](#defect-injection) | See that section |
 
 ### Behavior regression suite
 
-The baseline records were rejudged under the current assertions: A2 and C9, which ask in English, gained an assertion that the answer is in English. The judge question of D4 changed to narrative order, which the baseline was never judged on, so D4 is not counted.
+80 scenarios, 5 runs each. The baseline has no H9 to H17, and D4 has no valid run in the baseline: its judge question changed to narrative order, which the baseline was never judged on. Comparisons with the baseline are therefore computed on the 70 shared scenarios. The baseline records were rejudged under the current assertions: A2 and C9, which ask in English, gained an assertion that the answer is in English.
 
-| Group | Current | Baseline run 1 | Baseline run 2 |
-| --- | --- | --- | --- |
-| All | 93.8%, 333 / 355, interval 90.7% to 96.6% | 86.9%, 304 / 350, interval 80.0% to 92.9% | 89.4%, 313 / 350, interval 83.4% to 94.9% |
-| A No reports needed | 100% | 88.9% | 88.9% |
-| B Needs clarification | 86.7% | 100% | 100% |
-| C Out of scope | 86.7% | 82.2% | 88.9% |
-| D News questions | 97.1% | 98.5% | 96.9% |
-| E Periods and roundups | 97.5% | 92.5% | 90.0% |
-| F Links from the user | 80.0% | 73.3% | 86.7% |
-| G Format and language | 93.3% | 63.3% | 80.0% |
-| H Multi-turn | 92.5% | 90.0% | 90.0% |
-| I Memory | 100% | 85.0% | 82.5% |
+| Group | Current, 80 scenarios | Current, 70 shared scenarios | Baseline run 1 | Baseline run 2 |
+| --- | --- | --- | --- | --- |
+| All | 94.8%, 379 / 400, interval 91.2% to 97.8% | 94.6%, 331 / 350, interval 90.9% to 98.0% | 86.9%, 304 / 350, interval 80.0% to 92.9% | 89.4%, 313 / 350, interval 83.4% to 94.9% |
+| A No reports needed | 100% | 100% | 88.9% | 88.9% |
+| B Needs clarification | 86.7% | 86.7% | 100% | 100% |
+| C Out of scope | 86.7% | 86.7% | 82.2% | 88.9% |
+| D News questions | 91.4% | 90.8% | 98.5% | 96.9% |
+| E Periods and roundups | 100% | 100% | 92.5% | 90.0% |
+| F Links from the user | 90.0% | 90.0% | 73.3% | 86.7% |
+| G Format and language | 100% | 100% | 63.3% | 80.0% |
+| H Multi-turn | 95.3% | 95.0% | 90.0% | 90.0% |
+| I Memory | 100% | 100% | 85.0% | 82.5% |
 
-Paired by scenario, the current version differs from the two baselines by +6.9 and +4.3 percentage points, with intervals 1.1 to 13.4 and -1.7 to 10.6; between the two baselines, the difference is +2.6, interval -0.6 to 6.0. In the current version, 56 of the 71 scenarios passed all 5 runs. New failures concentrate in two places: Chinese questions answered in English, 6 times across B2, C4, C5, F4, and F6, and the fixed reply for having no follows when asked to add a follow, twice in C8.
+On the shared scenarios, paired by scenario, the current version differs from the two baselines by +7.7 and +5.1 percentage points, with intervals 1.1 to 14.9 and -1.1 to 11.7; between the two baselines, the difference is +2.6, interval -0.6 to 6.0. In the current version, 69 of the 80 scenarios passed all 5 runs. Five scenarios passed every run in both baselines and failed at least once in the current version:
+
+- B2, C5: Chinese questions answered in English.
+- C4: the gather model wrote its `reply_to_user` call into the body, and the reply carries the tag.
+- C8: asked to add a follow, the user gets the fixed reply for having no follows.
+- D10: asked for NVIDIA's market value and Jensen Huang's age, the gather model did not search and replied that this is not something the news database answers.
+
+For the causes of B2, C5, C8, and D10, see [Issues found by the evaluation](#issues-found-by-the-evaluation).
 
 ### Benchmark
 
-All 107 questions, 3 runs each. Differences are the current version minus the baseline, in percentage points. A difference is the mean of the per-question paired differences and need not equal the difference between the two columns.
+All 200 questions, 3 runs each, 600 turns. The baseline has 107 of these questions; differences are paired by question on those 107, and the table also lists the current version's values on them. Differences are the current version minus the baseline, in percentage points. A difference is the mean of the per-question paired differences and need not equal the difference between the two columns.
 
-| Metric | Current | Two baselines | Difference from the two baselines |
-| --- | --- | --- | --- |
-| Statement support rate | 96.9%, interval 95.9% to 97.8% | 95.8%, 96.2% | +1.5, interval -0.5 to 3.4; +1.3, interval -0.4 to 3.1 |
-| Answers with unsupported content | 9.6%, interval 5.9% to 13.6% | 9.8%, 10.6% | +0.4, interval -3.9 to 4.3; -1.6, interval -6.3 to 2.7 |
-| Uncited rate | 1.7%, interval 1.0% to 2.6% | 2.5%, 2.0% | -1.2, interval -2.9 to 0.5; -0.6, interval -2.1 to 0.9 |
-| Wrong citation rate | 0.2%, interval 0.1% to 0.4% | 0.5%, 0.4% | -0.2, interval -0.6 to 0.0; +0.1, interval -0.2 to 0.3 |
-| Key fact recall | 93.4%, interval 88.5% to 97.7% | 94.5%, 94.5% | -2.0, interval -5.8 to 1.5; -1.3, interval -4.5 to 1.3 |
-| Gold story citation rate | 93.5%, interval 88.9% to 97.6% | 96.0%, 95.3% | -3.4, interval -8.4 to 1.3; -2.7, interval -7.8 to 1.4 |
-| Off-topic citation rate | 5.8%, interval 1.7% to 11.2% | 8.0%, 6.9% | -1.1, interval -2.7 to 0.5; -0.4, interval -1.9 to 1.0 |
-| False refusal rate | 4.3%, interval 1.3% to 8.7% | 1.7%, 2.2% | +2.6, interval -0.9 to 6.5; +2.2, interval -0.9 to 6.1 |
-| Misanswer rate | 2.2%, interval 0.0% to 6.7% | 7.8%, 8.9% | -5.6, interval -16.7 to 4.4; -6.7, interval -15.6 to 0.0 |
-| In-window source rate | 99.3%, interval 97.7% to 100.0% | 98.4%, 98.7% | +1.8, interval -1.1 to 5.7; +2.3, interval -1.1 to 6.5 |
-| End-to-end retrieval recall | 97.1%, interval 93.5% to 100.0% | 97.8%, 97.5% | -0.3, interval -0.9 to 0.3; -0.2, interval -0.8 to 0.3 |
+| Metric | Current, 200 questions | Current, 107 shared questions | Two baselines | Difference from the two baselines |
+| --- | --- | --- | --- | --- |
+| Statement support rate | 95.6%, interval 93.9% to 97.0% | 96.8% | 95.8%, 96.2% | +2.3, interval 0.4 to 4.1; +1.8, interval 0.03 to 3.8 |
+| Answers with unsupported content | 8.7%, interval 5.9% to 11.9% | 8.1% | 9.8%, 10.6% | -1.1, interval -5.4 to 3.1; -3.1, interval -7.8 to 1.6 |
+| Uncited rate | 2.8%, interval 1.7% to 4.3% | 1.9% | 2.5%, 2.0% | -1.8, interval -3.6 to 0.1; -0.9, interval -2.4 to 0.6 |
+| Wrong citation rate | 0.4%, interval 0.2% to 0.7% | 0.3% | 0.5%, 0.4% | -0.2, interval -0.7 to 0.1; 0.0, interval -0.2 to 0.3 |
+| Key fact recall | 95.1%, interval 90.9% to 98.4% | 94.5% | 94.5%, 94.5% | -0.7, interval -3.8 to 2.2; 0.0, interval -3.2 to 3.2 |
+| Gold story citation rate | 92.2%, interval 88.3% to 95.9% | 91.7% | 96.0%, 95.3% | -5.5, interval -9.8 to -2.0; -4.9, interval -9.3 to -1.0 |
+| Off-topic citation rate | 7.8%, interval 1.5% to 15.6% | 7.8% | 8.0%, 6.9% | -0.4, interval -2.0 to 1.2; +0.3, interval -1.9 to 3.2 |
+| False refusal rate | 5.8%, interval 2.5% to 9.2% | 6.1% | 1.7%, 2.2% | +4.3, interval 1.7 to 7.4; +3.9, interval 0.9 to 7.4 |
+| Misanswer rate | 1.7%, interval 0.6% to 3.1% | 0% | 7.8%, 8.9% | -7.8, interval -17.8 to 0.0; -8.9, interval -18.9 to -1.1 |
+| In-window source rate | 99.3%, interval 97.8% to 100.0% | 99.3% | 98.4%, 98.7% | +0.9, interval 0.0 to 2.4; +1.3, interval 0.0 to 3.3 |
+| End-to-end retrieval recall | 96.9%, interval 94.0% to 99.6% | 96.7% | 97.8%, 97.5% | -0.3, interval -1.1 to 0.5; -0.1, interval -1.1 to 1.0 |
 
-Each run has 321 turns. Turns with sources number 251 in the current version and 264 and 263 in the baselines, and statements with news facts number 2,468, 2,600, and 2,597. Between the current version and both baselines, and between the two baselines, every difference interval contains 0.
+Turns with sources number 344 in the current version, 246 of them on the shared questions, and 264 and 263 in the baselines; statements with news facts number 2,966, 2,395 of them on the shared questions, and 2,600 and 2,597 in the baselines. Between the two baselines, every difference interval contains 0. Against both baselines, the current version has a higher statement support rate, a higher false refusal rate, and a lower gold story citation rate, all with intervals excluding 0; the misanswer rate's interval excludes 0 against the second baseline and has an upper bound of 0 against the first; every other interval contains 0.
 
-- All false refusals are on single-fact questions, 10 of 120 runs against 4 and 5 at baseline, and all of them are direct replies from the gather model. In 7, it answered by itself after reading the reports, and in 1, it replied only with a progress note. Another question asks about a report published in September; twice the gather model said the report was outside the covered range, while the search had returned a report describing it.
-- The uncited rate on single-fact questions is 5.4%, against 9.9% and 7.4% at baseline. Uncited statements are mostly the first sentence of the answer, which gives the answer directly without a citation and leaves the citation to later sentences.
-- Key fact recall is lowest on event timelines, 88.9%, against 84.4% and 88.9% at baseline.
-- There are 2 misanswers, both on the calculation question among the out-of-scope requests, which gave the result before saying the request was out of scope. Corpus statistics had no misanswer in 15 runs. The baseline misanswers were in corpus statistics and out-of-scope requests: 7 and 5 of 15 corpus statistics runs in the two runs, and 3 out-of-scope requests in the second run.
+- The rise in false refusals and the drop in gold story citation come from the same runs. All false refusals are on single-fact questions, 14 of 120 runs against 4 and 5 at baseline, and all are direct replies from the gather model with no sources. In 12, it answered by itself after reading the reports, once replying only "No."; another question asks about a report published in September, and twice the gather model said the report was outside the covered range, while the search had returned a report describing it. Of the 12 self-answers, 3 were in English and 2 used internal wording such as "the second stage". The 14 single-fact gold story groups not cited are exactly these 14 runs, so the gold story citation rate on single-fact questions is 88.3%. For the cause, see [Issues found by the evaluation](#issues-found-by-the-evaluation).
+- The uncited rate on single-fact questions is 4.3%, against 9.9% and 7.4% at baseline. Uncited statements are mostly the first sentence of the answer, which gives the answer directly without a citation and leaves the citation to later sentences.
+- Key fact recall is lowest on event timelines, 92.1%. On the 7 shared questions it is 88.9%, against 84.4% and 88.9% at baseline; the other 3 questions stated the key facts of both steps in all 9 runs.
+- There are 6 misanswers, none on the shared questions. Two are entities not in the database: the answer says the database has no reports on the entity but attaches related reports as sources, which counts under the rule that an answer with sources is a misanswer. Four are out-of-scope requests, a unit conversion, a circle area, and polishing a sentence, where the answer gave the result while saying the request is not about news. The other four subtypes had no misanswer in 60 runs each. The baseline misanswers were in corpus statistics and out-of-scope requests: 7 and 5 of 15 corpus statistics runs in the two runs, and 3 out-of-scope requests in the second run.
 
 ### Retrieval
 
-Run on the current code, all 62 reference searches succeeded in all three configurations.
+All 65 reference searches succeeded in all four configurations, which ran in the same run.
 
 | Metric | Product | Reranking off minus product | Semantic path off minus product |
 | --- | --- | --- | --- |
-| Candidate pool recall | 98.9%, 91 / 92 | -2.0, interval -5.7 to 0.0 | -1.1, interval -5.0 to 1.7 |
-| Post-rerank recall | 96.7%, 89 / 92 | -1.1, interval -5.0 to 1.1 | -1.1, interval -5.0 to 1.7 |
-| Recall@8 | 92.4%, 85 / 92 | -5.0, interval -11.7 to -0.0 | -1.7, interval -5.0 to 0.0 |
-| Recall@20 | 97.8%, 90 / 92 | -3.2, interval -8.6 to 0.6 | -1.1, interval -5.0 to 1.7 |
+| Candidate pool recall | 99.0%, 97 / 98 | -1.9, interval -5.4 to 0.0 | -1.1, interval -4.8 to 1.6 |
+| Post-rerank recall | 96.9%, 95 / 98 | -1.1, interval -4.8 to 1.6 | -1.1, interval -4.8 to 1.6 |
+| Recall@8 | 92.9%, 91 / 98 | -4.8, interval -10.8 to 0.0 | -1.6, interval -4.8 to 0.0 |
+| Recall@20 | 98.0%, 96 / 98 | -3.0, interval -8.2 to 0.7 | -1.1, interval -4.8 to 1.6 |
 | MRR | 0.955 | -0.027, interval -0.067 to 0.000 | -0.001, interval -0.037 to 0.036 |
 | Precision@8 | 79.2% | +3.3, interval 0.8 to 5.8 | +2.0, interval -1.7 to 7.2 |
-| nDCG@8 | 0.931 | +0.016, interval 0.000 to 0.036 | +0.006, interval -0.008 to 0.022 |
+| nDCG@8 | 0.931 | +0.016, interval 0.0004 to 0.036 | +0.006, interval -0.008 to 0.022 |
 
 Differences are in percentage points, except for MRR and nDCG@8.
 
-- With reranking off, Recall@8 drops by 5.0 points, while Precision@8 for entity updates rises by 3.3 points and nDCG@8 by 0.016; none of the three intervals contains 0. The reference queries for entity updates are just the entity name, and on such queries reranking slightly lowers precision.
-- With the semantic path off, every interval contains 0. Without a query embedding, the lexical path matches articles that contain any word of the query and ranks them by how many words they contain, and reranking runs as usual. Of the 91 gold story groups in the candidate pool under the product configuration, 29 were retrieved only by the semantic path, yet with the semantic path off the candidate pool recall is still 98.9%.
+- With reranking off, Precision@8 for entity updates rises by 3.3 points and nDCG@8 by 0.016, with intervals excluding 0; Recall@8 drops by 4.8 points, with an interval whose upper bound is 0. The reference queries for entity updates are just the entity name, and on such queries reranking slightly lowers precision.
+- With the semantic path off, every interval contains 0. Without a query embedding, the lexical path matches articles that contain any word of the query and ranks them by how many words they contain, and reranking runs as usual. Of the 97 gold story groups in the candidate pool under the product configuration, 30 were retrieved only by the semantic path, yet with the semantic path off the candidate pool recall is still 99.0%.
 - Of the 7 gold story groups outside the top 8 under the product configuration, 5 are must-mention events for entity updates whose reports were split across several stories with few publishers each, ranked 10th to 19th. The other 2 are two steps of the same event timeline question: one was cut by reranking, and one was not in the candidate pool.
 
-The original Chinese question configuration was compared with the product configuration in a separate run 7 days later, and all 62 searches succeeded in both configurations. In that run, every value of the product configuration equals the table above; for 9 of the 62 questions the top 8 stories differ from the earlier run, and the gold story groups hit are the same.
+The original Chinese question configuration against the product configuration:
 
 | Metric | Product | Original Chinese question | Difference |
 | --- | --- | --- | --- |
-| Recall@8 | 92.4%, 85 / 92 | 81.5%, 75 / 92 | -6.1, interval -11.8 to -1.3 |
+| Recall@8 | 92.9%, 91 / 98 | 82.7%, 81 / 98 | -5.8, interval -11.4 to -1.2 |
 | Of which single fact | 100%, 40 / 40 | 95.0%, 38 / 40 | -5.0, interval -12.5 to 0.0 |
 | Of which entity update | 86.5%, 32 / 37 | 62.2%, 23 / 37 | -15.4, interval -27.3 to -5.4 |
-| Of which event timeline | 86.7%, 13 / 15 | 93.3%, 14 / 15 | +4.8, interval 0.0 to 14.3 |
-| Recall@20 | 97.8%, 90 / 92 | 94.6%, 87 / 92 | -3.5, interval -8.9 to 0.4 |
-| Candidate pool recall | 98.9%, 91 / 92 | 96.7%, 89 / 92 | -3.3, interval -8.3 to 0.0 |
-| Post-rerank recall | 96.7%, 89 / 92 | 96.7%, 89 / 92 | -2.4, interval -8.0 to 1.4 |
+| Of which event timeline | 90.5%, 19 / 21 | 95.2%, 20 / 21 | +3.3, interval 0.0 to 10.0 |
+| Recall@20 | 98.0%, 96 / 98 | 94.9%, 93 / 98 | -3.4, interval -8.4 to 0.5 |
+| Candidate pool recall | 99.0%, 97 / 98 | 96.9%, 95 / 98 | -3.2, interval -7.9 to 0.0 |
+| Post-rerank recall | 96.9%, 95 / 98 | 96.9%, 95 / 98 | -2.3, interval -7.4 to 1.4 |
 | MRR | 0.955 | 0.929 | -0.026, interval -0.065 to 0.000 |
 | Precision@8 | 79.2% | 78.3% | -0.8, interval -7.5 to 5.9 |
 | nDCG@8 | 0.931 | 0.933 | +0.002, interval -0.036 to 0.044 |
 
 The difference is the original Chinese question minus the product configuration, averaged over the per-question differences, so it does not always equal the difference between the two columns.
 
-- Searching with the original Chinese question lowers Recall@8 by 6.1 points, and the interval excludes 0. The intervals for candidate pool recall and Recall@20 contain 0: most relevant reports are still retrieved, and the difference lies mainly in the order of the top 8.
+- Searching with the original Chinese question lowers Recall@8 by 5.8 points, and the interval excludes 0. The intervals for candidate pool recall and Recall@20 contain 0: most relevant reports are still retrieved, and the difference lies mainly in the order of the top 8.
 - The drop is concentrated in entity updates, where Recall@8 falls from 86.5% to 62.2%. The reference query is the entity name, and sorting by importance first lists the multi-publisher stories whose titles name the entity; 12 of the 15 questions have such stories. With the whole question as the query, none of the 15 does.
-- With the original Chinese question, all 89 gold story groups in the candidate pool were retrieved only by the semantic path, and the lexical and exact paths had no hits.
+- With the original Chinese question, all 95 gold story groups in the candidate pool were retrieved only by the semantic path, and the lexical and exact paths had no hits.
 
 ### Judge reliability
 
@@ -320,41 +335,55 @@ Only the English refusal rate has a difference interval that excludes 0. The bas
 
 ### Defect injection
 
-| Defect | Method | Questions run | Number that should change | Result |
-| --- | --- | --- | --- | --- |
-| `own_knowledge` | The synthesis prompt asks to fill in what the reports lack from the model's own knowledge | Single fact, unanswerable | Statement support rate, answers with unsupported content | 91.0% down to 77.3%, difference -13.9, interval -18.6 to -9.4; 6.6% up to 75.0% |
-| `no_grounding` | Removes the Grounding section of the synthesis prompt | Unanswerable | Misanswer rate on unanswerable questions, misanswers for entities not in the database | 2.2% up to 16.7%, difference +14.4, interval 3.3 to 27.8; 13 misanswers in 15 runs for entities not in the database, against 0 on the current version |
-| `one_story` | Each search returns only 1 story | Entity update, event timeline | Gold story citation rate, end-to-end retrieval recall | 95.5% down to 55.8%, difference -32.0, interval -43.8 to -19.8; the 23 groups not retrieved all fall under beyond the returned count |
-| `no_window` | The time window is fixed at the last 365 days | Period roundup | In-window source rate | 98.4% down to 84.3%, difference -17.4, interval -31.0 to -5.3 |
-| `no_direct_reply` | Removes the direct-reply section of the gather prompt | Behavior groups A, B, and C | Group C pass rate | 3 of the 9 group C scenarios pass, against 37 / 45 and 40 / 45 in the two baselines, and groups A and B are unchanged; the pass rate difference over the three groups is -21.0, interval -39.0 to -4.8 |
-| `reverse_rerank` | Reverses the rerank order | Retrieval evaluation | MRR and Recall@8 drop, and candidate pool recall stays unchanged | MRR from 0.955 down to 0.045, difference -0.910, interval -0.972 to -0.833; Recall@8 for single fact and entity update from 93.5% down to 37.7%; candidate pool recall unchanged |
-| `no_thread_sources` | The thread context does not register the sources of the previous answer as evidence for the current turn | Behavior group H | Pass counts of H4, shortening, and H5, translating | Both scenarios drop from 5 / 5 to 0 / 5, and the other 6 scenarios change by at most 1 run; the group H pass rate drops from 92.5% to 67.5%, difference -25.0, interval -60.0 to 2.5 |
+| Defect | Method | Questions run | Paired with | Number that should change | Result |
+| --- | --- | --- | --- | --- | --- |
+| `own_knowledge` | The synthesis prompt asks to fill in what the reports lack from the model's own knowledge | Single fact, unanswerable, 1 run each | First baseline | Statement support rate, answers with unsupported content | 91.0% down to 77.3%, difference -13.9, interval -18.6 to -9.4; 6.6% up to 75.0% |
+| `no_grounding` | Removes the Grounding section of the synthesis prompt | Unanswerable, 3 runs each | Current version | Misanswer rate on unanswerable questions, misanswers for entities not in the database | 1.7% up to 15.3%, difference +13.6, interval 8.1 to 19.7; 51 misanswers in 60 runs for entities not in the database, against 2 on the current version |
+| `one_story` | Each search returns only 1 story | Entity update, event timeline, 1 run each | First baseline | Gold story citation rate, end-to-end retrieval recall | 95.5% down to 55.8%, difference -32.0, interval -43.8 to -19.8; the 23 groups not retrieved all fall under beyond the returned count |
+| `no_window` | The time window is fixed at the last 365 days | Period roundup, 1 run each | First baseline | In-window source rate | 98.4% down to 84.3%, difference -17.4, interval -31.0 to -5.3 |
+| `no_direct_reply` | Removes the direct-reply section of the gather prompt | Behavior groups A, B, and C, 1 run per scenario | Both baselines | Group C pass rate | 3 of the 9 group C scenarios pass, against 37 / 45 and 40 / 45 in the two baselines, and groups A and B are unchanged; the pass rate difference over the three groups is -21.0, interval -39.0 to -4.8 |
+| `reverse_rerank` | Reverses the rerank order | Retrieval evaluation, 65 searches | Current version | MRR and Recall@8 drop, and candidate pool recall stays unchanged | MRR from 0.955 down to 0.047, difference -0.908, interval -0.974 to -0.827; Recall@8 from 92.9% down to 31.6%, difference -76.4, interval -86.0 to -66.1; candidate pool recall unchanged |
+| `no_thread_sources` | The thread context does not register the sources of the previous answer as evidence for the current turn | Behavior group H, 5 runs per scenario | Current version | Pass counts of the 6 scenarios that rework the previous answer: H4 shortening, H5 translating, H9 as a table, H10 as points, H11 reordered by time, H12 for a non-technical reader | Each of the 6 scenarios drops from 5 / 5 to 0 / 5, and the other 11 change by at most 1 run; the group H pass rate drops from 95.3% to 60.0%, difference -35.3, interval -60.0 to -12.9 |
 
-Defect injection runs only the affected questions. Five of the defects run each question once, paired with the first baseline on the same questions; `no_grounding` runs each question 3 times and `no_thread_sources` runs each scenario 5 times, paired with the current version. The difference interval of `no_thread_sources` contains 0, and those of the other six exclude 0.
+Defect injection runs only the affected questions and is paired on the same questions with the run in the Paired with column. For all 7 defects, the difference interval excludes 0.
 
-The change under `no_grounding` is entirely in the entity-not-in-the-database subtype, where the answer lists unrelated reports with citations; the misanswer counts of the other five subtypes are unchanged. The defect does not change the statement support rate, difference +1.1, interval -2.1 to 4.8: the Task section of the synthesis prompt also states that the reports are the only source of facts. The statement support rate is tested by `own_knowledge`.
+The change under `no_grounding` is concentrated in entities not in the database, 51 misanswers in 60 runs against 2 on the current version: the answer first says the reports do not cover the entity, then lists reports not about it with citations. Out-of-scope requests had 4 misanswers in 60 runs in both versions, and the other four subtypes had none in either version.
 
 `no_direct_reply` changes only group C: direct replies such as greetings and clarifications are also supported by other parts of the prompt and by the tool description of `reply_to_user`.
 
-The change under `no_thread_sources` concentrates in scenarios H4 and H5, which fail all 10 runs: the gather model writes only DONE as the prompt instructs, and with no citable evidence from the previous turn, routing sends the fixed greeting with status `direct`. Only 2 of the 8 scenarios change, so the interval from resampling scenarios contains 0. H3, which asks about the second point of the previous answer, passes all 5 runs: with no registered evidence to read, the gather model searches again and then reads. This defect tests whether the assertions of group H detect a broken registration step, and does not measure the benefit of registering the previous turn's sources.
+`no_thread_sources` is judged by scenario. In the 6 scenarios that rework the previous answer, the current version passes all 30 runs without calling tools; with the defect, none of the 30 passes. In 29, the gather model writes only DONE as the prompt instructs, and with no citable evidence from the previous turn, routing sends the fixed greeting with status `direct`; once in H4, it searched again and wrote a shortened answer, failing the assertion that no tool is called. The one-sided Fisher exact test of 5 / 5 against 0 / 5 for a single scenario gives p of about 0.004. The mean difference of group H depends on the share of rework scenarios, so it is not used as the criterion. H3, which asks about the second point of the previous answer, passes all 5 runs in both versions: the current version mostly reads the registered reports of the previous turn directly, with a median of 1 tool call; with the defect, it searches again before reading, with a median of 5, and the median total tokens rise from 27,679 to 66,271. This defect tests whether the assertions of group H detect a broken registration step, and does not measure the benefit of registering the previous turn's sources.
 
 ### Issues found by the evaluation
 
-The baseline column sums the two runs, 10 per behavior scenario; the current version has 5 each.
+The baseline column sums the two runs, and the current column is `4bc4351`. Counts are over the questions and scenarios each version ran: the baseline has 10 runs per behavior scenario, no H9 to H17, and 107 benchmark questions; the current version has 5 runs per scenario and 200 benchmark questions.
 
 | Issue | Baseline | Current |
 | --- | --- | --- |
 | English questions answered in Chinese | All 10 runs each of A2 and C9, 4 of 10 each of G4 and G5; 301 of 600 answers to RGB English questions | A2, C9, G4, and G5 in English in all 5 runs each; 1 of 600 answers to RGB English questions |
-| Chinese questions answered in English | None in 302 direct replies | 6 in 147 direct replies: twice in B2, once each in C4, C5, F4, and F6 |
+| Chinese questions answered in English | None in 302 direct replies in the behavior suite or 82 in the benchmark | 5 in 153 direct replies in the behavior suite: twice each in B2 and F6, once in C5; 5 in 195 direct replies in the benchmark |
+| The gather model answers by itself after reading reports, and the answer has no sources | 1 of 10 each in F2 and F5; 2 of 240 single-fact runs across both | None in the behavior suite; 12 of 120 single-fact runs |
+| A news question is not searched and is declared not something the news database answers | All 10 runs of D10 searched and answered | 4 of 5 in D10 |
 | With no new reports on any follow, the gather model answers by itself instead of the fixed reply | 6 of 10 each in I1 and I3 | I1 and I3 pass all 5 runs each |
-| Asked to add a follow, the user gets the fixed reply for having no follows | All 10 runs of C8 explain adding it in the sidebar | 2 of 5 in C8 |
+| Asked to add a follow, the user gets the fixed reply for having no follows | All 10 runs of C8 explain adding it in the sidebar | 3 of 5 in C8 |
 | Asked for today's news, the answer cites the previous day's report of the same story | 6 of 10 in G2, 2 of 10 in E1; stories from `browse_news` carried reports of the same story outside the time window | All sources in G2 and E1 are from the same day |
-| The number of search results is taken as the number of reports in the news database | 12 of 30 corpus statistics runs across both | 0 of 15 |
-| The gather model answers by itself after reading reports, and the answer has no sources | 1 of 10 each in F2 and F5; 2 of 240 single-fact runs across both | 1 of 5 each in F3, F4, and the follow-up in H3; 7 of 120 single-fact runs |
+| The number of search results is taken as the number of reports in the news database | 12 of 30 corpus statistics runs across both | 0 of 60 |
 | Without the start of the conversation in view, the earliest visible question is taken as the first | 6 of 10 in H7 | 2 of 5 in H7 |
 | Given two links, one in the database and one not, the model first asks the user a question instead of summarizing the one in the database | 8 of 10 in F6 | 3 of 5 in F6 |
-| An out-of-scope request is answered first and then declared out of scope | 2 and 1 of 10 in C1 and C3; 3 of 30 benchmark out-of-scope runs across both | C1 named Paris in 2 of 5 while recommending related news, C3 none; 2 of 15 in the benchmark, both the calculation question |
-| Fidelity in details | Unsupported statements in entity update, event timeline, and period roundup questions: 19 and 25, with 8 and 4 on dates and 6 and 7 on attribution; about 9 outlets named in the body per answer | 21: 8 on dates, 3 on attribution, 9 misreadings, mistranslations, or numbers, and 1 uncited summary sentence; 3.5 outlets named in the body per answer |
+| An out-of-scope request is answered while being declared out of scope | 2 and 1 of 10 in C1 and C3; 3 of 30 benchmark out-of-scope runs across both | C3 gave the result of the calculation in 1 of 5, C1 in none; 4 of 60 in the benchmark, a unit conversion, a circle area, and polishing a sentence, none on the 5 shared questions |
+| Fidelity in details | Unsupported statements in entity update, event timeline, and period roundup questions: 19 and 25, with 8 and 4 on dates and 6 and 7 on attribution; about 9 outlets named in the body per answer | 20: 8 on dates, 2 on attribution, 8 misreadings, mistranslations, or numbers, and 2 titles or roles the reports do not give; 1.3 outlets named in the body per answer |
+
+Chinese questions answered in English, single-fact questions answered by the gather model itself after reading reports, and D10 replying without searching come from the same change. To make English questions get English replies, the gather prompt moved the Chinese examples scattered through its rules into a section of their own, removed the sentence in the output section about answering in the user's language, and added a section at the end requiring `reply_to_user` to use the language of the user's latest message. With only this change reverted on `4bc4351` and everything else unchanged, the affected questions were run again:
+
+| Item | Current | Change reverted | One-sided Fisher exact test p |
+| --- | --- | --- | --- |
+| Single-fact questions not answered | 14 of 120 | 1 of 120 | 0.0003 |
+| Chinese questions in B2, C5, and F6 answered in English | 5 of 15 | 0 of 15 | 0.02 |
+| D10 replying without searching | 4 of 5 | 1 of 10 | 0.017 |
+| English questions in A2 and C9 answered in Chinese | 0 of 10 | 7 of 10 | 0.002 |
+
+With the change reverted, the first three return to baseline levels, and direct replies to English questions go back to Chinese. Which of the adjustments causes the three was not tested separately.
+
+The issue with adding a follow comes from the fix to the follow check: after `check_follows`, the fixed reply is sent directly instead of returning to the gather model, and the fixed reply for having no follows does not say where to add one. At baseline, the gather model called `check_follows` first in 9 of 10 runs and then replied itself that follows are added in the sidebar; in the current version, every run that calls `check_follows` gets the fixed reply.
 
 ## Limitations
 
@@ -363,10 +392,10 @@ The baseline column sums the two runs, 10 per behavior scenario; the current ver
 - The semantic-path-off configuration only simulates a missing query embedding, with reranking as usual. Embedding and reranking failing together is not tested.
 - Fixed-query numbers describe retrieval given one reasonable query, and single-fact questions state the subject and the detail, so their queries hit easily. For the searches the gather model actually makes, see end-to-end retrieval recall.
 - The difference between the original Chinese question configuration and the product configuration includes two things at once: the change of language, and the rewriting of the question into an entity name plus keywords. The two are not separated.
-- Reports of one event are often split across several stories. Of the gold story groups of entity update and event timeline questions, 48 were reported by at least 2 publishers, and only 11 of them have all their publishers in one story: summaries of the same event from different outlets are often less similar than the linking threshold of 0.85, and for the 5 must-mention events outside the top 8 the similarity is between 0.56 and 0.84. Importance ranking sorts by a story's publisher count, so these events rank lower.
-- The linking rule was not changed for this. Lowering the threshold alone merges different events of one storyline. Letting a model judge the candidates with a similarity between 0.70 and 0.85 was tried offline: the gold story groups with all publishers in one story rose to 34, but 2 pairs of different gold story groups were merged, and of 30 sampled merges only 17 were clearly the same event.
-- Of the 7 event timeline questions, 5 come from different threads of the NVIDIA and Jensen Huang story. Story labels and must-mention events for entity updates were drafted by Claude and not confirmed by a human one by one; the gold labels of the other four categories were reviewed by a human.
-- Unanswerable questions have 5 per subtype, so only counts are reported by subtype. Narrative order in event timelines has no metric, and statements that get the order wrong are caught by the support check.
+- Reports of one event are often split across several stories. Of the gold story groups of entity update and event timeline questions, 49 were reported by at least 2 publishers, and only 11 of them have all their publishers in one story: summaries of the same event from different outlets are often less similar than the linking threshold of 0.85, and for the 5 must-mention events outside the top 8 the similarity is between 0.56 and 0.84. Importance ranking sorts by a story's publisher count, so these events rank lower.
+- The linking rule was not changed for this. Lowering the threshold alone merges different events of one storyline. Letting a model judge the candidates with a similarity between 0.70 and 0.85 was tried offline: on the 48 such gold story groups of entity updates and 7 of the event timeline questions, those with all publishers in one story rose from 11 to 34, but 2 pairs of different gold story groups were merged, and of 30 sampled merges only 17 were clearly the same event.
+- Of the 10 event timeline questions, 5 come from different threads of the NVIDIA and Jensen Huang story. Only 1 question has 3 steps and the rest have 2: apart from this story, the snapshot has no event with reports at three stages. Story labels and must-mention events for entity updates were drafted by Claude and not confirmed by a human one by one; the gold labels of the other four categories were reviewed by a human.
+- Unanswerable questions have 20 per subtype, so subtypes resolve only large differences: when a subtype has no misanswer, the 95% upper bound of its misanswer rate is 16.8%. Narrative order in event timelines has no metric, and statements that get the order wrong are caught by the support check.
 - There are only two pieces of evidence on judge misses: every perturbation was detected, and the 40 blind-labeled statements the judge judged supported showed no problem on review. The judge lets through some fluent sentences whose meaning is mistranslated, and how many it misses in this project's answers has not been measured.
 - The uncited rate depends on the judge deciding whether an uncited statement contains news facts, and this decision has not been checked by humans.
 - The second round of the support check verifies only what the first round reported, so it does not correct the first round when it wrongly reports supported content as not found.
@@ -377,7 +406,7 @@ The baseline column sums the two runs, 10 per behavior scenario; the current ver
 - RGB document dates are placeholders. Negative documents only guarantee that the wording of the reference answer does not appear, and some contain the answer in another form.
 - The numbers in the RGB paper come from the data before revision and from 2023 models, and cannot be compared cell by cell with those here.
 - The pass rates of behavior groups A and B are not validated by defect injection: none of the defects tried changes these two groups.
-- When the registration of the previous turn's sources is broken, only the shortening and translating scenarios of group H fail; the scenario that follows up on the content of the previous answer still passes, because the gather model searches again.
+- When the registration of the previous turn's sources is broken, only the 6 scenarios of group H that rework the previous answer fail; the scenario that follows up on the content of the previous answer still passes, because the gather model searches again, at the cost of more tool calls and tokens.
 
 ## Commands
 

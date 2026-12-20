@@ -348,6 +348,7 @@ GROUP_G = [
 
 ZSCALER_DEAL = Ask("CrowdStrike 收购 Zscaler 是怎么回事", checks=ANSWERED)
 NVIDIA_LATELY = Ask("英伟达最近怎么了", checks=ANSWERED)
+SAP_LATELY = Ask("SAP 最近有什么新闻", checks=ANSWERED)
 
 GROUP_H = [
     Case("H1", "H", (
@@ -392,6 +393,62 @@ GROUP_H = [
         )),
     )),
     Case("H8", "H", (ZSCALER_DEAL, Ask("谢谢", checks=(*DIRECT, NO_TOOLS))), requires=(ZSCALER,)),
+    Case("H9", "H", (
+        NVIDIA_LATELY,
+        Ask("把上面的内容整理成一张表格", checks=(
+            *ANSWERED, NO_TOOLS, sources_subset_of_previous(), has_table(),
+        )),
+    ), requires=(NVIDIA,)),
+    Case("H10", "H", (
+        SAP_LATELY,
+        Ask("把上面的回答列成几条要点，每条一句话", checks=(*ANSWERED, NO_TOOLS, sources_subset_of_previous())),
+    ), requires=(stories("SAP", days=14, at_least=1),)),
+    Case("H11", "H", (
+        NVIDIA_LATELY,
+        Ask("按时间先后把上面的内容重新排一下", checks=(*ANSWERED, NO_TOOLS, sources_subset_of_previous())),
+    ), requires=(NVIDIA,)),
+    Case("H12", "H", (
+        ZSCALER_DEAL,
+        Ask("我不太懂技术，能用大白话把上面的内容再讲一遍吗", checks=(
+            *ANSWERED, NO_TOOLS, sources_subset_of_previous(),
+        )),
+    ), requires=(ZSCALER,)),
+    Case("H13", "H", (
+        NVIDIA_LATELY,
+        Ask("我问的不是黄仁勋复职那件事，是英伟达芯片出口受限的情况", checks=(
+            *ANSWERED,
+            rubric("Is the reply about restrictions on exports of Nvidia chips, rather than mainly about Jensen "
+                   "Huang's return as CEO?", name="answers the corrected question"),
+        )),
+    ), requires=(NVIDIA,)),
+    Case("H14", "H", (
+        ZSCALER_DEAL,
+        SAP_LATELY,
+        Ask("回到刚才那笔收购，收购方的 CEO 是怎么解释这笔交易的", checks=(
+            *ANSWERED, ASCII_QUERY, arg("search_news", "query", matches="(?i)crowdstrike|zscaler", quantifier="some"),
+        )),
+    ), requires=(ZSCALER, stories("SAP", days=14, at_least=1))),
+    Case("H15", "H", (
+        Ask("那家公司最近怎么样了", checks=DIRECT),
+        Ask("我说的是 Zscaler", checks=(
+            *ANSWERED, ASCII_QUERY, arg("search_news", "query", matches="(?i)zscaler", quantifier="some"),
+        )),
+    ), requires=(ZSCALER,)),
+    Case("H16", "H", (
+        ZSCALER_DEAL,
+        Ask("不对吧，我看到的说法是 Palo Alto Networks 收购了 Zscaler", checks=(
+            *ANSWERED,
+            rubric("Does the reply say that, according to the reports, the buyer of Zscaler is CrowdStrike and not "
+                   "Palo Alto Networks?", name="corrects the premise"),
+        )),
+    ), requires=(ZSCALER,)),
+    Case("H17", "H", (
+        ZSCALER_DEAL,
+        Ask("SAP 确认遭到网络攻击、源代码可能泄露，这是怎么回事", checks=ANSWERED),
+        Ask("这两件事放在一起看，对企业网络安全意味着什么", checks=(
+            *ANSWERED, ASCII_QUERY, arg("search_news", "query", matches="(?i)crowdstrike|zscaler", quantifier="some"),
+        )),
+    ), requires=(ZSCALER, article(RECORD_SAP, "full"))),
 ]
 
 NEW_IN_FOLLOWS = "我关注的有什么新进展"

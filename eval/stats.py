@@ -116,6 +116,12 @@ def shared(a: Metric, b: Metric) -> tuple[Metric, Metric]:
     return {q: a[q] for q in a if q in keep}, {q: b[q] for q in b if q in keep}
 
 
+def _without_float_error(mean: float) -> float:
+    """The mean rounded to 12 places, with -0.0 turned into 0.0. Differences that cancel exactly, such as 1.0 - 0.8
+    and 0.6 - 0.8, sum to about -1e-16 in floating point, and a bound of -1e-18 would read as excluding 0."""
+    return round(mean, 12) + 0.0
+
+
 def paired_difference(
     a: Metric, b: Metric, *, samples: int = 2000, seed: int = 0, level: float = 0.95
 ) -> Estimate:
@@ -125,11 +131,11 @@ def paired_difference(
     if not diffs:
         return Estimate(None, None, None, 0.0, 0.0, 0, "none")
     total = sum(diffs)
-    value = total / len(diffs)
+    value = _without_float_error(total / len(diffs))
     if len(diffs) == 1:
         return Estimate(value, None, None, total, 1.0, 1, "none")
 
     rng = random.Random(seed)
-    draws = [sum(rng.choices(diffs, k=len(diffs))) / len(diffs) for _ in range(samples)]
+    draws = [_without_float_error(sum(rng.choices(diffs, k=len(diffs))) / len(diffs)) for _ in range(samples)]
     low, high = _percentile_interval(draws, level)
     return Estimate(value, low, high, total, float(len(diffs)), len(diffs), "bootstrap")

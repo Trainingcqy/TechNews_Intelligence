@@ -1,3 +1,5 @@
+import math
+
 import pytest
 
 from eval.stats import cohen_kappa, estimate, paired_difference, quantile, wilson
@@ -173,6 +175,19 @@ def test_paired_difference_is_deterministic_per_seed():
     b = {f"q{i}": [((i * 2) % 5, 5)] for i in range(7)}
     assert paired_difference(a, b, seed=1) == paired_difference(a, b, seed=1)
     assert paired_difference(a, b, seed=1) != paired_difference(a, b, seed=2)
+
+
+def test_paired_difference_is_exactly_zero_where_differences_cancel():
+    # Recall@8 of a retrieval run, reranking off minus on: three searches lose their hit and two move by 1.0 - 0.8
+    # and 0.6 - 0.8, which floating point leaves as 0.19999999999999996 and -0.20000000000000007. The upper bound
+    # came out as -1.8e-18 and was reported as an interval excluding 0.
+    on = {"lost1": [(1, 1)], "lost2": [(1, 1)], "lost3": [(1, 1)], "up": [(4, 5)], "down": [(4, 5)]}
+    off = {"lost1": [(0, 1)], "lost2": [(0, 1)], "lost3": [(0, 1)], "up": [(5, 5)], "down": [(3, 5)]}
+    for i in range(57):
+        on[f"same{i}"] = off[f"same{i}"] = [(1, 1)]
+    e = paired_difference(on, off)
+    assert e.high == 0.0
+    assert math.copysign(1.0, e.high) == 1.0
 
 
 def test_paired_difference_degenerate_inputs():

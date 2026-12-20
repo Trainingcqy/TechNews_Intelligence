@@ -55,6 +55,13 @@ def _answer(day: int, *urls: str) -> list[dict]:
              "sources": [{"n": n, "url": url} for n, url in enumerate(urls, 1)]}]
 
 
+@pytest.fixture(autouse=True)
+def frozen_clock(monkeypatch):
+    """Whether a follow's window starts at its last check depends on the time now; the checks above are in late
+    November."""
+    monkeypatch.setattr(follows, "now_utc", lambda: datetime(2026, 12, 14, 0, 0, tzinfo=timezone.utc))
+
+
 @pytest.fixture
 def searched(monkeypatch):
     """The keyword arguments of each search, by query."""

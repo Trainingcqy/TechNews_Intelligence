@@ -17,7 +17,7 @@ import threading
 import time
 import uuid
 from collections import Counter
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -358,9 +358,11 @@ def _append_history(messages: list[dict], thread_id: str, clock: datetime, quest
 
 def write_run_meta(run_dir: Path, *, suite: str, snapshot: Snapshot, reps: int, workers: int,
                    defect: str | None) -> None:
-    """Write run.json with the conditions of the run, unless a resumed run already wrote it."""
+    """Write run.json with the conditions of the run. A continued run has it, and the command must then repeat the
+    suite, snapshot, repetitions and defect it records."""
     path = Path(run_dir) / RUN_FILE
     if path.exists():
+        check_conditions(path, {"suite": suite, "snapshot": snapshot.name, "reps": reps, "defect": defect})
         return
     meta = {
         "suite": suite,
@@ -376,6 +378,16 @@ def write_run_meta(run_dir: Path, *, suite: str, snapshot: Snapshot, reps: int, 
     }
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+
+
+def check_conditions(path: Path, conditions: Mapping[str, Any]) -> None:
+    """Exit unless the run.json at path records these conditions: records made under other conditions would
+    otherwise join the run and be reported under the conditions it started with."""
+    recorded = json.loads(path.read_text(encoding="utf-8"))
+    changed = [f"{key} was {recorded.get(key)!r} and is now {value!r}" for key, value in conditions.items()
+               if recorded.get(key) != value]
+    if changed:
+        raise SystemExit(f"{path.parent.name} cannot be continued under other conditions: {'; '.join(changed)}")
 
 
 def config_hashes() -> dict[str, str]:

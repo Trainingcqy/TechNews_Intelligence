@@ -23,10 +23,17 @@ REPS = {"behavior": 5, "benchmark": 3}
 
 
 def _run_dir(prefix: str, name: str | None, tag: str | None) -> Path:
-    """The directory of an existing run named by --name, else of a new run named after the time it starts."""
+    """The directory of the run named by --name, else the new directory of a run named after the minute it starts.
+    Creating that directory here is what keeps two runs started in the same minute from sharing it."""
     if name:
         return RUNS_DIR / name
-    return RUNS_DIR / "-".join(part for part in (prefix, datetime.now().strftime("%Y%m%d-%H%M"), tag) if part)
+    run_dir = RUNS_DIR / "-".join(part for part in (prefix, datetime.now().strftime("%Y%m%d-%H%M"), tag) if part)
+    try:
+        run_dir.mkdir(parents=True)
+    except FileExistsError:
+        raise SystemExit(f"a run named {run_dir.name} exists: continue it with --name, or give the new run "
+                         f"a --tag") from None
+    return run_dir
 
 
 def _existing_run_dir(name: str) -> Path:
@@ -202,15 +209,21 @@ def _write_new_sheet(run_dir: Path, name: str, write: Callable[[Path], Path]) ->
 
 
 def _dataset_run(args: argparse.Namespace, dataset: str, conditions: dict) -> Path:
-    """The directory of a run on a dataset read from files; run.json is written unless a continued run has it."""
+    """The directory of a run on a dataset read from files. run.json is written for a new run; a continued run
+    has it, and the command must then repeat the dataset, files, model and effort it records."""
     from eval import external, harness
 
     run_dir = _run_dir("external", args.name, args.tag or dataset.replace("_", "-"))
     meta = run_dir / RUN_FILE
-    if not meta.exists():
+    files_sha256 = external.file_hashes(args.data)
+    if meta.exists():
+        harness.check_conditions(meta, {"dataset": dataset, "files_sha256": files_sha256,
+                                        **{key: value for key, value in conditions.items()
+                                           if key in ("model", "effort")}})
+    else:
         run_dir.mkdir(parents=True, exist_ok=True)
         conditions = {"suite": "external", **harness.code_state(), "dataset": dataset,
-                      "files_sha256": external.file_hashes(args.data), **conditions,
+                      "files_sha256": files_sha256, **conditions,
                       "started_at": datetime.now(timezone.utc).isoformat()}
         meta.write_text(json.dumps(conditions, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
     return run_dir

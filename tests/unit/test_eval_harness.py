@@ -290,6 +290,22 @@ def test_a_resumed_run_skips_finished_repetitions_and_drops_the_records_it_rerun
         ("degraded", 0), ("error", 0), ("error", 1), ("missing", 0), ("missing", 1), ("shrunk", 0)]
 
 
+@pytest.mark.parametrize("changed", [
+    {"suite": "behavior"}, {"snapshot": Snapshot("eval_other", TAKEN_AT, "news", 100)}, {"reps": 1},
+    {"defect": "no_grounding"},
+])
+def test_a_continued_run_refuses_other_conditions(tmp_path, changed):
+    conditions = {"suite": "benchmark", "snapshot": SNAPSHOT, "reps": 3, "workers": 4, "defect": None}
+    harness.write_run_meta(tmp_path, **conditions)
+    written = (tmp_path / harness.RUN_FILE).read_text(encoding="utf-8")
+
+    harness.write_run_meta(tmp_path, **{**conditions, "workers": 1})
+    with pytest.raises(SystemExit, match=next(iter(changed))):
+        harness.write_run_meta(tmp_path, **{**conditions, **changed})
+
+    assert (tmp_path / harness.RUN_FILE).read_text(encoding="utf-8") == written
+
+
 def test_a_follow_applies_from_the_next_ask_and_record_turn_runs_on_the_turn_clock(monkeypatch, tmp_path, traces,
                                                                                     turns):
     events = []

@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 import threading
 from dataclasses import asdict, dataclass, field
 from typing import AsyncIterator, Callable
 
 from fastapi import HTTPException
+from fastapi.responses import StreamingResponse
+from starlette.types import Receive, Scope, Send
 
 from agent import Answer, Progress, memory, run_turn
 from agent.config import zone_named
@@ -292,55 +295,59 @@ def _run_turn_and_settle_quota(turn: ChatTurn, on_event: Callable[[Progress], No
     return answer
 
 
-async def _next_progress_event(event_queue: asyncio.Queue, done_event: asyncio.Event) -> Progress | None:
-    """The next queued progress event; None once the worker is done and every event has been taken."""
-    while not (done_event.is_set() and event_queue.empty()):
-        try:
-            return await asyncio.wait_for(event_queue.get(), timeout=0.25)
-        except asyncio.TimeoutError:
-            continue
-    return None
+def _run_streamed_turn(turn: ChatTurn, loop: asyncio.AbstractEventLoop, item_queue: asyncio.Queue) -> None:
+    """Run the turn and settle its quota, queueing each progress event and then the end of the turn.
 
+    The end of the turn is the Answer, or None when the turn failed. It is queued after the turn is persisted and
+    its quota settled, and also when settling raises, so the stream always ends.
+    """
+    def queue_item(item: Progress | Answer | None) -> None:
+        loop.call_soon_threadsafe(item_queue.put_nowait, item)
 
-async def stream_chat_events(turn: ChatTurn) -> AsyncIterator[str]:
-    loop = asyncio.get_running_loop()
-    event_queue: asyncio.Queue = asyncio.Queue()
-    done_event = asyncio.Event()
-
-    def on_event(event: Progress) -> None:
-        loop.call_soon_threadsafe(event_queue.put_nowait, event)
-
-    # The worker settles the quota itself: when the page stops the turn or goes away, this generator is
-    # cancelled while the worker thread keeps running to the end of the turn.
-    def worker() -> Answer | None:
-        try:
-            return _run_turn_and_settle_quota(turn, on_event)
-        finally:
-            loop.call_soon_threadsafe(done_event.set)
-
-    reached_final = False
-    worker_task: asyncio.Task | None = None
-    _running_turn_by_request_id[turn.request_id] = (int(turn.token_info["id"]), turn.stop)
+    answer = None
     try:
-        worker_task = asyncio.create_task(asyncio.to_thread(worker))
-        yield streaming.format_sse_event("start", {"request_id": turn.request_id})
-        while (event := await _next_progress_event(event_queue, done_event)) is not None:
-            yield streaming.format_progress_event(event)
-
-        answer = await worker_task
-        if answer is None:
-            yield streaming.format_sse_event("error", {"detail": SERVICE_UNAVAILABLE_DETAIL, "status_code": 500})
-            return
-
-        # The final SSE waits for the worker, which persists the turn, so that a persistence
-        # failure still ends the stream with an error.
-        reached_final = True
-        yield streaming.format_sse_event("final", chat_response(turn, answer).model_dump())
+        answer = _run_turn_and_settle_quota(turn, queue_item)
+    except Exception:
+        logger.exception("[%s] 处理失败: request_id=%s", turn.token_info["email"], turn.request_id)
     finally:
         _running_turn_by_request_id.pop(turn.request_id, None)
-        # A page that goes away before the final event stops the turn, as the stop button does.
-        if not reached_final:
-            turn.stop.set()
-        # Awaiting the task here would raise again inside a cancelled scope; the thread is not cancellable anyway.
-        if worker_task is not None and not worker_task.done():
-            worker_task.cancel()
+        queue_item(answer)
+
+
+async def _relay_turn_events(turn: ChatTurn, item_queue: asyncio.Queue) -> AsyncIterator[str]:
+    yield streaming.format_sse_event("start", {"request_id": turn.request_id})
+    while isinstance(item := await item_queue.get(), Progress):
+        yield streaming.format_progress_event(item)
+    if item is None:
+        yield streaming.format_sse_event("error", {"detail": SERVICE_UNAVAILABLE_DETAIL, "status_code": 500})
+        return
+    yield streaming.format_sse_event("final", chat_response(turn, item).model_dump())
+
+
+class TurnStreamResponse(StreamingResponse):
+    """The SSE response of a streamed turn.
+
+    The worker thread running the turn is submitted when the response is built, so it runs and settles the quota
+    even when the page goes away before the response starts. The response ending stops the turn.
+    """
+
+    def __init__(self, turn: ChatTurn) -> None:
+        self._stop = turn.stop
+        loop = asyncio.get_running_loop()
+        item_queue: asyncio.Queue = asyncio.Queue()
+        _running_turn_by_request_id[turn.request_id] = (int(turn.token_info["id"]), turn.stop)
+        # The future is never awaited or cancelled: a queued executor job that is cancelled never runs.
+        loop.run_in_executor(None, contextvars.copy_context().run, _run_streamed_turn, turn, loop, item_queue)
+        super().__init__(
+            _relay_turn_events(turn, item_queue),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            # A page that goes away before the final event stops the turn, as the stop button does. After the final
+            # event the worker is done and nothing reads the flag.
+            self._stop.set()

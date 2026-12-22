@@ -14,7 +14,7 @@ load_env()
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, StreamingResponse
+from fastapi.responses import HTMLResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from agent import memory
@@ -140,14 +140,7 @@ async def chat_stream(
     request_id = uuid.uuid4().hex
     # Preparing a turn queries the database and may send the quota mail, so it runs off the event loop.
     turn = await asyncio.to_thread(chat_service.prepare_chat_turn, body, token_info, request_id, is_streamed=True)
-    return StreamingResponse(
-        chat_service.stream_chat_events(turn),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "X-Accel-Buffering": "no",
-        },
-    )
+    return chat_service.TurnStreamResponse(turn)
 
 
 @app.post("/chat-stream/{request_id}/stop")

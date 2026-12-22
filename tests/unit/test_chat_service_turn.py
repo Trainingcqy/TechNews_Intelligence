@@ -12,7 +12,6 @@ from dataclasses import asdict
 
 import pytest
 from fastapi import HTTPException
-from starlette.responses import StreamingResponse
 
 from zoneinfo import ZoneInfo
 
@@ -34,11 +33,17 @@ HISTORY = [{"role": "user", "parts": [{"text": "上一问"}]}]
 # Past messages across the token's threads; 11 and 12 are the last turn of thread-9.
 MESSAGES = [{"id": i, "thread_id": "thread-9", "role": "user" if i % 2 else "model"} for i in (9, 10, 11, 12)]
 STATUSES = ["answered", "insufficient", "direct", "not_found", "blocked", "error", "stopped"]
+# uvicorn reports ASGI 2.3 for HTTP, so Starlette listens for the disconnect while it streams.
+HTTP_SCOPE = {"type": "http", "asgi": {"version": "3.0", "spec_version": "2.3"}}
 
 
 def _parse(chunk: str) -> tuple[str, dict]:
     event_line, data_line = chunk.rstrip("\n").split("\n")
     return event_line.removeprefix("event: "), json.loads(data_line.removeprefix("data: "))
+
+
+async def _serve_turn(turn, receive, send) -> None:  # noqa: ANN001
+    await chat_service.TurnStreamResponse(turn)(HTTP_SCOPE, receive, send)
 
 
 @pytest.fixture()
@@ -140,15 +145,32 @@ def test_chat_counts_quota_only_for_answered(env, status: str) -> None:  # noqa:
 
 
 @pytest.mark.parametrize("status", ["answered", "insufficient", "error", "stopped"])
-def test_stream_emits_events_then_final(env, status: str) -> None:  # noqa: ANN001
+def test_stream_emits_events_then_final(env, monkeypatch: pytest.MonkeyPatch, status: str) -> None:  # noqa: ANN001
     env.events = [Progress("正在理解问题"), Progress("正在检索", "Genie 4")]
     env.answer = Answer(status=status, text="正文 [1]", sources=(SOURCE,), process=PROCESS)
     turn = chat_service.prepare_chat_turn(ChatRequest(message="问题"), TOKEN, "req-1", is_streamed=True)
+    run_turn = chat_service.run_turn
+    has_start = threading.Event()
+    stop_states: list[bool] = []
+    chunks: list[str] = []
 
-    async def _collect() -> list[str]:
-        return [chunk async for chunk in chat_service.stream_chat_events(turn)]
+    def _run_turn_once_streaming(*args, stop, **kwargs):  # noqa: ANN001, ANN002, ANN003
+        has_start.wait(2)
+        stop_states.append(stop.is_set())
+        return run_turn(*args, stop=stop, **kwargs)
 
-    parsed = [_parse(chunk) for chunk in asyncio.run(_collect())]
+    async def send(message):  # noqa: ANN001
+        if message.get("type") == "http.response.body" and message.get("body"):
+            chunks.append(message["body"].decode())
+            has_start.set()
+
+    async def receive():
+        await asyncio.Event().wait()  # the page stays
+
+    monkeypatch.setattr(chat_service, "run_turn", _run_turn_once_streaming)
+    asyncio.run(_serve_turn(turn, receive, send))
+
+    parsed = [_parse(chunk) for chunk in chunks]
 
     answered = status == "answered"
     assert [name for name, _ in parsed] == ["start", "progress", "progress", "final"]
@@ -166,6 +188,30 @@ def test_stream_emits_events_then_final(env, status: str) -> None:  # noqa: ANN0
     }
     assert (env.refunds, env.notices) == ((0, 1) if answered else (1, 0))
     assert len(env.appended) == (0 if status in ("error", "stopped") else 2)
+    assert chat_service._running_turn_by_request_id == {}
+    # A page that stays does not stop the turn.
+    assert stop_states == [False]
+
+
+def test_stream_of_a_turn_that_fails_ends_with_an_error_and_refunds(env, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: ANN001
+    def _run_turn_that_fails(*args, **kwargs):  # noqa: ANN002, ANN003
+        raise RuntimeError("model down")
+
+    monkeypatch.setattr(chat_service, "run_turn", _run_turn_that_fails)
+    turn = chat_service.prepare_chat_turn(ChatRequest(message="问题"), TOKEN, "req-1", is_streamed=True)
+    chunks: list[str] = []
+
+    async def send(message):  # noqa: ANN001
+        if message.get("type") == "http.response.body" and message.get("body"):
+            chunks.append(message["body"].decode())
+
+    async def receive():
+        await asyncio.Event().wait()  # the page stays
+
+    asyncio.run(_serve_turn(turn, receive, send))
+
+    assert [_parse(chunk)[0] for chunk in chunks] == ["start", "error"]
+    assert (env.refunds, env.notices, env.appended) == (1, 0, [])
     assert chat_service._running_turn_by_request_id == {}
 
 
@@ -240,7 +286,6 @@ def _run_turn_until_stopped(question, history=None, *, on_event=None, stop=None,
 def test_page_that_goes_away_stops_the_turn(env, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: ANN001
     monkeypatch.setattr(chat_service, "run_turn", _run_turn_until_stopped)
     turn = chat_service.prepare_chat_turn(ChatRequest(message="问题"), TOKEN, "req-1", is_streamed=True)
-    response = StreamingResponse(chat_service.stream_chat_events(turn), media_type="text/event-stream")
     first_body = asyncio.Event()
 
     async def send(message):  # noqa: ANN001
@@ -251,8 +296,56 @@ def test_page_that_goes_away_stops_the_turn(env, monkeypatch: pytest.MonkeyPatch
         await first_body.wait()
         return {"type": "http.disconnect"}
 
-    # uvicorn reports ASGI 2.3 for HTTP, so Starlette listens for the disconnect while it streams.
-    asyncio.run(response({"type": "http", "asgi": {"version": "3.0", "spec_version": "2.3"}}, receive, send))
+    asyncio.run(_serve_turn(turn, receive, send))
+
+    assert turn.stop.is_set()
+    _wait_until(lambda: env.refunds)
+    assert (env.refunds, env.notices, env.appended, env.recorded) == (1, 0, [], [])
+    assert chat_service._running_turn_by_request_id == {}
+
+
+def test_page_that_goes_away_before_the_response_starts_still_settles_the_quota(env, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: ANN001
+    monkeypatch.setattr(chat_service, "run_turn", _run_turn_until_stopped)
+    turn = chat_service.prepare_chat_turn(ChatRequest(message="问题"), TOKEN, "req-1", is_streamed=True)
+
+    async def send(message):  # noqa: ANN001
+        await asyncio.sleep(0)  # the disconnect is seen before the body is read
+
+    async def receive():
+        return {"type": "http.disconnect"}
+
+    asyncio.run(_serve_turn(turn, receive, send))
+
+    assert turn.stop.is_set()
+    _wait_until(lambda: env.refunds)
+    assert (env.refunds, env.notices, env.appended, env.recorded) == (1, 0, [], [])
+    assert chat_service._running_turn_by_request_id == {}
+
+
+def test_page_that_goes_away_while_the_turn_waits_for_a_thread_still_settles_the_quota(env, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: ANN001
+    monkeypatch.setattr(chat_service, "run_turn", _run_turn_until_stopped)
+    turn = chat_service.prepare_chat_turn(ChatRequest(message="问题"), TOKEN, "req-1", is_streamed=True)
+    first_body = asyncio.Event()
+
+    async def send(message):  # noqa: ANN001
+        if message.get("type") == "http.response.body" and message.get("body"):
+            first_body.set()
+
+    async def receive():
+        await first_body.wait()
+        return {"type": "http.disconnect"}
+
+    async def serve_while_busy() -> None:
+        loop = asyncio.get_running_loop()
+        loop.set_default_executor(ThreadPoolExecutor(max_workers=1))
+        release = threading.Event()
+        loop.run_in_executor(None, release.wait)  # the only worker is busy, as with a long turn
+        try:
+            await _serve_turn(turn, receive, send)
+        finally:
+            release.set()
+
+    asyncio.run(serve_while_busy())
 
     assert turn.stop.is_set()
     _wait_until(lambda: env.refunds)
@@ -267,7 +360,7 @@ def test_stop_request_stops_only_the_owner_turn(env, monkeypatch: pytest.MonkeyP
 
     async def _collect() -> list[tuple[str, dict]]:
         parsed = []
-        async for chunk in chat_service.stream_chat_events(turn):
+        async for chunk in chat_service.TurnStreamResponse(turn).body_iterator:
             parsed.append(_parse(chunk))
             if parsed[-1][0] == "start":
                 stops.append(chat_service.stop_turn("req-1", token_id=8))

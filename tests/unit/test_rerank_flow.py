@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import threading
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest.mock import patch
 
@@ -140,7 +140,7 @@ def test_fetch_candidates_by_query_passes_filters_and_records_them(traced) -> No
         ))
 
     assert (received["seen_after"], received["exclude_url_keys"]) == (seen_after, {"a.com/1", "b.com/2"})
-    assert (received["start_at"], received["end_at"]) == (clock - timedelta(days=3), clock)
+    assert (received["start_at"], received["end_at"]) == (datetime(2026, 4, 6, 16, 0, tzinfo=timezone.utc), clock)
     assert (spans["retrieval"].input["seen_after"], spans["retrieval"].input["excluded"]) == (
         "2026-04-01T08:00:00+00:00", 2)
 
@@ -218,7 +218,7 @@ def test_fetch_candidates_by_query_keeps_sql_order_and_maps_columns() -> None:
     assert [item["title"] for item in candidates] == ["Headline A", "Headline B"]
     assert [item["source_type"] for item in candidates] == ["TechCrunch", "The Verge"]
     assert candidates[0]["article"].story_id == 101
-    assert (candidates[0]["article"].published_at, candidates[0]["article"].first_seen_at) == (
+    assert (candidates[0]["article"].published_at, candidates[0]["article"].searchable_at) == (
         datetime(2026, 4, 10, 10, 0, 0), datetime(2026, 4, 10, 11, 0, 0))
 
 

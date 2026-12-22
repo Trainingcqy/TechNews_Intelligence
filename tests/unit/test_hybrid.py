@@ -27,7 +27,8 @@ def _captured(query: str, **kwargs) -> tuple[str, dict]:
     return cur.sql, cur.params
 
 
-SEEN_AFTER = "AND (%(seen_after)s::timestamptz IS NULL OR a.first_seen_at > %(seen_after)s)"
+SEEN_AFTER = ("AND (%(seen_after)s::timestamptz IS NULL OR EXISTS (SELECT 1 FROM news.story_member sm\n"
+              "                   WHERE sm.article_id = a.article_id AND sm.assigned_at > %(seen_after)s))")
 EXCLUDED = "AND (%(exclude_url_keys)s::text[] IS NULL OR a.url_key <> ALL(%(exclude_url_keys)s::text[]))"
 
 

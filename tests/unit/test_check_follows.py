@@ -32,7 +32,7 @@ from agent.types import Article, StoryHit, StoryStats
 PUBLISHED = datetime(2026, 11, 24, 8, 0, tzinfo=timezone.utc)
 ARTICLE = Article(article_id=30, url="https://example.com/a", title="Nvidia unveils Rubin",
                   summary="Nvidia announced Rubin.", topics=("chips",), kind="release", publisher="TechCrunch",
-                  publisher_kind="media", lang="en", published_at=PUBLISHED, first_seen_at=PUBLISHED,
+                  publisher_kind="media", lang="en", published_at=PUBLISHED, searchable_at=PUBLISHED,
                   body_level="full", story_id=5)
 HIT = StoryHit(lead=ARTICLE, stats=StoryStats(5, 1, 1, ("media",), PUBLISHED, PUBLISHED), related=(), match_score=None)
 OTHER = replace(ARTICLE, article_id=31, url="https://example.com/b", title="Rubin ships", story_id=6)
@@ -121,9 +121,10 @@ def test_a_follow_checked_before_the_search_window_is_reported_over_the_window(m
     def check(checked: datetime) -> FollowCheck:
         return FollowCheck(_follow("OpenAI", checked), "OpenAI", 30, None, None)
 
-    # The search covers the last 30 days, so an older check is not where the reported range starts.
-    assert searched_since(check(now - timedelta(days=29))) == now - timedelta(days=29)
-    assert searched_since(check(now - timedelta(days=31))) is None
+    window_start = datetime(2026, 11, 14, 16, 0, tzinfo=timezone.utc)  # 2026-11-15 in Asia/Shanghai
+    # The search covers 30 calendar days, so an older check is not where the reported range starts.
+    assert searched_since(check(window_start)) == window_start
+    assert searched_since(check(window_start - timedelta(seconds=1))) is None
 
 
 def test_each_search_runs_in_its_own_search_span_under_the_tool_span(monkeypatch):

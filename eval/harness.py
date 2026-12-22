@@ -312,8 +312,7 @@ def _run_unit(case: Case, rep: int, *, snapshot: Snapshot, models, fetch, story_
             if answer.status not in ("error", "stopped"):
                 _append_history(messages, thread_id, clock, step.text, answer)
             if answer.status == "answered":
-                with using_clock(clock), using_zone(DEFAULT_ZONE):
-                    memory.record_turn(user_key, answer)
+                memory.record_turn(user_key, answer)
             trace = fetch(answer.request_id)
             if trace is None:
                 trace = _NO_TRACE

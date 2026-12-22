@@ -35,7 +35,8 @@ _FILTERS = """
               AND (%(topic)s::text IS NULL OR a.topics @> ARRAY[%(topic)s::text])
               AND (%(kinds)s::text[] IS NULL OR a.kind = ANY(%(kinds)s::text[]))
               AND (%(publisher_kind)s::text IS NULL OR p.kind = %(publisher_kind)s)
-              AND (%(seen_after)s::timestamptz IS NULL OR a.first_seen_at > %(seen_after)s)
+              AND (%(seen_after)s::timestamptz IS NULL OR EXISTS (SELECT 1 FROM news.story_member sm
+                   WHERE sm.article_id = a.article_id AND sm.assigned_at > %(seen_after)s))
               AND (%(exclude_url_keys)s::text[] IS NULL OR a.url_key <> ALL(%(exclude_url_keys)s::text[]))"""
 
 _TRGM_HIT = "similarity(LOWER(COALESCE(a.title, '')), LOWER(q.raw_query)) >= %(trgm_threshold)s"

@@ -7,7 +7,7 @@ import pytest
 from langchain_core.messages import AIMessage
 
 from agent import memory, prompts, trace_store
-from agent.config import DEFAULT_ZONE, now_utc, user_zone
+from agent.config import DEFAULT_ZONE, now_utc
 from agent.graph import nodes
 from agent.llm import ModelHandle
 from agent.retrieval import rerank as rerank_mod
@@ -306,8 +306,7 @@ def test_a_continued_run_refuses_other_conditions(tmp_path, changed):
     assert (tmp_path / harness.RUN_FILE).read_text(encoding="utf-8") == written
 
 
-def test_a_follow_applies_from_the_next_ask_and_record_turn_runs_on_the_turn_clock(monkeypatch, tmp_path, traces,
-                                                                                    turns):
+def test_a_follow_applies_from_the_next_ask_and_an_answered_turn_is_recorded(monkeypatch, tmp_path, traces, turns):
     events = []
 
     def add_follow(user_key, query):
@@ -316,10 +315,10 @@ def test_a_follow_applies_from_the_next_ask_and_record_turn_runs_on_the_turn_clo
 
     monkeypatch.setattr(memory, "add_follow", add_follow)
     monkeypatch.setattr(memory, "record_turn",
-                        lambda user_key, answer: events.append(("record_turn", user_key, now_utc(), user_zone())))
+                        lambda user_key, answer: events.append(("record_turn", user_key, answer.status)))
     article = Article(article_id=7, url="https://example.com/7", title="OpenAI launches", summary="",
                       topics=(), kind=None, publisher="TechCrunch", publisher_kind="media", lang="en",
-                      published_at=PUBLISHED, first_seen_at=PUBLISHED, body_level="full", story_id=70)
+                      published_at=PUBLISHED, searchable_at=PUBLISHED, body_level="full", story_id=70)
     stats = StoryStats(story_id=70, report_count=1, publisher_count=1, publisher_kinds=("media",),
                        first_at=PUBLISHED, last_at=PUBLISHED)
     monkeypatch.setattr(registry, "run_search_news", lambda args: SearchResult(
@@ -329,7 +328,6 @@ def test_a_follow_applies_from_the_next_ask_and_record_turn_runs_on_the_turn_clo
                                                           "id": "c1"}]),
                        AIMessage(content="DONE")])
     final = FakeChat([AIMessage(content="STATUS: answered\nOpenAI launched it [E1].")])
-    clock = TAKEN_AT - timedelta(hours=2)
     case = Case("follow", "memory", (Ask("q0"), Follow("OpenAI"), Ask("q1", clock=timedelta(hours=-2))))
 
     _, records = _run(tmp_path, [case], traces, _models(gather, final))
@@ -337,4 +335,4 @@ def test_a_follow_applies_from_the_next_ask_and_record_turn_runs_on_the_turn_clo
     user_key = turns["q0"]["user_key"]
     assert [record["status"] for record in records] == ["direct", "answered"]
     assert [record["follows"] for record in records] == [[], [{"query": "OpenAI", "search_query": "openai launches"}]]
-    assert events == [("add_follow", user_key, TAKEN_AT, ["q0"]), ("record_turn", user_key, clock, DEFAULT_ZONE)]
+    assert events == [("add_follow", user_key, TAKEN_AT, ["q0"]), ("record_turn", user_key, "answered")]

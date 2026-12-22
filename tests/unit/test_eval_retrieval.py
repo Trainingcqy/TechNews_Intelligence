@@ -1,13 +1,13 @@
 import math
 import os
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
 
 import agent.retrieval.search as rs
 import agent.tools.search as tool_search
-from agent.config import now_utc, using_zone
+from agent.config import DEFAULT_ZONE, now_utc, using_zone
 from agent.retrieval.hybrid import candidate_from_row
 from agent.retrieval.rerank import resolve_rerank_mode
 from eval.records import read_jsonl
@@ -59,7 +59,9 @@ def fake(monkeypatch):
     def search_stories(*, query, semantic=True, **kwargs):
         vec = rs.get_query_embedding(query) if semantic else None
         state.calls.append({"query": query, "semantic": semantic, "vec": vec,
-                            "mode": os.environ.get("NEWS_RERANK_MODE"), "now": now_utc(), **kwargs})
+                            "mode": os.environ.get("NEWS_RERANK_MODE"), "now": now_utc(),
+                            "window": rs.time_window(kwargs["days"], kwargs["start_date"], kwargs["end_date"],
+                                                     now=now_utc()), **kwargs})
         rows = rs.fetch_hybrid_rows(None, query=query)
         if state.exc:
             raise state.exc
@@ -104,8 +106,8 @@ def test_product_run_records_stages_under_snapshot_clock(fake, tmp_path):
     assert all(c["semantic"] and c["mode"] is None and c["limit"] == 20 for c in calls)
     assert calls[0]["now"] == SNAPSHOT.taken_at
     # days counts calendar days in Asia/Shanghai, where the snapshot is already on 12-01.
-    assert calls[0]["start_date"] == date(2026, 11, 18)
-    assert calls[1]["start_date"] == date(2026, 11, 29)
+    assert calls[0]["window"][0] == datetime(2026, 11, 18, tzinfo=DEFAULT_ZONE)
+    assert calls[1]["window"][0] == datetime(2026, 11, 29, tzinfo=DEFAULT_ZONE)
     assert _wrapped_names() == fake.originals
 
 

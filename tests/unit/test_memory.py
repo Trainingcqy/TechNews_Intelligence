@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -201,15 +201,16 @@ def test_remove_follow_deactivates_own_follow(db, rowcount, expected):
     assert params == (USER, 7)
 
 
-def test_record_turn_sets_the_check_time_of_followed_queries_to_the_clock(db):
-    clock = datetime(2026, 11, 27, 17, 0, tzinfo=timezone.utc)
-    with using_clock(clock):
-        memory.record_turn(USER, Answer(status="answered", text="t", followed_queries=("Anthropic 上市", "OpenAI")))
+def test_record_turn_sets_the_check_time_of_followed_queries_to_the_start_of_the_turn(db):
+    started = datetime(2026, 11, 27, 17, 0, tzinfo=timezone.utc)
+    with using_clock(started + timedelta(seconds=30)):
+        memory.record_turn(USER, Answer(status="answered", text="t", followed_queries=("Anthropic 上市", "OpenAI"),
+                                        follows_checked_at=started))
 
     ((update_sql, update_params),) = db.executed
     assert ("UPDATE public.user_follow SET last_checked_at = %s "
             "WHERE user_key = %s AND active AND LOWER(query) = ANY(%s)") in update_sql
-    assert update_params == (clock, USER, ["anthropic 上市", "openai"])
+    assert update_params == (started, USER, ["anthropic 上市", "openai"])
 
 
 def test_record_turn_without_followed_queries_does_not_open_a_transaction(monkeypatch):

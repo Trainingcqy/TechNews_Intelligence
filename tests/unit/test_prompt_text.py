@@ -42,7 +42,7 @@ def test_the_synthesis_prompt_and_the_evidence_block_use_the_same_wording():
     published = datetime(2026, 11, 12, tzinfo=timezone.utc)
     article = Article(article_id=1, url="https://example.com/a", title="t", summary="s", topics=(),
                       kind=None, publisher="OpenAI", publisher_kind="official", lang="en", published_at=published,
-                      first_seen_at=published, body_level="excerpt", story_id=1)
+                      searchable_at=published, body_level="excerpt", story_id=1)
     registry = EvidenceRegistry()
     evidence = registry.add_article(article, "summary", StoryStats(1, 1, 1, ("official",), published, published))
     registry.told_on_by_key[url_key(article.url)] = date(2026, 11, 10)

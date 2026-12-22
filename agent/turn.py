@@ -60,6 +60,7 @@ def run_turn(
         answer = replace(answer, request_id=trace.request_id,
                          tool_calls=tuple(runtime.tool_names),
                          followed_queries=tuple(runtime.followed_queries),
+                         follows_checked_at=runtime.now if runtime.followed_queries else None,
                          process=progress.process(runtime.process_items))
         trace.output = _request_output(runtime, answer)
         trace.finish(status=answer.status, error_code=answer.error_code, error_message=error_message)

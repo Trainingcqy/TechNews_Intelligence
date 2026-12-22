@@ -153,7 +153,8 @@ CREATE TABLE IF NOT EXISTS news.discussion (
     fetched_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- 8. Story membership (derived; rebuildable)
+-- 8. Story membership. story_id is derived and rebuildable; assigned_at is when the article became searchable,
+-- and a follow check compares it with the time of its last check, so a rebuild has to keep it.
 CREATE SEQUENCE IF NOT EXISTS news.story_id_seq;
 
 CREATE TABLE IF NOT EXISTS news.story_member (

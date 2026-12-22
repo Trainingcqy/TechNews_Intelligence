@@ -20,7 +20,7 @@ ARTICLE_COLUMNS = """
             p.kind AS publisher_kind,
             a.lang,
             a.event_at,
-            a.first_seen_at,
+            m.assigned_at,
             a.body_level,
             m.story_id"""
 
@@ -31,7 +31,7 @@ ARTICLE_JOINS = """
 
 def article_from_row(row: tuple) -> Article:
     (article_id, url, title, summary, topics, kind, publisher, publisher_kind,
-     lang, event_at, first_seen_at, body_level, story_id) = row[:13]
+     lang, event_at, searchable_at, body_level, story_id) = row[:13]
     return Article(
         article_id=article_id,
         url=url,
@@ -43,7 +43,7 @@ def article_from_row(row: tuple) -> Article:
         publisher_kind=publisher_kind,
         lang=lang,
         published_at=event_at,
-        first_seen_at=first_seen_at,
+        searchable_at=searchable_at,
         body_level=body_level,
         story_id=story_id,
     )
@@ -131,7 +131,7 @@ def fetch_browsed_stories(cur, *, start_at: datetime, end_at: datetime, topic: s
               AND (%(topic)s::text IS NULL OR a.topics @> ARRAY[%(topic)s::text])
               AND (%(kinds)s::text[] IS NULL OR a.kind = ANY(%(kinds)s::text[]))
               AND (%(publisher_kind)s::text IS NULL OR p.kind = %(publisher_kind)s)
-              AND (%(seen_after)s::timestamptz IS NULL OR a.first_seen_at > %(seen_after)s)
+              AND (%(seen_after)s::timestamptz IS NULL OR m.assigned_at > %(seen_after)s)
               AND (%(exclude_url_keys)s::text[] IS NULL OR a.url_key <> ALL(%(exclude_url_keys)s::text[]))
               {about_hit}
             GROUP BY m.story_id

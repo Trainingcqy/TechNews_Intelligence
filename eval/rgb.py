@@ -83,7 +83,7 @@ def _report(item: Item, n: int, text: str) -> Article:
     title, publisher and date that the brief shows are placeholders."""
     return Article(article_id=n, url=f"https://rgb.invalid/{item.id}/{n}", title=f"Document {n}",
                    summary=text, topics=(), kind=None, publisher="unknown", publisher_kind="unknown", lang=item.lang,
-                   published_at=CLOCK, first_seen_at=CLOCK, body_level="full", story_id=n)
+                   published_at=CLOCK, searchable_at=CLOCK, body_level="full", story_id=n)
 
 
 def run_items(items: Sequence[Item], out: str | Path, *, model: ModelHandle, workers: int = 4,

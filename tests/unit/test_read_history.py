@@ -24,7 +24,7 @@ RAISED = Article(
     summary="Megaspeed raised funds.", topics=("chips",), kind="news", publisher="Data Center Dynamics",
     publisher_kind="media", lang="en",
     published_at=datetime(2026, 11, 23, 18, 0, tzinfo=timezone.utc),  # 11-24 in Beijing, 11-23 in New York
-    first_seen_at=datetime(2026, 11, 23, 18, 0, tzinfo=timezone.utc), body_level="full", story_id=7,
+    searchable_at=datetime(2026, 11, 23, 18, 0, tzinfo=timezone.utc), body_level="full", story_id=7,
 )
 BOUGHT = replace(RAISED, article_id=42, url="https://techcrunch.com/megaspeed-chips", title="Megaspeed buys chips",
                  publisher="TechCrunch", story_id=8,

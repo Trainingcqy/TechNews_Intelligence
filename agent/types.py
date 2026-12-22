@@ -17,7 +17,7 @@ class Article:
     publisher_kind: str  # official | media | community | ... | unknown
     lang: str | None
     published_at: datetime  # news.article.event_at
-    first_seen_at: datetime
+    searchable_at: datetime  # news.story_member.assigned_at
     body_level: str  # full | excerpt | none
     story_id: int
 
@@ -87,6 +87,7 @@ class Answer:
     sources: tuple[Source, ...] = ()
     tool_calls: tuple[str, ...] = ()
     followed_queries: tuple[str, ...] = ()  # 本轮检索命中的关注项，供更新查看时间使用
+    follows_checked_at: datetime | None = None  # the start of the turn, recorded as the check time of followed_queries
     process: Process | None = None  # None when no tool call was executed
     request_id: str = ""
     error_code: str | None = None

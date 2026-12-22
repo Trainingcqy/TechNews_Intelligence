@@ -8,7 +8,7 @@ from datetime import date, datetime
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
-from agent.config import now_utc, user_zone
+from agent.config import user_zone
 from agent.context import message_text
 from agent.llm import ModelCallError, build_role_model, call_text
 from agent.types import Answer
@@ -140,7 +140,7 @@ def record_turn(user_key: str, answer: Answer) -> None:
                 UPDATE public.user_follow SET last_checked_at = %s
                 WHERE user_key = %s AND active AND LOWER(query) = ANY(%s)
                 """,
-                (now_utc(), user_key, [query.lower() for query in answer.followed_queries]),
+                (answer.follows_checked_at, user_key, [query.lower() for query in answer.followed_queries]),
             )
     except Exception:
         logger.exception("recording the turn in user memory failed")

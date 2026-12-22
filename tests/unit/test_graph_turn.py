@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import itertools
 import threading
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
@@ -9,6 +10,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
+import agent.turn as turn_module
 from agent import Answer, Progress, run_turn
 from agent import context, prompts, trace_store
 from agent.citations import BLOCKED_TEXT, ERROR_TEXT, GREETING_TEXT, NO_FOLLOWS_TEXT, NOT_FOUND_TEXT
@@ -28,7 +30,7 @@ PUBLISHED = datetime(2026, 11, 11, 16, 30, tzinfo=timezone.utc)
 ARTICLE = Article(
     article_id=30, url="https://techcrunch.com/genie-4", title="Genie 4 adds audio",
     summary="谷歌发布 Genie 4。", topics=("ai",), kind="release", publisher="TechCrunch", publisher_kind="media",
-    lang="en", published_at=PUBLISHED, first_seen_at=PUBLISHED, body_level="full", story_id=5,
+    lang="en", published_at=PUBLISHED, searchable_at=PUBLISHED, body_level="full", story_id=5,
 )
 STATS = StoryStats(story_id=5, report_count=1, publisher_count=1, publisher_kinds=("media",),
                    first_at=PUBLISHED, last_at=PUBLISHED)
@@ -555,6 +557,9 @@ def _follows(monkeypatch, found=FOLLOWS, hits=(), failing=()):
 def test_follow_check_turn(turn, monkeypatch):
     lookups = _follows(monkeypatch, hits=("Genie 4 world model",), failing=("embodied AI",))
     monkeypatch.setattr(registry, "run_search_news", lambda args: SearchResult(hits=[], is_weak_match=False))
+    started = datetime(2026, 11, 11, 17, 0, tzinfo=timezone.utc)
+    ticks = itertools.count()
+    monkeypatch.setattr(turn_module, "now_utc", lambda: started + timedelta(seconds=next(ticks)))
 
     r = turn([_calls(("c1", "check_follows", {}), ("c2", "search_news", {"query": "具身智能"})),
               _calls(("c3", "read_articles", {"ids": ["E1"]})), DONE], [ANSWERED], user_key="tg:1",
@@ -562,7 +567,7 @@ def test_follow_check_turn(turn, monkeypatch):
 
     assert lookups == [("tg:1", 20)]
     # Only the follow whose search succeeded counts as checked; c2, a search for a follow's own words, does not.
-    assert r.answer.followed_queries == ("Genie 4",)
+    assert (r.answer.followed_queries, r.answer.follows_checked_at) == (("Genie 4",), started)
     assert r.answer.process == Process("查看 2 个关注项，检索 1 次，阅读 1 篇报道", (
         ProcessItem("查看", "Genie 4 的新动态", "2026-11-10 以来找到 1 条新闻"),
         ProcessItem("查看", "具身智能的新动态", "检索失败"),
@@ -616,7 +621,8 @@ def test_follow_check_without_follows_says_so(turn, monkeypatch, user_key, found
 
     r = turn([CHECK], user_key=user_key, question=question, channel=channel)
 
-    assert (r.answer.status, r.answer.text, r.answer.followed_queries) == ("not_found", text, ())
+    assert (r.answer.status, r.answer.text, r.answer.followed_queries, r.answer.follows_checked_at) == (
+        "not_found", text, (), None)
     assert len(r.gather.calls) == 1
     assert r.trace.output["route"] == {"decision": "not_found", "tools_called": True, "citable": 0,
                                        "reply": "no_follows"}

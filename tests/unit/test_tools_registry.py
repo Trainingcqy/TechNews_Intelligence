@@ -3,13 +3,12 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import date, datetime, timezone
 from functools import partial
-from zoneinfo import ZoneInfo
 
 import pytest
 from pydantic import ValidationError
 
 from agent import trace_store
-from agent.config import AgentConfig, using_clock, using_zone
+from agent.config import AgentConfig
 from agent.trace import request_trace
 from agent.evidence import EvidenceRegistry
 from agent.retrieval.search import SearchResult
@@ -23,7 +22,7 @@ PUBLISHED = datetime(2026, 11, 11, 16, 30, tzinfo=timezone.utc)
 ARTICLE = Article(
     article_id=30, url="https://techcrunch.com/genie-4", title="Genie 4 adds audio",
     summary="谷歌发布 Genie 4。", topics=("ai",), kind="release", publisher="TechCrunch", publisher_kind="media",
-    lang="en", published_at=PUBLISHED, first_seen_at=PUBLISHED, body_level="full", story_id=5,
+    lang="en", published_at=PUBLISHED, searchable_at=PUBLISHED, body_level="full", story_id=5,
 )
 STATS = StoryStats(story_id=5, report_count=1, publisher_count=1, publisher_kinds=("media",),
                    first_at=PUBLISHED, last_at=PUBLISHED)
@@ -223,46 +222,24 @@ def test_run_call_of_a_browse_records_its_stories(monkeypatch):
     assert story_hits(payload) == [hit]
 
 
-# 01:00 on 2026-11-28 in Shanghai, 12:00 on 2026-11-27 in New York.
-NOW = datetime(2026, 11, 27, 17, 0, tzinfo=timezone.utc)
-
-
 def test_search_and_browse_pass_their_arguments_to_search_stories(monkeypatch):
     calls = []
     monkeypatch.setattr(search, "search_stories",
                         lambda **kwargs: calls.append(kwargs) or SearchResult(hits=[], is_weak_match=False))
-    with using_clock(NOW):
-        search.run_search_news(SearchNewsArgs(query="Genie 4", days=3, start_date="2026-11-01",
-                                              end_date="2026-11-02", topic="ai", kind="release",
-                                              publisher_kind="media", sort="importance", limit=5))
-        search.run_browse_news(BrowseNewsArgs())
-        search.run_browse_news(BrowseNewsArgs(kind="research", sort="time"))
+    search.run_search_news(SearchNewsArgs(query="Genie 4", days=3, start_date="2026-11-01", end_date="2026-11-02",
+                                          topic="ai", kind="release", publisher_kind="media", sort="importance",
+                                          limit=5))
+    search.run_browse_news(BrowseNewsArgs())
+    search.run_browse_news(BrowseNewsArgs(kind="research", sort="time"))
 
     assert calls == [
         {"query": "Genie 4", "days": 3, "start_date": date(2026, 11, 1), "end_date": date(2026, 11, 2),
          "topic": "ai", "kinds": ("release",), "publisher_kind": "media", "sort": "importance", "limit": 5},
-        {"query": None, "days": 14, "start_date": date(2026, 11, 15), "end_date": None, "topic": None, "kinds": None,
+        {"query": None, "days": 14, "start_date": None, "end_date": None, "topic": None, "kinds": None,
          "publisher_kind": None, "sort": "importance", "limit": 20},
-        {"query": None, "days": 14, "start_date": date(2026, 11, 15), "end_date": None, "topic": None,
+        {"query": None, "days": 14, "start_date": None, "end_date": None, "topic": None,
          "kinds": ("research",), "publisher_kind": None, "sort": "time", "limit": 20},
     ]
-
-
-def test_days_are_calendar_days_in_the_user_zone(monkeypatch):
-    starts = []
-    monkeypatch.setattr(search, "search_stories",
-                        lambda **kwargs: starts.append(kwargs["start_date"])
-                        or SearchResult(hits=[], is_weak_match=False))
-    with using_clock(NOW):
-        search.run_browse_news(BrowseNewsArgs(days=1))
-        search.run_search_news(SearchNewsArgs(query="Genie 4", days=7))
-        with using_zone(ZoneInfo("America/New_York")):
-            search.run_browse_news(BrowseNewsArgs(days=1))
-            search.run_search_news(SearchNewsArgs(query="Genie 4", days=7))
-            search.run_browse_news(BrowseNewsArgs(days=1, start_date="2026-11-20"))
-
-    assert starts == [date(2026, 11, 28), date(2026, 11, 22), date(2026, 11, 27), date(2026, 11, 21),
-                      date(2026, 11, 20)]
 
 
 def _commit(name: str, args, hits: list[StoryHit]) -> ToolOutcome:

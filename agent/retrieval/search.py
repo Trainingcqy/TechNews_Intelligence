@@ -34,8 +34,9 @@ RELATED_LIMIT = 6
 
 def time_window(days: int, start_date: date | None, end_date: date | None,
                 *, now: datetime) -> tuple[datetime, datetime]:
+    """Without start_date, days counts calendar days in the user's zone, today included."""
     if start_date is None:
-        return now - timedelta(days=days), now
+        start_date = now.astimezone(user_zone()).date() - timedelta(days=days - 1)
     start_at = datetime.combine(start_date, time.min, tzinfo=user_zone())
     if end_date is None:
         return start_at, now
@@ -196,6 +197,10 @@ def search_stories(
     seen_after: datetime | None = None, exclude_url_keys: Collection[str] = (),
     semantic: bool = True,
 ) -> SearchResult:
+    if start_date is None:
+        # The candidate search and the story steps read the clock apart. The start day is fixed before both, so that
+        # a search running across midnight keeps one window.
+        start_date = time_window(days, None, None, now=now_utc())[0].date()
     candidates: list[dict[str, Any]] = []
     if query:
         candidates = fetch_candidates_by_query(
@@ -210,7 +215,7 @@ def search_stories(
         # Topic, kind and publisher kind are left out, so that an official release and its media reports are listed
         # together.
         return (start_at <= article.published_at < end_at
-                and (seen_after is None or article.first_seen_at > seen_after)
+                and (seen_after is None or article.searchable_at > seen_after)
                 and url_key(article.url) not in exclude_url_keys)
 
     browsed: dict[int, list[int]] = {}

@@ -27,7 +27,7 @@ ARTICLE = Article(
     article_id=1, url="https://a.com/1", title="Nvidia revenue rises", summary="营收增长。",
     topics=("ai",), kind="news", publisher="Reuters", publisher_kind="media", lang="en",
     published_at=datetime(2026, 11, 11, 16, 30, tzinfo=timezone.utc),
-    first_seen_at=datetime(2026, 11, 11, 16, 30, tzinfo=timezone.utc), body_level="full", story_id=5,
+    searchable_at=datetime(2026, 11, 11, 16, 30, tzinfo=timezone.utc), body_level="full", story_id=5,
 )
 
 

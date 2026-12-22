@@ -50,20 +50,25 @@ def verify_token(token: str) -> dict:
         put_conn(conn)
 
 
-def _is_token_usable(row: tuple) -> bool:
-    _token, quota, used, status, unlimited = row
-    return bool(unlimited) or (str(status or "") == "active" and int(used) < int(quota))
+_RESENT_MESSAGE_BY_STATUS = {
+    "active": "Token 已重新发送至邮箱",
+    "pending": "额度已耗尽，正在等待审批，原 Token 已重新发送至邮箱",
+    "capped": "已达最高额度上限，原 Token 已重新发送至邮箱",
+}
 
 
 def request_access_token(email: str) -> dict:
-    """Create a new access token or resend a still-usable existing token."""
-    new_token = secrets.token_urlsafe(32)
+    """Send the email its access token: the one it has, or a new one when it has none.
+
+    An email keeps its token when the quota is used up: a new token would start again at the first tier without the
+    approval that the next tier takes.
+    """
     conn = get_conn()
     try:
         cur = conn.cursor()
         cur.execute(
             """
-            SELECT token, quota, used, status, unlimited
+            SELECT token, quota, used, unlimited, tier
             FROM access_tokens
             WHERE email = %s
             ORDER BY created_at DESC
@@ -72,30 +77,34 @@ def request_access_token(email: str) -> dict:
             (email,),
         )
         existing = cur.fetchone()
-        if existing and _is_token_usable(existing):
-            cur.close()
-            existing_token, quota, used, _status, unlimited = existing
-            remaining = int(quota) if unlimited else int(quota) - int(used)
-            send_token_email(email, existing_token, remaining)
-            return {"message": "Token 已重新发送至邮箱", "request_id": None}
-
-        cur.execute(
-            "INSERT INTO access_tokens (email, token, quota) VALUES (%s, %s, %s) RETURNING id",
-            (email, new_token, quota_service.DEFAULT_QUOTA),
-        )
-        record_id = cur.fetchone()[0]
-        conn.commit()
+        if existing:
+            token, quota, used, unlimited, tier = existing
+            remaining = int(quota) if unlimited else max(int(quota) - int(used), 0)
+            status = quota_service.status_from_reservation(
+                {"unlimited": unlimited, "remaining": remaining, "tier": tier})
+            message, record_id = _RESENT_MESSAGE_BY_STATUS[status], None
+        else:
+            token, remaining = secrets.token_urlsafe(32), quota_service.DEFAULT_QUOTA
+            cur.execute(
+                "INSERT INTO access_tokens (email, token, quota) VALUES (%s, %s, %s) RETURNING id",
+                (email, token, remaining),
+            )
+            record_id = cur.fetchone()[0]
+            conn.commit()
+            logger.info("new access token issued: %s (id=%s)", email, record_id)
+            message = "Token 已发送至邮箱"
         cur.close()
-
-        send_token_email(email, new_token, quota_service.DEFAULT_QUOTA)
-        logger.info("new access token issued: %s (id=%s)", email, record_id)
-        return {"message": "Token 已发送至邮箱", "request_id": record_id}
     except Exception as e:
         conn.rollback()
         logger.error("creating access token failed: %s", e)
         raise HTTPException(status_code=500, detail="服务异常，请稍后重试")
     finally:
         put_conn(conn)
+
+    # A token whose mail failed stays stored, so the next request sends the same one.
+    if not send_token_email(email, token, remaining):
+        raise HTTPException(status_code=503, detail="邮件发送失败，请稍后重试")
+    return {"message": message, "request_id": record_id}
 
 
 def find_quota(token: str) -> QuotaResponse | None:
@@ -168,9 +177,10 @@ def approve_access_request(record_id: int, tier: int) -> tuple[str, int]:
         conn.commit()
         cur.close()
 
-        send_quota_upgraded(email, new_quota)
+        is_notified = send_quota_upgraded(email, new_quota)
         logger.info("%s quota upgraded to tier=%s quota=%s", email, next_tier, new_quota)
-        return f"<h2>{email}</h2><p>额度已提升至 {new_quota} 次，通知邮件已发送。</p>", 200
+        notice = "通知邮件已发送" if is_notified else "通知邮件发送失败，请另行告知用户"
+        return f"<h2>{email}</h2><p>额度已提升至 {new_quota} 次，{notice}。</p>", 200
     except Exception as e:
         conn.rollback()
         logger.error("approval handling failed: %s", e)

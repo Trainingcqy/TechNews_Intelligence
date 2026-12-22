@@ -313,6 +313,7 @@ The web app, the Telegram bot, and the CLI call the agent through `agent.run_tur
 | CLI | `app/cli.py` | Local command line that keeps the conversation history in process |
 | MCP | `agent/mcp/`, `app/mcp_http.py` | Server built on the official MCP Python SDK that offers three tools and the resource `news://corpus` over stdio or Streamable HTTP |
 
+- `/request-access` mails the access token to the address. An address keeps one token: a later request sends the same token again, also after its quota is used up. The request returns 503 when the mail was not sent.
 - `/chat` returns synchronously. `/chat-stream` pushes `start`, progress lines as `progress`, and the final `final` over SSE, or `error` on failure. `/chat-stream/{request_id}/stop` stops the token's streaming request in progress.
 - `/threads` lists conversations, and `/history/{thread_id}` reads or deletes a conversation, keeping its traces on deletion; `/follows` manages follows. When the web app edits the last question, the request carries `replace_last` and replaces the last turn of the conversation.
 

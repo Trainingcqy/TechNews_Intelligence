@@ -154,7 +154,7 @@ def test_request_access_resends_existing_unlimited_token(api_mod, monkeypatch: p
         service,
         monkeypatch,
         {
-            "SELECT token, quota": ("existing-token", 200, 201, "active", True),
+            "SELECT token, quota": ("existing-token", 200, 201, True, 3),
             "INSERT INTO access_tokens": (99,),
         },
     )
@@ -166,6 +166,37 @@ def test_request_access_resends_existing_unlimited_token(api_mod, monkeypatch: p
     assert result["request_id"] is None
     assert sent == [("admin@example.com", "existing-token", 200)]
     assert not any("INSERT INTO access_tokens" in sql for sql, _params in conn.executed)
+
+
+@pytest.mark.parametrize(("tier", "status"), [(0, "pending"), (3, "capped")])
+def test_request_access_issues_no_second_token_to_an_email_whose_quota_is_used_up(
+    api_mod, monkeypatch: pytest.MonkeyPatch, tier: int, status: str,
+) -> None:  # noqa: ANN001
+    service = api_mod.access_token_service
+    conn = _install_conn(
+        service,
+        monkeypatch,
+        {"SELECT token, quota": ("existing-token", 10, 10, False, tier), "INSERT INTO access_tokens": (99,)},
+    )
+    sent: list[tuple[str, str, int]] = []
+    monkeypatch.setattr(service, "send_token_email", lambda email, token, quota: sent.append((email, token, quota)) or True)
+
+    result = service.request_access_token("user@example.com")
+
+    assert result == {"message": service._RESENT_MESSAGE_BY_STATUS[status], "request_id": None}
+    assert sent == [("user@example.com", "existing-token", 0)]
+    assert not any("INSERT INTO access_tokens" in sql for sql, _params in conn.executed)
+
+
+def test_request_access_fails_when_the_mail_was_not_sent(api_mod, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: ANN001
+    service = api_mod.access_token_service
+    _install_conn(service, monkeypatch, {"INSERT INTO access_tokens": (99,)})
+    monkeypatch.setattr(service, "send_token_email", lambda email, token, quota: False)
+
+    with pytest.raises(HTTPException) as raised:
+        service.request_access_token("user@example.com")
+
+    assert raised.value.status_code == 503
 
 
 def test_get_quota_returns_unlimited_flag_and_nonnegative_remaining(
@@ -221,19 +252,23 @@ def test_unlimited_reservation_skips_exhaustion_notifications(api_mod, monkeypat
     )
 
 
+@pytest.mark.parametrize("is_mail_sent", [True, False])
 def test_approve_access_request_advances_current_tier_and_resets_notified(
     api_mod,
     monkeypatch: pytest.MonkeyPatch,
+    is_mail_sent: bool,
 ) -> None:  # noqa: ANN001
     service = api_mod.access_token_service
     conn = _install_conn(service, monkeypatch, {"FROM access_tokens": ("user@example.com", 1)})
     upgrade_calls: list[tuple[str, int]] = []
-    monkeypatch.setattr(service, "send_quota_upgraded", lambda email, quota: upgrade_calls.append((email, quota)) or True)
+    monkeypatch.setattr(service, "send_quota_upgraded",
+                        lambda email, quota: upgrade_calls.append((email, quota)) or is_mail_sent)
 
     html, status_code = service.approve_access_request(7, 1)
 
     assert status_code == 200
     assert "user@example.com" in html
+    assert ("通知邮件已发送" in html) is is_mail_sent
     assert upgrade_calls == [("user@example.com", 100)]
     update_sql, update_params = conn.executed[1]
     assert "notified = FALSE" in update_sql

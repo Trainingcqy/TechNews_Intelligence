@@ -92,6 +92,22 @@ def test_reply_text_with_retry_raises_after_max_attempts(bot_mod) -> None:  # no
     assert len(msg.calls) == 2
 
 
+def test_reply_text_with_retry_does_not_resend_a_message_telegram_rejects(bot_mod) -> None:  # noqa: ANN001
+    from telegram.error import BadRequest
+
+    class _RejectedMessage(_FakeMessage):
+        async def reply_text(self, text: str, **kwargs):
+            self.calls.append((text, kwargs))
+            raise BadRequest("Can't parse entities")
+
+    os.environ["BOT_SEND_RETRY_ATTEMPTS"] = "3"
+    msg = _RejectedMessage()
+    with patch.object(bot_mod.asyncio, "sleep", new=AsyncMock()) as sleep:
+        with pytest.raises(BadRequest):
+            asyncio.run(bot_mod._reply_text_with_retry(msg, "<b>hello", parse_mode="HTML"))  # pylint: disable=protected-access
+    assert (len(msg.calls), sleep.await_count) == (1, 0)
+
+
 def test_send_reply_uses_answer_and_html_fallback(bot_mod) -> None:  # noqa: ANN001
     os.environ["BOT_SEND_RETRY_ATTEMPTS"] = "0"
     msg = _FakeMessage(fail_html=True)

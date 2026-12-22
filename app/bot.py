@@ -9,6 +9,7 @@ from urllib.parse import urlparse, unquote
 
 from cachetools import TTLCache
 from telegram import Update, BotCommand
+from telegram.error import BadRequest
 from telegram.ext import (
     ApplicationBuilder,
     CommandHandler,
@@ -313,6 +314,9 @@ async def _reply_text_with_retry(message, text: str, parse_mode: str | None = No
     for attempt in range(retries):
         try:
             return await message.reply_text(text, **send_options)
+        except BadRequest:
+            # Telegram turned the message itself down, as it does markup it cannot parse; resending changes nothing.
+            raise
         except Exception as e:
             wait_sec = base_delay * (2 ** attempt)
             logger.warning(

@@ -226,11 +226,12 @@ function updateQuotaFrom(data) {
 
 async function fetchQuota() {
   try {
-    const res = await apiFetch(`/quota/${encodeURIComponent(session.token)}`);
-    if (res.status === 404 || res.status === 401) {
+    const res = await apiFetch("/quota");
+    if (res.status === 401) {
       invalidateToken();
       return;
     }
+    if (!res.ok) return;
     const data = await res.json();
     updateQuotaFrom(data);
   } catch {}

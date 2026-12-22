@@ -29,14 +29,14 @@ def api_state(api_mod):  # noqa: ANN001
         "approve_link_ttl_sec": security_mod.APPROVE_LINK_TTL_SEC,
         "rate_window": rate_mod.RATE_WINDOW,
         "rate_limit": rate_mod.RATE_LIMIT,
-        "request_times_by_ip": rate_mod.request_times_by_ip,
+        "request_times_by_token": rate_mod.request_times_by_token,
     }
     yield security_mod, rate_mod
     security_mod.APPROVE_LINK_SECRET = original["approve_link_secret"]
     security_mod.APPROVE_LINK_TTL_SEC = original["approve_link_ttl_sec"]
     rate_mod.RATE_WINDOW = original["rate_window"]
     rate_mod.RATE_LIMIT = original["rate_limit"]
-    rate_mod.request_times_by_ip = original["request_times_by_ip"]
+    rate_mod.request_times_by_token = original["request_times_by_token"]
 
 
 def test_approve_signature_validation(api_state) -> None:  # noqa: ANN001
@@ -442,33 +442,33 @@ def test_rate_limiter_cache_evicts_oldest_key(api_state) -> None:  # noqa: ANN00
     _, rate_mod = api_state
     rate_mod.RATE_LIMIT = 10
     rate_mod.RATE_WINDOW = 60
-    rate_mod.request_times_by_ip = rate_mod.new_rate_log_cache(maxsize=2, ttl=60)
+    rate_mod.request_times_by_token = rate_mod.new_rate_log_cache(maxsize=2, ttl=60)
 
     with patch.object(rate_mod.time, "time", return_value=1000.0):
-        rate_mod.check_rate_limit("1.1.1.1")
-        rate_mod.check_rate_limit("2.2.2.2")
-        rate_mod.check_rate_limit("3.3.3.3")
+        rate_mod.check_rate_limit(1)
+        rate_mod.check_rate_limit(2)
+        rate_mod.check_rate_limit(3)
 
-    assert len(rate_mod.request_times_by_ip) == 2
-    assert "1.1.1.1" not in rate_mod.request_times_by_ip
+    assert len(rate_mod.request_times_by_token) == 2
+    assert 1 not in rate_mod.request_times_by_token
 
 
 def test_rate_limiter_filters_stale_timestamps(api_state) -> None:  # noqa: ANN001
     _, rate_mod = api_state
     rate_mod.RATE_LIMIT = 10
     rate_mod.RATE_WINDOW = 10
-    rate_mod.request_times_by_ip = rate_mod.new_rate_log_cache(maxsize=10, ttl=60)
+    rate_mod.request_times_by_token = rate_mod.new_rate_log_cache(maxsize=10, ttl=60)
 
     with patch.object(rate_mod.time, "time", return_value=1000.0):
-        rate_mod.check_rate_limit("9.9.9.9")
+        rate_mod.check_rate_limit(9)
 
     with patch.object(rate_mod.time, "time", return_value=1001.0):
-        rate_mod.check_rate_limit("9.9.9.9")
+        rate_mod.check_rate_limit(9)
 
     with patch.object(rate_mod.time, "time", return_value=1012.0):
-        rate_mod.check_rate_limit("9.9.9.9")
+        rate_mod.check_rate_limit(9)
 
-    assert rate_mod.request_times_by_ip["9.9.9.9"] == [1012.0]
+    assert rate_mod.request_times_by_token[9] == [1012.0]
 
 
 def _install_token_thread_memory(chat_mod, monkeypatch: pytest.MonkeyPatch):  # noqa: ANN001
@@ -515,6 +515,31 @@ def _install_chat_route(api_mod, monkeypatch: pytest.MonkeyPatch, token_id: int,
     monkeypatch.setattr(api_mod.chat_service.quota_service, "mark_quota_exhausted_and_notify", lambda *_a, **_k: None)
     monkeypatch.setattr(api_mod.chat_service.quota_service, "refund_reserved_quota", lambda *_a, **_k: None)
     return _install_token_thread_memory(api_mod.chat_service, monkeypatch)
+
+
+@pytest.mark.parametrize("path", ["/chat", "/chat-stream"])
+def test_rate_limit_counts_the_requests_of_each_token_apart(api_state, api_mod, monkeypatch: pytest.MonkeyPatch, path: str) -> None:  # noqa: ANN001
+    _, rate_mod = api_state
+    rate_mod.RATE_LIMIT = 1
+    rate_mod.request_times_by_token = rate_mod.new_rate_log_cache()
+    _install_token_thread_memory(api_mod.chat_service, monkeypatch)
+    monkeypatch.setattr(
+        api_mod.access_token_service, "verify_token", lambda token: {"id": int(token), "email": "user@example.com"}
+    )
+
+    client = TestClient(api_mod.app)
+
+    def status_of_a_request_from(token: str) -> int:
+        body = {"message": "hello", "thread_id": "thread-of-nobody"}
+        return client.post(path, json=body, headers={"Authorization": f"Bearer {token}"}).status_code
+
+    try:
+        statuses = [status_of_a_request_from("7"), status_of_a_request_from("8"), status_of_a_request_from("7")]
+    finally:
+        client.close()
+
+    # 404 is a request that passed the limit and then found no such thread.
+    assert statuses == [404, 404, 429]
 
 
 @pytest.mark.parametrize("path", ["/chat", "/chat-stream"])

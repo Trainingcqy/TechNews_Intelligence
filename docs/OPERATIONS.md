@@ -54,7 +54,7 @@ Tunable parameters are not in the template, and the defaults in code are the pro
 | `NEWS_RERANK_MODE` | Unset, reranking on | `none` turns reranking off; any other value acts as unset. |
 | `LANGSMITH_TRACING`, `LANGSMITH_API_KEY`, `LANGSMITH_PROJECT`, `LANGSMITH_ENDPOINT` | Off | LangSmith external observability, read by the `langsmith` library. |
 | `BOT_SESSION_MAX_CHATS`, `BOT_SESSION_TTL_SEC`, `BOT_RATE_TRACK_MAX_CHATS`, `BOT_RATE_WINDOW_SEC`, `BOT_RATE_LIMIT`, `BOT_AUTO_DELETE_SEC`, `BOT_SEND_RETRY_ATTEMPTS`, `BOT_SEND_RETRY_BASE_SEC` | See `app/bot.py` | Session cache, rate limiting, message auto-deletion, and send retries of the Telegram bot. |
-| `API_RATE_LIMIT`, `API_RATE_TRACK_MAX_IPS`, `APPROVE_LINK_TTL_SEC`, `SMTP_HOST`, `SMTP_PORT` | See `app/rate_limit.py`, `app/security.py`, `common/mail.py` | API rate limiting, approval link lifetime, and mail server. |
+| `API_RATE_LIMIT`, `API_RATE_TRACK_MAX_IPS`, `APPROVE_LINK_TTL_SEC`, `SMTP_HOST`, `SMTP_PORT` | See `app/rate_limit.py`, `app/security.py`, `common/mail.py` | API rate limiting per access token, approval link lifetime, and mail server. |
 | `MCP_RATE_LIMIT`, `MCP_DAILY_LIMIT`, `MCP_DAILY_LIMIT_TOTAL` | `30`, `300`, `2000` | Request limits of the MCP HTTP endpoint: per token per minute, per token per day, and across all tokens per day. |
 
 The environment variable for an `IngestConfig` field is `INGEST_` plus the field name in uppercase, and the backoff table is written as comma-separated minutes:

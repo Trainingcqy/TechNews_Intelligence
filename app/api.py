@@ -12,7 +12,7 @@ from common.script_env import load_env
 
 load_env()
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -77,9 +77,9 @@ def request_access(body: AccessRequest):
     return access_token_service.request_access_token(str(body.email))
 
 
-@app.get("/quota/{token}", response_model=QuotaResponse)
-def get_quota(token: str):
-    return access_token_service.get_quota(token)
+@app.get("/quota", response_model=QuotaResponse)
+def get_quota(token_info: dict = Depends(_verify_token)):
+    return access_token_service.get_quota(token_info["token"])
 
 
 @app.get("/approve/{record_id}", response_class=HTMLResponse)
@@ -117,26 +117,16 @@ def approve(
 
 
 @app.post("/chat", response_model=ChatResponse)
-async def chat(
-    body: ChatRequest,
-    request: Request,
-    token_info: dict = Depends(_verify_token),
-):
-    client_ip = request.client.host if request.client else "unknown"
-    rate_limit.check_rate_limit(client_ip)
+async def chat(body: ChatRequest, token_info: dict = Depends(_verify_token)):
+    rate_limit.check_rate_limit(int(token_info["id"]))
     request_id = uuid.uuid4().hex
     return await chat_service.handle_chat_request(body, token_info, request_id)
 
 
 @app.post("/chat-stream")
-async def chat_stream(
-    body: ChatRequest,
-    request: Request,
-    token_info: dict = Depends(_verify_token),
-):
+async def chat_stream(body: ChatRequest, token_info: dict = Depends(_verify_token)):
     """SSE chat endpoint: emits status updates then final payload."""
-    client_ip = request.client.host if request.client else "unknown"
-    rate_limit.check_rate_limit(client_ip)
+    rate_limit.check_rate_limit(int(token_info["id"]))
     request_id = uuid.uuid4().hex
     # Preparing a turn queries the database and may send the quota mail, so it runs off the event loop.
     turn = await asyncio.to_thread(chat_service.prepare_chat_turn, body, token_info, request_id, is_streamed=True)

@@ -202,7 +202,7 @@ def _scan_file(path: Path, *, root: Path, check_bom: bool, findings: list[Findin
         findings.append(
             Finding(
                 path=relative_path,
-                line=max(1, int(exc.start)),
+                line=raw.count(b"\n", 0, exc.start) + 1,
                 kind="non_utf8",
                 message=f"File is not valid UTF-8: {exc}",
                 snippet="",

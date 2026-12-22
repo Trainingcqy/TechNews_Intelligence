@@ -59,7 +59,7 @@ def _synthetic_registry() -> EvidenceRegistry:
 def check_gather(handle: ModelHandle, config: AgentConfig) -> bool:
     print("==== 取证 ====")
     system = prompts.render_gather_system(datetime.now(DEFAULT_ZONE), CORPUS, 0, 0, "cli")
-    messages = [SystemMessage(system), HumanMessage(QUESTION)]
+    messages = [SystemMessage(system), HumanMessage(prompts.render_gather_user(QUESTION))]
     started = time.monotonic()
     try:
         reply = call_with_tools(handle, messages, tool_schemas())

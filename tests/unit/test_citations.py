@@ -220,6 +220,13 @@ def test_finalize_empty_output_is_error() -> None:
     assert check == CitationCheck()
 
 
+@pytest.mark.parametrize("raw", ["STATUS: insufficient", "STATUS: insufficient\n[E9] [3]"])
+def test_finalize_insufficient_without_text_is_error(raw: str) -> None:
+    answer, check = finalize_answer(raw, _registry(), "问题")
+    assert (answer.status, answer.text, answer.error_code) == ("error", ERROR_TEXT["zh"], "empty_synthesis")
+    assert check.status_line == "insufficient"
+
+
 def test_finalize_insufficient_does_not_need_citations() -> None:
     answer, check = finalize_answer("STATUS: insufficient\n只知道一部分 [E9]。", _registry(), "问题")
     assert (answer.status, answer.text, answer.sources, answer.error_code) == (

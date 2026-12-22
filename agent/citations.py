@@ -177,6 +177,8 @@ def finalize_answer(raw: str, registry: EvidenceRegistry, question: str) -> tupl
     check = replace(check, status_line=status)
     text = text.strip()
     if status == "insufficient":
+        if not text:
+            return Answer(status="error", text=ERROR_TEXT[language], error_code="empty_synthesis"), check
         return Answer(status="insufficient", text=text, sources=sources), check
     if not sources:
         return Answer(status="blocked", text=BLOCKED_TEXT[language], error_code="no_valid_citation"), check

@@ -220,12 +220,16 @@ def run_call(prepared: PreparedCall, *, registry: EvidenceRegistry, state: TurnS
 def commit_call(payload: ToolPayload, *, registry: EvidenceRegistry, state: TurnState) -> ToolOutcome:
     if payload.name == "read_articles":
         _refund_reads(payload, state)
-    if not payload.ok:
-        # A call that failed has no result to point to, so the same call may be made again.
+    if payload.ok:
+        outcome = _SPEC_BY_NAME[payload.name].commit(payload.args, payload.data, registry=registry)
+        outcome = replace(outcome, index=payload.index, call_id=payload.call_id)
+    else:
+        outcome = reject(payload.index, payload.call_id, payload.name, payload.error)
+    if not outcome.ok:
+        # A call that failed has no result to point to, so the same call may be made again. That includes a
+        # call that ran and whose every part failed, as a follow check does when all its searches fail.
         state.seen_calls.discard(payload.key)
-        return reject(payload.index, payload.call_id, payload.name, payload.error)
-    outcome = _SPEC_BY_NAME[payload.name].commit(payload.args, payload.data, registry=registry)
-    return replace(outcome, index=payload.index, call_id=payload.call_id)
+    return outcome
 
 
 def _refund_reads(payload: ToolPayload, state: TurnState) -> None:

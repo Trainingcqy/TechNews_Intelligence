@@ -207,6 +207,24 @@ def test_a_failing_follow_lookup_fails_the_call(monkeypatch):
     assert (payload.ok, outcome.ok, outcome.gather_text) == (False, False, "Tool failed: RuntimeError")
 
 
+def test_a_check_whose_every_search_failed_can_be_made_again(monkeypatch):
+    def broken(**kwargs):
+        raise RuntimeError("search unavailable")
+
+    monkeypatch.setattr(trace_store, "insert_running", lambda trace: None)
+    monkeypatch.setattr(follows, "search_stories", broken)
+    _lookup(monkeypatch, [_follow("Anthropic")])
+    state = TurnState(user_url_keys=set(), user_key="email:u")
+    call = {"name": "check_follows", "args": {}, "id": "c"}
+    with request_trace(question="q", channel="web"):
+        payload = run_call(prepare_call(0, call, state=state, config=AgentConfig()), registry=EvidenceRegistry(),
+                           state=state)
+    outcome = commit_call(payload, registry=EvidenceRegistry(), state=state)
+
+    assert (payload.ok, outcome.ok) == (True, False)
+    assert isinstance(prepare_call(1, call, state=state, config=AgentConfig()), PreparedCall)
+
+
 def test_the_tool_takes_no_arguments():
     def prepared(args):
         return prepare_call(0, {"name": "check_follows", "args": args, "id": "c"}, state=TurnState(user_url_keys=set()),

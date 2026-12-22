@@ -8,8 +8,13 @@ from email.utils import parsedate_to_datetime
 # 36Kr pubDate: "2026-11-17 12:31:40  +0800"
 _EXTRA_FORMATS = ("%Y-%m-%d %H:%M:%S  %z",)
 
-# What sites emit for an empty date field: the Go and .NET zero time, the Unix epoch, the DOS and ZIP epoch.
-_PLACEHOLDERS = frozenset(datetime(year, 1, 1, tzinfo=UTC) for year in (1, 1970, 1980))
+_EPOCHS = frozenset(datetime(year, 1, 1, tzinfo=UTC) for year in (1970, 1980))
+
+
+def is_placeholder(instant: datetime) -> bool:
+    """Whether an aware datetime is what sites emit for an empty date field: the Unix epoch, the DOS and ZIP epoch,
+    or the Go and .NET zero time, which an offset west of UTC moves to a later hour of year 1."""
+    return instant.year == 1 or instant in _EPOCHS
 
 
 def _parse_raw(value: str) -> datetime | None:
@@ -37,10 +42,12 @@ def parse_datetime(value: str | None, *, now: datetime | None = None, zone: tzin
     if not text:
         return None
     parsed = _parse_raw(text)
-    if parsed is None:
+    # A zero time written with an offset east of UTC falls before year 1 in UTC, which datetime cannot hold, so
+    # the year is checked as written.
+    if parsed is None or parsed.year == 1:
         return None
     as_written = parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed.astimezone(UTC)
-    if as_written in _PLACEHOLDERS:
+    if is_placeholder(as_written):
         return None
     result = as_written if zone is None else parsed.replace(tzinfo=zone).astimezone(UTC)
     current = now or datetime.now(UTC)

@@ -8,7 +8,7 @@ from html.parser import HTMLParser
 
 import feedparser
 
-from ingest.dates import parse_datetime
+from ingest.dates import is_placeholder, parse_datetime
 from ingest.models import Candidate
 
 _BLOCK_TAGS = frozenset({"p", "br", "div", "li", "ul", "ol", "tr", "blockquote", "pre", "h1", "h2", "h3", "h4", "h5", "h6"})
@@ -56,8 +56,10 @@ def entry_published_at(entry, *, now: datetime, zone: tzinfo | None = None) -> d
         parsed = entry.get(f"{field}_parsed")
         # feedparser has applied the offset the entry states, which the channel's zone overrides.
         if parsed and zone is None:
-            return min(datetime(*parsed[:6], tzinfo=UTC), now)
-        value = parse_datetime(entry.get(field), now=now, zone=zone)
+            value = datetime(*parsed[:6], tzinfo=UTC)
+            value = None if is_placeholder(value) else min(value, now)
+        else:
+            value = parse_datetime(entry.get(field), now=now, zone=zone)
         if value is not None:
             return value
     return None

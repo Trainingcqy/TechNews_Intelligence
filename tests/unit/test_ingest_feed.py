@@ -120,5 +120,15 @@ def test_updated_dates_an_entry_without_published():
     assert entry_published_at(both, now=NOW) == datetime(2026, 11, 1, tzinfo=UTC)
 
 
+def test_placeholder_time_does_not_date_an_entry():
+    # feedparser parses the zero time and the epoch like any other date.
+    atom = ('<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><entry><title>T</title>'
+            '<link href="https://example.com/a"/><published>0001-01-01T00:00:00Z</published>'
+            '<updated>{updated}</updated></entry></feed>')
+    dated = _parse(atom.format(updated="2026-10-23T06:10:35Z"))[0]
+    assert dated.published_at == datetime(2026, 10, 23, 6, 10, 35, tzinfo=UTC)
+    assert _parse(atom.format(updated="1970-01-01T00:00:00Z"))[0].published_at is None
+
+
 def test_strip_html_separates_blocks_and_unescapes():
     assert strip_html("<p>a</p><p>b &amp; <b>c</b></p>") == "a\nb & c"

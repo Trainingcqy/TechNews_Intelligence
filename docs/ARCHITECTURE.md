@@ -96,6 +96,7 @@ A round runs discover, fetch, analyze, embed, and link in order, and `loop` also
 - After 3 consecutive failures of a channel, an alert email goes to `ADMIN_EMAIL`.
 - monitor runs in the first round after 9:00 Beijing time each day. It computes contract metrics over the articles first seen in the last 24 hours and emails `ADMIN_EMAIL` when a metric is out of bounds.
 - The metrics are the number of searchable articles with empty topics or kind, the share of overlong summaries, the number of searchable articles, the analyze failure rate, and the body downgrade rate. The last four are compared with the daily median of the previous 14 days and are not judged while the baseline covers fewer than 7 days.
+- The body downgrade rate is the share without a full body among the articles Reader was asked for; articles Reader is never called for are not counted.
 - monitor also lists channels with at least 3 consecutive failures and channels with discovery lag. Discovery lag detects channels whose feed time zone is wrong: it is out of bounds when, over the last 7 days, the median time from publication to discovery exceeds the poll interval plus 2 hours, across at least 3 articles.
 
 ### Stories and importance

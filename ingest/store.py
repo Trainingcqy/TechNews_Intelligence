@@ -89,8 +89,8 @@ class WindowCounts:
     unlabeled: int = 0  # ready with empty topics or kind
     too_long: int = 0  # ready with a summary over SUMMARY_TOO_LONG_CHARS characters
     analyze_failed: int = 0  # failed, with analyze as the stage of the latest failure
-    fetched: int = 0  # reached fetched: every status but discovered
-    degraded: int = 0  # reached fetched with body_level other than full
+    fetched: int = 0  # left discovered after Reader was asked for the page
+    degraded: int = 0  # of those, with body_level other than full
 
 
 def sync_sources(cur, sources: Sources) -> None:
@@ -606,7 +606,9 @@ def monitor_counts(cur, windows: int) -> tuple[int, dict[int, WindowCounts]]:
     """Whole days of polling before the last 24 hours, and the counts of windows 0..windows-1.
 
     Window 0 is the last 24 hours and window k the 24 hours before window k-1. Only articles first seen
-    at or after the earliest poll count, which leaves out the migrated ones.
+    at or after the earliest poll count, which leaves out the migrated ones. The body counts take only the
+    articles Reader was asked for, which leave a Reader body or a fetch failure: an excerpt_only channel stores
+    excerpts by design, and counted with the rest it would hide a rise in Reader failures.
     """
     cur.execute("SELECT floor(extract(epoch FROM now() - min(polled_at)) / 86400)::int - 1 FROM news.channel_poll")
     polled_days = cur.fetchone()[0]
@@ -619,8 +621,8 @@ def monitor_counts(cur, windows: int) -> tuple[int, dict[int, WindowCounts]]:
                count(*) FILTER (WHERE a.status = 'ready' AND (cardinality(a.topics) = 0 OR a.kind IS NULL)),
                count(*) FILTER (WHERE a.status = 'ready' AND char_length(a.summary) > %s),
                count(*) FILTER (WHERE a.status = 'failed' AND f.stage = 'analyze'),
-               count(*) FILTER (WHERE a.status <> 'discovered'),
-               count(*) FILTER (WHERE a.status <> 'discovered' AND a.body_level <> 'full')
+               count(*) FILTER (WHERE a.status <> 'discovered' AND reader.was_asked),
+               count(*) FILTER (WHERE a.status <> 'discovered' AND reader.was_asked AND a.body_level <> 'full')
         FROM news.article a
         CROSS JOIN scope
         LEFT JOIN LATERAL (
@@ -629,6 +631,11 @@ def monitor_counts(cur, windows: int) -> tuple[int, dict[int, WindowCounts]]:
             ORDER BY sf.failure_id DESC
             LIMIT 1
         ) f ON true
+        CROSS JOIN LATERAL (
+            SELECT EXISTS (SELECT 1 FROM news.article_body b WHERE b.article_id = a.article_id AND b.source = 'reader')
+                   OR EXISTS (SELECT 1 FROM news.stage_failure sf
+                              WHERE sf.article_id = a.article_id AND sf.stage = 'fetch') AS was_asked
+        ) reader
         WHERE a.first_seen_at >= scope.start
           AND a.first_seen_at > now() - make_interval(days => %s)
           AND a.first_seen_at <= now()

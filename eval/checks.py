@@ -18,7 +18,7 @@ from agent.citations import EID_MARKER_RE, EID_RE, has_cjk
 from agent.config import DEFAULT_ZONE
 from common.urls import url_key
 from eval.cases import Ask, Case, Check, Precondition
-from eval.records import ABORTED_STATUSES, Judgment, TurnRecord
+from eval.records import ABORTED_STATUSES, Judgment, TurnRecord, rubric_key
 
 _MISSING = object()
 _SNIPPET = 80
@@ -237,17 +237,6 @@ def sources_subset_of_previous() -> Check:
     return Check("sources subset of the previous turn", run)
 
 
-def sources_disjoint_from_previous() -> Check:
-    """No source appeared in any earlier turn of the repetition."""
-
-    def run(turn: TurnRecord, earlier: Sequence[TurnRecord]) -> str | None:
-        seen = set().union(*(_source_keys(t) for t in earlier)) if earlier else set()
-        repeated = [s["url"] for s in turn["sources"] if url_key(s["url"]) in seen]
-        return f"sources repeated from earlier turns: {repeated}" if repeated else None
-
-    return Check("sources disjoint from earlier turns", run)
-
-
 # --- text -------------------------------------------------------------------------------------------------------
 
 
@@ -406,7 +395,7 @@ def with_rubrics(results: Sequence[Result], judgments: Sequence[Judgment]) -> li
     judgment, or whose judgment failed, stays pending. Of repeated judgments the latest one with an output counts."""
     output_by_key = {(j["case"], j["rep"], j["turn"], j["key"]): j["output"] for j in judgments
                      if j["kind"] == "rubric" and j["output"] is not None}
-    return [_filled(result, output_by_key.get((result.case, result.rep, result.turn, f"rubric:{result.check}")))
+    return [_filled(result, output_by_key.get((result.case, result.rep, result.turn, rubric_key(result.check))))
             for result in results]
 
 

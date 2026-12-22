@@ -123,6 +123,11 @@ class RetrievalRecord(TypedDict):
     # the metrics
 
 
+def rubric_key(check_name: str) -> str:
+    """The key of the judgment of a rubric check."""
+    return f"rubric:{check_name}"
+
+
 class Judgment(TypedDict):
     kind: str  # support | facts | rubric
     case: str

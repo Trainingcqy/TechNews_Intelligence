@@ -200,11 +200,12 @@ def _read_json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
 
 
-def _read_turns_and_judgments(run_dir: Path, questions=None) -> tuple[list[dict], list[dict], list[dict]]:
+def _read_turns_and_judgments(run_dir: Path, questions=None, cases=None
+                              ) -> tuple[list[dict], list[dict], list[dict]]:
     """The turns, the current judgments, and every judgment ever written (for the cost)."""
     turns = list(read_jsonl(run_dir / TURNS_FILE))
     everything = list(read_jsonl(run_dir / JUDGMENTS_FILE))
-    return turns, current(everything, turns, questions), everything
+    return turns, current(everything, turns, questions, cases), everything
 
 
 def _read_retrieval_records(directory: Path) -> list[dict]:
@@ -456,7 +457,7 @@ def _changed_rows(case_ids: Iterable[str], before, after) -> list[list[str]]:
 
 
 def _read_baseline_tally(directory: Path, cases: Mapping[str, Case]) -> dict[str, tuple[int, int, int]]:
-    turns, judgments, _ = _read_turns_and_judgments(directory)
+    turns, judgments, _ = _read_turns_and_judgments(directory, cases=cases)
     return _tally(behavior_results(turns, judgments, cases))
 
 
@@ -640,7 +641,7 @@ def _meta_blocks(run_dir: Path) -> list[str]:
 def build_report(run_dir, *, questions: Mapping[str, Question] | None = None, cases: Mapping[str, Case] | None = None,
                  retrieval_dir=None, baselines: Sequence = ()) -> str:
     run_dir = Path(run_dir)
-    turns, judgments, everything = _read_turns_and_judgments(run_dir, questions)
+    turns, judgments, everything = _read_turns_and_judgments(run_dir, questions, cases)
     records = _read_retrieval_records(Path(retrieval_dir) if retrieval_dir else run_dir)
     blocks = [f"# 评测报告 {run_dir.name}", *_meta_blocks(run_dir)]
     is_benchmark = bool(questions and turns)
@@ -715,8 +716,8 @@ def _retrieval_comparison(first: Path, second: Path, questions: Mapping[str, Que
 def compare_runs(first, second, *, questions: Mapping[str, Question] | None = None,
                  cases: Mapping[str, Case] | None = None) -> str:
     first, second = Path(first), Path(second)
-    first_turns, first_judgments, _ = _read_turns_and_judgments(first, questions)
-    second_turns, second_judgments, _ = _read_turns_and_judgments(second, questions)
+    first_turns, first_judgments, _ = _read_turns_and_judgments(first, questions, cases)
+    second_turns, second_judgments, _ = _read_turns_and_judgments(second, questions, cases)
     both_have_turns = bool(first_turns) and bool(second_turns)
     blocks = []
     if questions and both_have_turns:

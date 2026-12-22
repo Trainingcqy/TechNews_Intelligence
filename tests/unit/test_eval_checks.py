@@ -176,15 +176,6 @@ def test_sources_subset_of_previous():
     fails(check, turn(turn=2, sources=[source("https://b.com")]), [first, narrow])
 
 
-def test_sources_disjoint_from_previous():
-    check = checks.sources_disjoint_from_previous()
-    earlier = [turn(sources=[source("https://a.com")]), turn(turn=1, conv="side", sources=[source("https://b.com")])]
-    passes(check, turn(turn=2, sources=[source("https://c.com")]), earlier)
-    fails(check, turn(turn=2, sources=[source("https://www.a.com/")]), earlier)
-    fails(check, turn(turn=2, sources=[source("https://b.com")]), earlier)
-    passes(check, turn(sources=[source("https://a.com")]), [])
-
-
 def test_text_matches_and_lacks():
     record = turn(text="Hello World")
     passes(checks.text_matches("World"), record)

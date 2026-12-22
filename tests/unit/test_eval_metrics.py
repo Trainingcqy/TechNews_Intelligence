@@ -264,8 +264,9 @@ def test_level_counts_gate_each_level_on_the_applicable_levels_before_it():
     outcomes = [outcome("b", None, "no_search"), outcome("b", "appeared", "listed_only"),
                 outcome("b", "citable", "body_not_read"), outcome("b", "read", "not_cited"),
                 outcome("b", "correct", None), outcome("en", "cited", None), outcome("n", "cited", "unjudged")]
+    # The group without a facts judgment is counted up to the cited level and left out of the correct one.
     assert level_counts(outcomes, questions) == {"appeared": (6, 7), "citable": (5, 6), "read": (2, 3),
-                                                 "cited": (3, 4), "correct": (1, 2)}
+                                                 "cited": (3, 4), "correct": (1, 1)}
     assert failure_counts(outcomes) == {"no_search": 1, "listed_only": 1, "body_not_read": 1, "not_cited": 1,
                                         "unjudged": 1}
 

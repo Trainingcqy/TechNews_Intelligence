@@ -356,6 +356,42 @@ def test_current_drops_judgments_of_something_else_than_would_be_sent_now():
     assert current([kept, *edited], turns) == [kept, *edited]
 
 
+def test_current_drops_rubric_judgments_of_another_question_than_the_check_asks_now():
+    first, second = _turn("c"), _turn("c", turn=1)
+    cases = {"c": Case("c", "g", (Ask("问", checks=(Check("named", rubric="现在的问题"),)),))}
+
+    def rubric(turn, name, question):
+        return {"kind": "rubric", "case": "c", "turn": turn["turn"], "request_id": turn["request_id"],
+                "key": f"rubric:{name}", "input": {"question": question}, "output": {"answer": True, "quote": ""},
+                "error": None}
+
+    kept = rubric(first, "named", "现在的问题")
+    # Left by a check that was removed, and by an ask that the scenario no longer has.
+    gone = [rubric(first, "removed", "现在的问题"), rubric(second, "named", "现在的问题")]
+    reworded = rubric(first, "named", "改写前的问题")
+    assert current([kept, *gone], [first, second], cases=cases) == [kept]
+    assert current([reworded], [first], cases=cases) == []
+    assert current([reworded, *gone], [first, second], cases={}) == [reworded, *gone]
+    assert current([reworded, *gone], [first, second]) == [reworded, *gone]
+
+
+def test_a_rubric_is_judged_again_after_its_question_changed(tmp_path):
+    def cases(question):
+        return {"c": Case("c", "g", (Ask("问", checks=(Check("named", rubric=question),)),))}
+
+    _write(tmp_path / "turns.jsonl", [_turn("c")])
+    judge_run(tmp_path, cases=cases("改写前的问题"), call=FakeJudge())
+    fake = FakeJudge()
+
+    judge_run(tmp_path, cases=cases("现在的问题"), call=fake)
+
+    ((kind, material),) = fake.calls
+    assert kind == "rubric" and material.endswith("Question: 现在的问题")
+    fake = FakeJudge()
+    judge_run(tmp_path, cases=cases("现在的问题"), call=fake)
+    assert fake.calls == []
+
+
 def test_facts_are_judged_again_after_the_gold_changed(tmp_path):
     _write(tmp_path / "turns.jsonl", [_turn("event-01", sources=[])])
     judge_run(tmp_path, questions={"event-01": {"facts": [{"text": "11 月 23 日，甲上涨 5%"}]}}, call=FakeJudge())

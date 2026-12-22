@@ -213,6 +213,7 @@ def by_category(metrics: Mapping[str, Metric], questions: Mapping[str, Question]
 # --- funnel ---
 
 LEVELS = ("appeared", "citable", "read", "cited", "correct")
+UNJUDGED = "unjudged"
 
 
 @dataclass(frozen=True)
@@ -261,7 +262,7 @@ def _level_failure(level: str, turn: TurnRecord, question: Question, index: int,
         return None if any("cited" in row for row in rows) else "not_cited"
     facts = outputs.get((turn["request_id"], "facts"))
     if facts is None:
-        return "unjudged"
+        return UNJUDGED
     return None if _is_stated_correctly(facts, question, index) else "not_stated"
 
 
@@ -288,12 +289,15 @@ def funnel(turns: Sequence[TurnRecord], judgments: Sequence[Judgment],
 
 def _tried_levels(outcome: GroupOutcome, question: Question) -> Iterator[tuple[str, bool]]:
     """The applicable levels the group got to, in order, each with whether it reached it: every level up to the
-    furthest one it reached, then the one where it stopped."""
+    furthest one it reached, then the one where it stopped. A group that stopped for lack of a judgment did not get
+    to that level."""
     furthest = -1 if outcome.reached is None else LEVELS.index(outcome.reached)
     for position, level in enumerate(LEVELS):
         if not _applies(level, question):
             continue
         is_reached = position <= furthest
+        if not is_reached and outcome.failure == UNJUDGED:
+            return
         yield level, is_reached
         if not is_reached:
             return

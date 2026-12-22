@@ -255,6 +255,25 @@ def test_behavior_report_counts_valid_repetitions_and_lists_failures(tmp_path):
     assert "| X | 1 / 2 |" in unstable and "| Y |" not in unstable and "| W |" not in unstable
 
 
+def test_a_rubric_judgment_of_a_reworded_check_is_not_counted(tmp_path):
+    cases = {"Z": _behavior_cases()["Z"]}
+
+    def run_of(name, question):
+        turn = _turn("Z")
+        judged = _judgment(turn, "rubric:judged", {"answer": True, "quote": ""}, kind="rubric",
+                           judged={"question": question})
+        return _write(tmp_path / name, [turn], [judged])
+
+    fitting, reworded = run_of("fitting", "is it?"), run_of("reworded", "was it?")
+
+    assert _row(_section(build_report(fitting, cases=cases), "### 场景"), "Z")[1:] == ["g2", "1", "1", "0"]
+    assert _row(_section(build_report(reworded, cases=cases), "### 场景"), "Z")[1:] == ["g2", "0", "0", "1"]
+    against = build_report(fitting, cases=cases, baselines=[reworded])
+    assert "| Z | 0 / 0 | 1 / 1 |" in _section(against, "### 与基线 reworded 相比通过次数变化的场景")
+    assert "| Z | 1 / 1 | 0 / 0 |" in compare_runs(fitting, reworded, cases=cases)
+    assert "| Z | 0 / 0 | 1 / 1 |" in compare_runs(reworded, fitting, cases=cases)
+
+
 def test_baselines_list_changes_and_scenarios_that_were_clean_in_both(tmp_path):
     behavior = _behavior_cases()
     cases = {"S": behavior["X"], "T": behavior["X"], "U": behavior["U"]}

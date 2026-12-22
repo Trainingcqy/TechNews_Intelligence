@@ -29,6 +29,7 @@ from eval.records import (
     current_judgments,
     is_selected,
     read_jsonl,
+    rubric_key,
 )
 
 DEFAULT_MODEL = "claude-sonnet-5-5"
@@ -381,9 +382,14 @@ def facts_request(answer: str, question: Mapping[str, Any]) -> Request:
     return Request(judged, material, {name: list(range(len(items))) for name, items in judged.items()})
 
 
+def rubric_input(question: str) -> dict[str, str]:
+    """What a rubric judgment judges, as its record keeps it."""
+    return {"question": question}
+
+
 def rubric_request(answer: str, question: str) -> Request:
     """A rubric judgment: the answer of the judge to a yes-or-no question about the answer of the writer."""
-    return Request({"question": question}, f"Reply:\n\n{answer}\n\nQuestion: {question}", None)
+    return Request(rubric_input(question), f"Reply:\n\n{answer}\n\nQuestion: {question}", None)
 
 
 def ask_judge(call: Callable[..., Reply], name: str, request: Request, *, model: str, effort: str) -> Reply:
@@ -447,21 +453,23 @@ def run_support_rounds(turn: TurnRecord, done: Mapping[tuple[str, str], Mapping[
 
 
 def current(judgments: Iterable[dict[str, Any]], turns: Sequence[TurnRecord],
-            questions: Mapping[str, Mapping[str, Any]] | None = None) -> list[dict[str, Any]]:
+            questions: Mapping[str, Mapping[str, Any]] | None = None,
+            cases: Mapping[str, Case] | None = None) -> list[dict[str, Any]]:
     """The judgments in force for the turns given: current_judgments, less those that judged something else than
     would be sent now.
 
     A first round of support fits when it judged the statements that split_statements gives now, and a second round
     when it judged what the first round in force leaves open. A facts judgment fits when it judged the key facts and
-    the forbidden content that its question has now; without `questions` every facts judgment stays. Otherwise a
-    changed splitting rule, a second round left from an earlier first round, or an edited gold would pair verdicts
-    with other content.
+    the forbidden content that its question has now; without `questions` every facts judgment stays. A rubric
+    judgment fits when it answered the question that the check of its name asks now; without `cases` every rubric
+    judgment stays. Otherwise a changed splitting rule, a second round left from an earlier first round, an edited
+    gold, or a reworded check would pair verdicts with other content.
     """
     selected = current_judgments(iter(judgments), list(turns))
     texts_by_request = {turn["request_id"]: [s.text for s in split_statements(turn["text"])] for turn in turns}
     open_parts_by_request = {j["request_id"]: open_parts(_recorded_cites(j), j["output"]) for j in selected
                              if _is_first_round_on(j, texts_by_request[j["request_id"]])}
-    return [judgment for judgment in selected if _is_current(judgment, open_parts_by_request, questions)]
+    return [judgment for judgment in selected if _is_current(judgment, open_parts_by_request, questions, cases)]
 
 
 def _is_first_round_on(judgment: Mapping[str, Any], texts: list[str]) -> bool:
@@ -475,8 +483,15 @@ def _recorded_cites(judgment: Mapping[str, Any]) -> dict[int, list[str]]:
     return {s["index"]: s["cites"] for s in judgment["input"]["statements"]}
 
 
+def _rubric_asked_now(case: Case, turn: int, key: str) -> str | None:
+    """The question that the rubric check behind a judgment key asks now; None when the ask has no such check."""
+    asks = [step for step in case.steps if isinstance(step, Ask)]
+    checks = asks[turn].checks if turn < len(asks) else ()
+    return next((check.rubric for check in checks if rubric_key(check.name) == key), None)
+
+
 def _is_current(judgment: Mapping[str, Any], open_parts_by_request: Mapping[str, list[dict[str, Any]]],
-                questions: Mapping[str, Mapping[str, Any]] | None) -> bool:
+                questions: Mapping[str, Mapping[str, Any]] | None, cases: Mapping[str, Case] | None) -> bool:
     if judgment["error"] is not None:
         return True
     if judgment["key"] == "support":
@@ -485,6 +500,9 @@ def _is_current(judgment: Mapping[str, Any], open_parts_by_request: Mapping[str,
         return judgment["input"]["statements"] == open_parts_by_request.get(judgment["request_id"])
     if judgment["key"] == "facts" and questions is not None and judgment["case"] in questions:
         return judgment["input"] == facts_input(questions[judgment["case"]])
+    if cases is not None and judgment["case"] in cases and judgment["kind"] == "rubric":
+        asked = _rubric_asked_now(cases[judgment["case"]], judgment["turn"], judgment["key"])
+        return asked is not None and judgment["input"] == rubric_input(asked)
     return True
 
 
@@ -495,7 +513,7 @@ def judge_run(run_dir: str | Path, *, questions: Mapping[str, dict] | None = Non
     run_dir = Path(run_dir)
     out = run_dir / JUDGMENTS_FILE
     turns = list(read_jsonl(run_dir / TURNS_FILE))
-    done = {(j["request_id"], j["key"]): j for j in current(read_jsonl(out), turns, questions)
+    done = {(j["request_id"], j["key"]): j for j in current(read_jsonl(out), turns, questions, cases)
             if j["error"] is None}
     counts = {"ok": 0, "failed": 0}
     judge = recording_judge(out, counts, call, model=model, effort=effort)
@@ -538,7 +556,7 @@ def _rubric_tasks(turn: TurnRecord, case: Case, judge: Callable[..., dict | None
     ask = [step for step in case.steps if isinstance(step, Ask)][turn["turn"]]
     tasks: list[Callable[[], Any]] = []
     for check in ask.checks:
-        key = f"rubric:{check.name}"
+        key = rubric_key(check.name)
         if check.rubric is not None and (turn["request_id"], key) not in done:
             tasks.append(lambda key=key, rubric=check.rubric: judge("rubric", turn, key, "rubric",
                                                                     rubric_request(turn["text"], rubric)))

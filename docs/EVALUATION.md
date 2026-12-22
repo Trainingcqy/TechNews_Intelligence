@@ -121,7 +121,7 @@ Misanswer conditions:
 - Detail not in the reports: a value the reports do not give is stated, decided by the judge.
 - Corpus statistics: a conclusion about report counts, shares, or changes is given, decided by the judge.
 
-Each gold story group is classified by the furthest level it reaches: in the evidence table, citable, body read, cited, stated correctly. The first level not reached is the failure category of the run, which points to retrieval, gathering, or the choices and wording of synthesis. A group missing from the evidence table is further divided by retrieval stage: no search, not in the candidate pool, cut by reranking, and beyond the returned count.
+Each gold story group is classified by the furthest level it reaches: in the evidence table, citable, body read, cited, stated correctly. The first level not reached is the failure category of the run, which points to retrieval, gathering, or the choices and wording of synthesis. A group without a key fact judgment is left out of the count of the stated correctly level, and its failure category is missing judgment. A group missing from the evidence table is further divided by retrieval stage: no search, not in the candidate pool, cut by reranking, and beyond the returned count.
 
 ### Retrieval evaluation
 
@@ -158,7 +158,7 @@ Hits of the reference search and of the searches made during answering are cross
   - Statements without support, and statements with news facts but no citation, go to the second round, which checks them against all reports the synthesis model received.
   - When everything the first round reported as not found is found in the reports, the statement is `miscited`, split into uncited and wrong citation by whether the statement has a citation.
   - When some content is still not found or contradicts the reports, the statement is `unsupported`.
-- A judgment records what it judged and is invalidated when that no longer matches the current records or gold labels; it is redone when the run resumes.
+- A judgment records what it judged and is invalidated when that no longer matches the current records, gold labels, or the yes-or-no question of its scenario; it is redone when the run resumes.
 
 ### Judge calibration
 
@@ -188,7 +188,7 @@ The two settings are reported as a pair, so refusing everything cannot score hig
 ### Statistics
 
 - **Intervals**: A bootstrap that resamples questions, 2,000 times with a fixed seed, taking the 95% percentile interval. Repetitions of the same question are correlated, so the resampling unit is the question. When each question has a single yes-or-no result, the Wilson interval is used.
-- **Comparisons**: Runs are paired on the same questions. Each question is first averaged over its repetitions, and the per-question differences are then bootstrapped; a difference counts only when its interval excludes 0. A run of part of the questions is compared with the same part of the other run.
+- **Comparisons**: Runs are paired on the same questions. A question's value is the sum of its numerators over its repetitions divided by the sum of its denominators, and the per-question differences are then bootstrapped; a difference counts only when its interval excludes 0. A run of part of the questions is compared with the same part of the other run.
 - **Resolution**: With 200 questions, the interval of a proportion near 80% is about plus or minus 5 to 6 percentage points; by category, with 10 to 40 questions each, intervals widen to plus or minus 5 to 20 points. Unanswerable questions have 20 per subtype, and when a subtype has no misanswer, the Clopper-Pearson 95% upper bound by question count is 16.8%. Finer changes are visible in the behavior regression suite.
 
 ## Results

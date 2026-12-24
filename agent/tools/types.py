@@ -49,7 +49,7 @@ class _StoryArgs(BaseModel):
 
 class SearchNewsArgs(_StoryArgs):
     tool = "search_news"
-    query: str
+    query: str = Field(max_length=200)
     sort: Literal["relevance", "importance"] = "relevance"
     limit: int = Field(default=8, ge=1, le=20)
 

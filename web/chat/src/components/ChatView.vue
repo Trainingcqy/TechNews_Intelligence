@@ -263,6 +263,7 @@ async function httpErrorOutcome(res) {
     return { kind: "handled" };
   }
   if (res.status === 429) return { kind: "error", text: "请求过于频繁，请稍后再试。" };
+  if (res.status === 413 || res.status === 422) return { kind: "error", text: "问题过长，请控制在 4000 字以内。" };
   const err = await res.json().catch(() => ({}));
   return { kind: "error", text: `出错了：${err.detail || "未知错误"}` };
 }

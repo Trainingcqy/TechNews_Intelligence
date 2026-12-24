@@ -95,8 +95,8 @@ def _generate_search_query(query: str) -> str:
 
 def add_follow(user_key: str, query: str) -> Follow:
     query = query.strip()
-    if not query:
-        raise ValueError("query must not be blank")
+    if not 0 < len(query) <= 200:
+        raise ValueError("query must have 1 to 200 characters")
     search_query = _generate_search_query(query)
     with db_transaction() as (_, cur):
         cur.execute(

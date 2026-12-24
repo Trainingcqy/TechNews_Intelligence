@@ -54,7 +54,7 @@ async function addFollow() {
       return;
     }
     if (!res.ok) {
-      setStatus("添加失败", "error");
+      setStatus(res.status === 422 ? "关注项过长，请控制在 200 字以内" : "添加失败", "error");
       return;
     }
   } catch {

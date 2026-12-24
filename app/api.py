@@ -16,6 +16,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from starlette.middleware.body_limit import RequestBodyLimitMiddleware
 
 from agent import memory
 from app import rate_limit, security
@@ -50,6 +51,8 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(title="TechNews Agent API", docs_url=None, redoc_url=None, lifespan=lifespan)
 
+# Inside CORSMiddleware, so that the page can read the 413.
+app.add_middleware(RequestBodyLimitMiddleware, max_body_size=65536)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=os.getenv("CORS_ORIGINS", "*").split(","),
@@ -179,7 +182,7 @@ def add_follow(body: FollowRequest, token_info: dict = Depends(_verify_token)):
     except memory.FollowQueryError:
         raise HTTPException(status_code=503, detail="follow_query_unavailable") from None
     except ValueError:
-        raise HTTPException(status_code=422, detail="follow_query_blank") from None
+        raise HTTPException(status_code=422, detail="follow_query_invalid") from None
     return {"follow_id": follow.follow_id, "query": follow.query, "last_checked_at": follow.last_checked_at}
 
 

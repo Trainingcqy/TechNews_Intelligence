@@ -406,6 +406,9 @@ async def follow_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     except memory.FollowLimitError:
         await update.message.reply_text(f"关注项已达上限 {memory.MAX_FOLLOWS} 个，请先用 /unfollow 删除。")
         return
+    except ValueError:
+        await update.message.reply_text("关注项过长，请控制在 200 字以内。")
+        return
     except Exception as e:
         logger.error(f"添加关注项失败: {e}")
         await update.message.reply_text("添加关注项失败，请稍后重试。")

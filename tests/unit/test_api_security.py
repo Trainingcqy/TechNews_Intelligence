@@ -630,7 +630,7 @@ def test_follow_routes_use_token_email_as_user_key(api_mod, monkeypatch: pytest.
     assert (listed.status_code, listed.json()) == (200, {"follows": [item]})
     assert (added.status_code, added.json()) == (200, item)
     assert (full.status_code, full.json()) == (409, {"detail": "follow_limit_reached"})
-    assert (blank.status_code, blank.json()) == (422, {"detail": "follow_query_blank"})
+    assert (blank.status_code, blank.json()) == (422, {"detail": "follow_query_invalid"})
     assert (unavailable.status_code, unavailable.json()) == (503, {"detail": "follow_query_unavailable"})
     assert (removed.status_code, removed.json()) == (200, {"status": "deleted", "follow_id": 5})
     assert (missing.status_code, missing.json()) == (404, {"detail": "follow_not_found"})

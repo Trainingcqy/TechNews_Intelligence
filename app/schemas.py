@@ -10,7 +10,7 @@ class AccessRequest(BaseModel):
 
 
 class ChatRequest(BaseModel):
-    message: str
+    message: str = Field(max_length=4000)
     thread_id: str | None = None
     timezone: str | None = Field(default=None, max_length=64)  # the browser's IANA zone, e.g. Asia/Shanghai
     replace_last: bool = False  # replace the thread's last turn instead of adding one

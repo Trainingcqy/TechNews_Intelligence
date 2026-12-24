@@ -147,7 +147,7 @@ python scripts/encoding_guard.py --root . --report reports/encoding_guard/local.
 
 Tests do not read the developer's `.env`, and any database connection fails. `tests/conftest.py` replaces `common.script_env.load_env` with a no-op, and `psycopg2.connect` and the connection pool with functions that raise. Recorded samples for the ingestion parsing layer are in `tests/fixtures/ingest/`.
 
-The CI workflow `.github/workflows/ci.yml` runs the encoding check and `pytest tests -v` on Python 3.12. The encoding check uploads a report, and its failure does not block the workflow.
+The CI workflow `.github/workflows/ci.yml` runs the encoding check and `pytest tests -v` on Python 3.12. Pull requests trigger it, and `deploy.yml` calls it on a push to `main`. The encoding check uploads a report, and its failure does not block the workflow.
 
 ### Code organization
 
@@ -187,9 +187,9 @@ When the database connection pool is full, requests fail instead of queuing. Eac
 
 ### Automated deployment
 
-After a push to `main`, `deploy.yml` connects to the server over SSH, pulls the code, updates the schema, and builds and restarts the services; when the PostgreSQL image changes, it also rebuilds the indexes, and when a deployment fails before the rebuild, the next deployment does it. A push during a deployment queues a new deployment instead of interrupting the running one.
+After a push to `main`, `deploy.yml` runs the CI tests. When they pass, it connects to the server over SSH, pulls the commit that triggered it, builds the images, updates the schema, and restarts the services. When the tests or the build fail, the running services and the schema stay as they are. When the PostgreSQL image changes, it also rebuilds the indexes, and when a deployment fails before the rebuild, the next deployment does it. A push during a deployment queues a new deployment instead of interrupting the running one.
 
-On a restart, `api` and `bot` get up to 120 seconds to finish the turns in progress. The steps on the server may take 20 minutes in total.
+On a restart, `api` and `bot` get up to 120 seconds to finish the turns in progress. The services are then watched for 30 seconds, and the deployment is marked as failed when a container restarts or stops in that time. The steps on the server may take 20 minutes in total.
 
 While `ingest` needs to stay stopped, do not push to `main` or restart the server. The `up -d` of a deployment restarts a manually stopped `ingest`, and `restart: always` starts it when the server reboots.
 
@@ -198,6 +198,8 @@ Cloudflare Pages builds the web chat frontend `web/chat/` from `main` and publis
 ### Schema
 
 `bash scripts/db/apply_schema.sh` waits until the database accepts connections, runs `sql/public.sql` and then `sql/news.sql`, and can be run repeatedly. Automated deployment calls it.
+
+Dropping a column takes two pushes: the first removes its use from the code, and the statement that drops it is pushed after that deployment has finished. The schema is updated before the services restart, so with a single push the old code still running would fail.
 
 ### Evaluation snapshot databases
 

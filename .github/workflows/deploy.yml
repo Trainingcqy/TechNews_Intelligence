@@ -11,7 +11,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+
   deploy:
+    needs: test
     runs-on: ubuntu-latest
 
     steps:
@@ -31,7 +35,12 @@ jobs:
 
             cd ${{ secrets.DEPLOY_PATH }}
             git checkout main
-            git pull --ff-only origin main
+            git fetch origin main
+            git merge --ff-only ${{ github.sha }}
+
+            # Before the schema update: the running containers keep working on the old schema while the images are built,
+            # and for good when the build fails.
+            docker compose build --pull bot api trace ingest
 
             OLD_DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' pgvector/pgvector:pg15 2>/dev/null || echo "none")
 
@@ -45,19 +54,20 @@ jobs:
 
             docker compose up -d postgres
             bash scripts/db/apply_schema.sh
-            docker compose build --pull bot api trace ingest
             docker compose up -d --remove-orphans
             docker image prune -f
 
             # Checked before the REINDEX, so that the log shows the services even when the REINDEX fails.
             echo "Checking container health..."
-            for svc in postgres bot api trace ingest; do
-              if ! docker compose ps "$svc" | grep -q "Up"; then
-                echo "Service $svc is not healthy/up"
-                docker compose ps "$svc"
-                exit 1
-              fi
-            done
+            state() { docker inspect --format='{{.RestartCount}} {{.State.Status}}' tech_news_db tech_news_bot tech_news_api tech_news_trace tech_news_ingest; }
+            BEFORE=$(state)
+            sleep 30
+            AFTER=$(state)
+            if [ "$BEFORE" != "$AFTER" ] || echo "$AFTER" | grep -qv " running$"; then
+              echo "A service is restarting; restart count and status of db, bot, api, trace, ingest:"
+              echo "$AFTER"
+              exit 1
+            fi
             echo "All core services are up."
 
             if [ -f .reindex-pending ]; then

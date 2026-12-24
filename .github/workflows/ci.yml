@@ -6,6 +6,7 @@ on:
       - "agent/**"
       - "app/**"
       - "common/**"
+      - "config/**"
       - "ingest/**"
       - "eval/**"
       - "scripts/**"
@@ -13,20 +14,8 @@ on:
       - "requirements.txt"
       - "constraints.txt"
       - ".github/workflows/ci.yml"
-  push:
-    branches:
-      - main
-    paths:
-      - "agent/**"
-      - "app/**"
-      - "common/**"
-      - "ingest/**"
-      - "eval/**"
-      - "scripts/**"
-      - "tests/**"
-      - "requirements.txt"
-      - "constraints.txt"
-      - ".github/workflows/ci.yml"
+  # deploy.yml runs these tests before it deploys a push to main.
+  workflow_call:
 
 jobs:
   unit-tests:

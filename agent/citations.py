@@ -58,7 +58,8 @@ _SOURCE_HEADER_RE = re.compile(
     re.IGNORECASE,
 )
 _STATUS_RE = re.compile(r"^\s*STATUS:\s*(answered|insufficient)\s*$", re.IGNORECASE)
-_LOOSE_STATUS_RE = re.compile(r"^\s*(?:STATUS|状态)[:：](.*)$", re.IGNORECASE)
+_LOOSE_STATUS_RE = re.compile(r"^\s*(?:(?:STATUS|状态)[:：](.*)|【(?:STATUS|状态)[:：]([^】]*)】\s*)$", re.IGNORECASE)
+_ANSWERED_RE = re.compile(r"answered$|(?:已|部分|已部分)?(?:回答|答复|解答|作答|答)(?!不|案)", re.IGNORECASE)
 _MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
            "November", "December")
 NUMERIC_CITATION_RE = re.compile(r"\[(\d{1,3})\]")
@@ -123,16 +124,16 @@ def split_status(raw: str) -> tuple[str | None, str]:
             return strict.group(1).lower(), "".join(lines[:index] + lines[index + 1 :])
     first = next((index for index, line in enumerate(lines) if line.strip()), None)
     loose = _LOOSE_STATUS_RE.match(lines[first]) if first is not None else None
-    if loose is None:
+    if loose is None or EID_MARKER_RE.search(lines[first]):
         return None, raw
-    return _loose_status(loose.group(1).strip()), "".join(lines[:first] + lines[first + 1 :])
+    return _loose_status((loose.group(1) or loose.group(2) or "").strip()), "".join(lines[:first] + lines[first + 1 :])
 
 
 def _loose_status(value: str) -> str | None:
-    if "insufficient" in value.lower() or "不足" in value:
-        return "insufficient"
-    if value.lower() == "answered" or any(word in value for word in ("回答", "答复", "解答", "作答")):
+    if _ANSWERED_RE.match(value):
         return "answered"
+    if "insufficient" in value.lower() or any(char in value for char in "不无未没"):
+        return "insufficient"
     return None
 
 

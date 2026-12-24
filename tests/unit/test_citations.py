@@ -80,6 +80,12 @@ def _registry() -> EvidenceRegistry:
         ("STATUS：Insufficient evidence\n正文", ("insufficient", "正文")),
         ("正文\nSTATUS: 已回答", (None, "正文\nSTATUS: 已回答")),
         ("这个漏洞的进展如下。\n状态：已修复", (None, "这个漏洞的进展如下。\n状态：已修复")),
+        ("状态：无法回答\n正文", ("insufficient", "正文")),
+        ("状态：答案不完整\n正文", ("insufficient", "正文")),
+        ("状态：部分回答\n正文", ("answered", "正文")),
+        ("【状态：已回答】\n正文", ("answered", "正文")),
+        ("【STATUS: insufficient】\n正文", ("insufficient", "正文")),
+        ("状态：已修复 [E1]。\n正文", (None, "状态：已修复 [E1]。\n正文")),
     ],
 )
 def test_split_status(raw: str, expected: tuple[str | None, str]) -> None:

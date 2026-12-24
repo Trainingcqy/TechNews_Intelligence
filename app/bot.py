@@ -32,6 +32,8 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(message)s",
     level=logging.INFO,
 )
+# At INFO, httpx writes the address of every request, which holds the bot token.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 logger = logging.getLogger(__name__)
 
 SESSION_CACHE_MAX_CHATS = max(1, int(os.getenv("BOT_SESSION_MAX_CHATS", "5000")))

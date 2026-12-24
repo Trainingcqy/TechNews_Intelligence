@@ -40,6 +40,7 @@ function submitToken() {
   const value = tokenValue.value.trim();
   if (!value) return;
   signIn(value);
+  tokenValue.value = "";
 }
 </script>
 
@@ -80,7 +81,7 @@ function submitToken() {
 
       <form id="token-form" class="auth-form" @submit.prevent="submitToken">
         <div class="input-group">
-          <input id="token-input" ref="tokenInputEl" v-model="tokenValue" type="text" placeholder="粘贴 Token" required />
+          <input id="token-input" ref="tokenInputEl" v-model="tokenValue" type="text" placeholder="粘贴 Token" autocomplete="off" required />
         </div>
         <button v-ripple type="submit" class="secondary-btn">
           <span class="btn-label">开始对话</span>

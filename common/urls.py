@@ -7,7 +7,7 @@ from urllib.parse import SplitResult, urlsplit
 
 # Stored article URLs are all ASCII, so a non-ASCII character such as Chinese text
 # or full-width punctuation right after a link ends it.
-URL_RE = re.compile(r"https?://[^\s<>\])\"'\u0080-\U0010ffff]+")
+URL_RE = re.compile(r"(?i:https?)://[^\s<>\])\"'\u0080-\U0010ffff]+")
 _TRAILING_PUNCT = ")]}）】》.,。，;；:：!！?？、"
 # f=rss is appended to every link in the 36Kr and Huxiu feeds.
 _TRACKING_PARAMS = frozenset({"f", "fbclid", "gclid", "mc_cid", "mc_eid", "ref_src"})

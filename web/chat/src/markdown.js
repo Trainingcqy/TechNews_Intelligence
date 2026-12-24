@@ -48,6 +48,8 @@ function splitTrailingUrlSuffix(rawUrl) {
 }
 
 const renderer = new Renderer();
+const escapeHtml = (text) => String(text).replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
+renderer.html = ({ text }) => (/^<\/?(br|sub|sup)\s*\/?>$/i.test(text.trim()) ? text : escapeHtml(text));
 renderer.link = function ({ href, text }) {
   const parsed = splitTrailingUrlSuffix(href);
   const safeHref = parsed.url || String(href || "").trim();
@@ -110,8 +112,15 @@ function answerMarkdown(rawText, sources) {
   ));
 }
 
+const ALLOWED = {
+  ALLOWED_TAGS: "p h1 h2 h3 h4 h5 h6 ul ol li strong em del code pre blockquote hr br table thead tbody tr th td a sub sup".split(" "),
+  ALLOWED_ATTR: ["href", "target", "rel", "align", "start"],
+  ALLOWED_URI_REGEXP: /^https?:\/\//i,
+  // The address check covers every attribute that is not listed here.
+  ADD_URI_SAFE_ATTR: ["target", "rel", "align", "start"]
+};
 // The reply comes from a model that reads external articles and the citation URLs come
 // from external feeds, so the generated HTML is sanitized before it reaches v-html.
 export function renderAnswerHtml(text, sources = []) {
-  return DOMPurify.sanitize(marked.parse(answerMarkdown(text, sources)), { ADD_ATTR: ["target"] });
+  return DOMPurify.sanitize(marked.parse(answerMarkdown(text, sources)), ALLOWED);
 }

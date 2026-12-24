@@ -138,8 +138,9 @@ def persist_conversation_turn(
     answer: Answer,
     request_id: str,
     replace_ids: tuple[int, int] | None = None,
+    check_times: dict[int, str | None] | None = None,
 ) -> None:
-    metadata = {"request_id": request_id}
+    metadata = {"request_id": request_id, **({"check_times": check_times} if check_times else {})}
     messages = [user_history_item(user_message), model_history_item(answer)]
     if replace_ids is not None:
         replace_last_turn_for_token(
@@ -200,6 +201,8 @@ def run_agent_turn(turn: ChatTurn, *, on_event: Callable[[Progress], None] | Non
     token_id = int(turn.token_info["id"])
     # The turn being replaced is left out, as it is from the history the model sees.
     replaced_ids = set(turn.replace_ids or ())
+    if turn.replace_ids:
+        memory.restore_check_times(turn.user_key, turn.replace_ids[1])
     answer = run_turn(
         turn.body.message,
         turn.history,
@@ -223,6 +226,7 @@ def run_agent_turn(turn: ChatTurn, *, on_event: Callable[[Progress], None] | Non
             answer=answer,
             request_id=turn.request_id,
             replace_ids=turn.replace_ids,
+            check_times=memory.check_times(turn.user_key) if answer.followed_queries else None,
         )
     if answer.status == "answered":
         memory.record_turn(turn.user_key, answer)

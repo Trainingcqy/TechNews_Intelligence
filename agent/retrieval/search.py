@@ -124,6 +124,7 @@ class SearchResult:
     hits: list[StoryHit]
     is_weak_match: bool
     browsed: dict[int, list[int]] = field(default_factory=dict)
+    is_cut: bool = False  # more stories matched than limit
 
 
 def _related(lead: Article, members: list[Article],
@@ -239,4 +240,5 @@ def search_stories(
         put_conn(conn)
 
     hits = _story_hits(story_ids, members_by_story, candidate_by_story, browsed, is_in_window)
-    return SearchResult(hits=hits, is_weak_match=_is_weak_match(candidates, browsed), browsed=browsed)
+    return SearchResult(hits=hits, is_weak_match=_is_weak_match(candidates, browsed), browsed=browsed,
+                        is_cut=len(browsed.keys() | candidate_by_story.keys()) > limit)

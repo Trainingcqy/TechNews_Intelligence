@@ -33,6 +33,7 @@ class EvidenceRegistry:
         # it checked without finding new reports.
         self.follows_by_eid: dict[str, list[str]] = {}
         self.follows_without_news: list[str] = []
+        self.follows_cut: list[str] = []
 
     def add_article(self, article: Article, level: str, stats: StoryStats | None = None, *,
                     history: bool = False) -> Evidence:
@@ -105,6 +106,8 @@ def render_for_synthesis(registry: EvidenceRegistry, max_chars: int) -> tuple[st
             kept.pop()
         else:
             with_body.pop()
+    if registry.follows_cut:
+        text = f"Follows with more new reports than those given here: {', '.join(registry.follows_cut)}\n\n{text}"
     if registry.follows_without_news:
         text = f"Follows without new reports: {', '.join(registry.follows_without_news)}\n\n{text}"
     bodies_left_out = [eid for eid in read_eids if eid not in with_body]

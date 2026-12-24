@@ -120,7 +120,11 @@ def _commit_check(check: FollowCheck, registry) -> list[str]:
         registry.follows_without_news.append(f"{name} ({scope})")
         return [f"{head}: no new reports."]
     follow_label = f"{name}, {scope}"
-    lines = [f"{head}, by importance: {counted(len(hits), 'story', 'stories')}"]
+    more = ""
+    if check.result.is_cut:
+        registry.follows_cut.append(follow_label)
+        more = ", more were found and are not returned again"
+    lines = [f"{head}, by importance: {counted(len(hits), 'story', 'stories')}{more}"]
     for hit in hits:
         lead_eid, related_eids = register_hit(hit, registry)
         found_by = registry.follows_by_eid.setdefault(lead_eid, [])

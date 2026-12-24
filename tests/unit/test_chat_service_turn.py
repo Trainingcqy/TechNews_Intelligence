@@ -403,6 +403,7 @@ def test_replace_last_runs_without_the_last_turn_and_replaces_it(env, monkeypatc
                         lambda thread_id, token_id, limit=None: env.loads.append(limit) or list(turns))
     monkeypatch.setattr(chat_service, "replace_last_turn_for_token",
                         lambda *args, **kwargs: replaced.append((args, kwargs)))
+    monkeypatch.setattr(chat_service.memory, "restore_check_times", lambda *_a: None)
     env.answer = Answer(status="answered", text="新回答", sources=(SOURCE,))
 
     request = ChatRequest(message=" 改过的问题 ", thread_id="thread-9", replace_last=True)

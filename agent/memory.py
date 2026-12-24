@@ -130,6 +130,25 @@ def remove_follow(user_key: str, follow_id: int) -> bool:
         return cur.rowcount > 0
 
 
+def check_times(user_key: str) -> dict[int, str | None]:
+    """The time of the last check of each active follow, to be put back when the turn about to move it is replaced."""
+    return {follow.follow_id: follow.last_checked_at and follow.last_checked_at.isoformat()
+            for follow in list_follows(user_key, MAX_FOLLOWS)}
+
+
+def restore_check_times(user_key: str, message_id: int) -> None:
+    """Put back the check times stored with the answer of the turn being replaced."""
+    with db_transaction() as (_, cur):
+        cur.execute(
+            """
+            UPDATE public.user_follow f SET last_checked_at = c.value::timestamptz
+            FROM public.conversation_messages m, jsonb_each_text(m.metadata->'check_times') c
+            WHERE m.id = %s AND f.user_key = %s AND f.follow_id = c.key::bigint
+            """,
+            (message_id, user_key),
+        )
+
+
 def record_turn(user_key: str, answer: Answer) -> None:
     if not answer.followed_queries:
         return

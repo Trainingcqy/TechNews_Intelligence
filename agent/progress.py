@@ -180,6 +180,8 @@ def _checked(check: FollowCheck) -> ProcessItem:
     checked_at = searched_since(check)
     span = f"{local_day(checked_at)} 以来" if checked_at else f"最近 {check.days} 天"
     outcome = _outcome(span, check.result.hits if check.result else [], check.error is not None)
+    if check.result and check.result.is_cut:
+        outcome += "，另有未列出的"
     return ProcessItem(CHECK, f"{name}{_joint(name)}的新动态", outcome)
 
 

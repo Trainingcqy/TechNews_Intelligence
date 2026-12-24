@@ -32,8 +32,7 @@ _CORPUS = types.Resource(
     mime_type="text/plain",
 )
 TOKEN_ID_STATE_KEY = "mcp_token_id"
-# Tool calls block on the database and HTTP. The connection pool raises instead of waiting when it is exhausted, so MCP
-# calls queue beyond this many to leave connections for chat turns.
+# Tool calls block on the database and HTTP. MCP calls queue beyond this many to leave connections for chat turns.
 _MAX_CONCURRENT_CALLS = 8
 LINKS_HEADING = "Links:"
 IDS_NOT_ACCEPTED = "ids_not_accepted"

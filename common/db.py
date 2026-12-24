@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import threading
 from contextlib import contextmanager, suppress
 from typing import Any, Iterator
 
@@ -11,19 +12,23 @@ import psycopg2.pool
 from psycopg2 import extensions
 
 
+CONN_WAIT_SEC = 5
+
 _pool: psycopg2.pool.ThreadedConnectionPool | None = None
+_slots: threading.BoundedSemaphore | None = None
 
 
 def init_db_pool(maxconn: int = 30):
     """Create the connection pool from the environment.
 
     A step runs up to five tool calls at once, and check_follows one search per follow, up to 20, each holding a
-    connection; a full pool raises instead of waiting. Connections above minconn close when returned, so maxconn
-    only caps concurrency.
+    connection; when the pool is full, get_conn waits up to CONN_WAIT_SEC seconds and then raises. Connections
+    above minconn close when returned, so maxconn only caps concurrency.
     """
-    global _pool
+    global _pool, _slots
     if _pool is not None:
         return
+    _slots = threading.BoundedSemaphore(maxconn)
     _pool = psycopg2.pool.ThreadedConnectionPool(
         minconn=1,
         maxconn=maxconn,
@@ -40,10 +45,23 @@ def is_pool_open() -> bool:
 
 
 def get_conn():
-    """从连接池取连接。"""
+    """Take a connection from the pool, waiting up to CONN_WAIT_SEC seconds when it is full."""
     if _pool is None:
         init_db_pool()
-    return _pool.getconn()
+    if not _slots.acquire(timeout=CONN_WAIT_SEC):
+        raise psycopg2.pool.PoolError("connection pool exhausted")
+    try:
+        conn = _pool.getconn()
+        try:
+            conn.poll()
+        except psycopg2.Error:
+            # The server closed it while it was idle, as a restart does; the pool keeps one idle connection at most.
+            _pool.putconn(conn, close=True)
+            conn = _pool.getconn()
+        return conn
+    except BaseException:
+        _slots.release()
+        raise
 
 
 def _reset_connection_state(conn) -> bool:
@@ -78,6 +96,8 @@ def put_conn(conn):
             conn.close()
         except Exception:
             pass
+    finally:
+        _slots.release()
 
 
 @contextmanager

@@ -183,7 +183,7 @@ docker compose ps
 docker compose logs -f ingest
 ```
 
-When the database connection pool is full, requests fail instead of queuing. Each Python process holds its own pool. The limits are 30 for `api` and `bot`, 5 for `trace`, and for `ingest` the largest of the discover, fetch, and analyze thread counts plus 1.
+When the database connection pool is full, a request waits at most 5 seconds for a connection and then fails. Each Python process holds its own pool. The limits are 30 for `api` and `bot`, 5 for `trace`, and for `ingest` the largest of the discover, fetch, and analyze thread counts plus 1.
 
 `api` runs as a single uvicorn process with no `--workers` in its command, because the stop endpoint looks up conversations in an in-process table of running turns.
 

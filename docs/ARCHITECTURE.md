@@ -330,7 +330,7 @@ The server is defined on the SDK's low-level `Server`, and the stdio and HTTP tr
 - Streamable HTTP is served at `/mcp` of the Web API. It is stateless: each request is answered independently and no session is kept. Only POST is accepted, and other methods get 405.
 - HTTP requests are made with a web access token in the header `Authorization: Bearer <token>`; a missing or invalid token gets 401. Every token in the table is accepted, and MCP calls do not use the chat quota. The OAuth authorization flow of the MCP specification is not implemented, so a client must be able to set a custom header.
 - Limits count HTTP requests, including handshakes and tool listings: 30 per minute and 300 per day for each token, and 2000 per day across all tokens; a request over a limit gets 429. The counts are kept in process memory, restart each calendar day in `Asia/Shanghai`, and are cleared when the process restarts.
-- Tool runs are blocking database and HTTP calls and run in worker threads. At most 8 calls run at once and the rest queue: the database connection pool raises an error when it has no free connection, so this leaves connections for chat requests.
+- Tool runs are blocking database and HTTP calls and run in worker threads. At most 8 calls run at once and the rest queue, which leaves database connections for chat requests.
 
 ## Observability
 

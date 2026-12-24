@@ -87,24 +87,22 @@ def test_unfinished_spans_are_aborted_and_errors_keep_the_traceback(stored) -> N
     assert trace.exception.rstrip().endswith("RuntimeError: boom")
 
 
-def test_model_io_is_redacted_and_keeps_tool_call_ids(stored) -> None:
+def test_model_io_omits_provider_internals_and_keeps_tool_call_ids(stored) -> None:
     with request_trace(question="q", channel="web") as trace:
         with trace_span("llm", "gather") as span:
             set_model_io(
                 span,
-                [HumanMessage("prompt GEMINI_API_KEY=placeholder-value-123"),
-                 ToolMessage("result", tool_call_id="c1")],
-                AIMessage(content=[{"type": "text", "text": "answer Authorization: Bearer abcdefghijklmnopqrstuvwxyz",
-                                    "thought_signature": "abc123def456"}]),
+                [HumanMessage("prompt"), ToolMessage("result", tool_call_id="c1")],
+                AIMessage(content=[{"type": "text", "text": "answer", "thought_signature": "abc123def456"}]),
             )
         trace.finish(status="answered")
 
     io = trace.model_io[span.span_id]
     human, tool = io["input_messages"]
-    assert human["content"] == "prompt GEMINI_API_KEY=[REDACTED]"
+    assert human["content"] == "prompt"
     assert (tool["class"], tool["tool_call_id"]) == ("ToolMessage", "c1")
     part = io["output"]["content"][0]
-    assert part["text"] == "answer Authorization: Bearer [REDACTED]"
+    assert part["text"] == "answer"
     assert part["thought_signature"] == "[provider_internal_thought_signature_omitted chars=12]"
 
 

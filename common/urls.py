@@ -8,7 +8,7 @@ from urllib.parse import SplitResult, urlsplit
 # Stored article URLs are all ASCII, so a non-ASCII character such as Chinese text
 # or full-width punctuation right after a link ends it.
 URL_RE = re.compile(r"https?://[^\s<>\])\"'\u0080-\U0010ffff]+")
-_TRAILING_PUNCT_RE = re.compile(r"[)\]\}）】》\.,。，;；:：!！?？、]+$")
+_TRAILING_PUNCT = ")]}）】》.,。，;；:：!！?？、"
 # f=rss is appended to every link in the 36Kr and Huxiu feeds.
 _TRACKING_PARAMS = frozenset({"f", "fbclid", "gclid", "mc_cid", "mc_eid", "ref_src"})
 # The FT feed appends syn-<id>=1 to most of its links; a link copied from the browser does not carry it.
@@ -17,7 +17,7 @@ _DEFAULT_PORT_SUFFIX_BY_SCHEME = {"http": ":80", "https": ":443"}
 
 
 def _parse(url: str) -> tuple[str, SplitResult | None]:
-    cleaned = _TRAILING_PUNCT_RE.sub("", url.strip())
+    cleaned = url.strip().rstrip(_TRAILING_PUNCT)
     try:
         parts = urlsplit(cleaned)
     except ValueError:
@@ -57,5 +57,5 @@ def host_of(url: str) -> str:
 
 
 def extract_urls(text: str) -> list[str]:
-    urls = (_TRAILING_PUNCT_RE.sub("", url) for url in URL_RE.findall(text or ""))
+    urls = (url.rstrip(_TRAILING_PUNCT) for url in URL_RE.findall(text or ""))
     return list(dict.fromkeys(urls))

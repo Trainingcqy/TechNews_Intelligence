@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 import time
 import traceback
 import uuid
@@ -28,14 +27,6 @@ _MAX_TRACEBACK_CHARS = 8000
 _MESSAGE_ATTRS = ("name", "id", "tool_call_id", "additional_kwargs", "response_metadata", "usage_metadata",
                   "tool_calls", "invalid_tool_calls")
 _PROVIDER_INTERNAL_KEYS = {"thought_signature"}
-_SECRET_PATTERNS = (
-    (re.compile(r"(?i)\b(bearer\s+)[a-z0-9._~+/=-]{12,}"), r"\1[REDACTED]"),
-    (re.compile(
-        r"(?i)\b([a-z0-9_.-]*(?:api[_-]?key|x-api-key|access[_-]?token|refresh[_-]?token|smtp[_-]?password|password))"
-        r"\s*[:=]\s*['\"]?([^'\"\s,;]{8,})"
-    ), r"\1=[REDACTED]"),
-    (re.compile(r"(?i)\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis)://[^\s'\"<>]+"), "[REDACTED_DB_URL]"),
-)
 
 
 def _now_ms() -> int:
@@ -208,8 +199,8 @@ def set_model_io(span: Span, input_messages: Any, output: Any) -> None:
     if request is None:
         return
     request.model_io[span.span_id] = {
-        "input_messages": _redact(_serialize(input_messages)),
-        "output": _redact(_serialize(output)),
+        "input_messages": _serialize(input_messages),
+        "output": _serialize(output),
     }
 
 
@@ -299,18 +290,6 @@ def _strip_provider_internal(value: Any) -> Any:
         }
     if isinstance(value, list):
         return [_strip_provider_internal(item) for item in value]
-    return value
-
-
-def _redact(value: Any) -> Any:
-    if isinstance(value, str):
-        for pattern, replacement in _SECRET_PATTERNS:
-            value = pattern.sub(replacement, value)
-        return value
-    if isinstance(value, list):
-        return [_redact(item) for item in value]
-    if isinstance(value, dict):
-        return {key: _redact(item) for key, item in value.items()}
     return value
 
 

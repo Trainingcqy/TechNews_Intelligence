@@ -5,6 +5,7 @@ import re
 import asyncio
 import logging
 import time
+from weakref import WeakValueDictionary
 from urllib.parse import urlparse, unquote
 
 from cachetools import TTLCache
@@ -54,6 +55,10 @@ request_times_by_chat: TTLCache[int, list[float]] = TTLCache(
 )
 
 MAX_HISTORY_TURNS = 20  # Keep only recent turns to cap context growth.
+
+# Turns of different chats run at once, those of one chat one after another.
+turn_slots = asyncio.Semaphore(4)
+turn_lock_by_chat: WeakValueDictionary[int, asyncio.Lock] = WeakValueDictionary()
 
 
 def _trim_history(history: list[dict], max_turns: int | None = None) -> list[dict]:
@@ -638,8 +643,10 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if chat_id not in history_by_chat:
         history_by_chat[chat_id] = []
     placeholder = await _reply_text_with_retry(update.message, "正在分析，请稍后")
+    lock = turn_lock_by_chat.setdefault(chat_id, asyncio.Lock())
     try:
-        await _answer_in_place_of(placeholder, update, user_text)
+        async with lock, turn_slots:
+            await _answer_in_place_of(placeholder, update, user_text)
     except Exception as e:
         logger.error(f"[chat_id={chat_id}] message handling error: {e}")
         await _replace_placeholder(placeholder, update.message, "抱歉，系统暂时不可用，请稍后重试。")
@@ -654,10 +661,12 @@ async def _answer_in_place_of(placeholder, update: Update, user_text: str) -> No
         await _replace_placeholder(placeholder, update.message, answer.text)
         return
 
-    history.append(user_history_item(user_text))
-    history.append(model_history_item(answer))
-    history_limit = history_limit_by_chat.get(chat_id, MAX_HISTORY_TURNS)
-    history_by_chat[chat_id] = _trim_history(history, max_turns=history_limit)
+    # /clear and /start put a new list in place while the turn runs.
+    if history_by_chat.get(chat_id) is history:
+        history.append(user_history_item(user_text))
+        history.append(model_history_item(answer))
+        history_limit = history_limit_by_chat.get(chat_id, MAX_HISTORY_TURNS)
+        history_by_chat[chat_id] = _trim_history(history, max_turns=history_limit)
     if answer.status == "answered":
         await asyncio.to_thread(memory.record_turn, _user_key(update), answer)
     try:
@@ -723,12 +732,12 @@ def main():
     app.add_handler(CommandHandler("status", status_cmd))
     app.add_handler(CommandHandler("settings", settings_cmd))
     app.add_handler(CommandHandler("quota", quota_cmd))
-    app.add_handler(CommandHandler("follow", follow_cmd))
+    app.add_handler(CommandHandler("follow", follow_cmd, block=False))
     app.add_handler(CommandHandler("unfollow", unfollow_cmd))
     app.add_handler(CommandHandler("follows", follows_cmd))
     app.add_handler(CommandHandler("clear", clear))
     app.add_handler(CommandHandler("help", help_cmd))
-    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message, block=False))
 
     logger.info("启动中")
     app.run_polling()

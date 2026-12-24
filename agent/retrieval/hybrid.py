@@ -11,7 +11,7 @@ from collections.abc import Collection
 from datetime import datetime
 from typing import Any
 
-from .literal import exact_pattern, literal_match
+from .literal import exact_pattern, literal_match, name_spellings
 from .stories import ARTICLE_COLUMNS, ARTICLE_JOINS, article_from_row
 
 
@@ -106,8 +106,9 @@ def fetch_hybrid_rows(
         lexical_order = "matched_terms DESC, "
     else:
         terms_cte = ""
-        tsq = """(websearch_to_tsquery('english', %(query)s)
-                    || websearch_to_tsquery('simple', %(query)s))"""
+        tsq = """(SELECT string_agg('(' || (websearch_to_tsquery('english', s) || websearch_to_tsquery('simple', s))::text || ')', ' | ')::tsquery
+                    FROM unnest(%(spellings)s::text[]) AS s
+                    WHERE numnode(websearch_to_tsquery('english', s) || websearch_to_tsquery('simple', s)) > 0)"""
         matched_terms = ""
         lexical_order = ""
 
@@ -247,6 +248,7 @@ def fetch_hybrid_rows(
         sql,
         {
             "query": query_clean,
+            "spellings": name_spellings(query_clean),
             "words": query_clean.split(),
             "start_at": start_at,
             "end_at": end_at,

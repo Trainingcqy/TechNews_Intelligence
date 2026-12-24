@@ -73,6 +73,12 @@ def test_without_conditions_the_filter_parameters_are_null() -> None:
     assert (params["seen_after"], params["exclude_url_keys"]) == (None, None)
 
 
+@pytest.mark.parametrize("query", ["GPT 6.3 发布", "GPT-6.3 发布"])
+def test_a_name_with_a_number_is_searched_as_written_and_in_both_spellings(query: str) -> None:
+    _, params = _captured(query)
+    assert set(params["spellings"]) == {query, '"GPT 6.3" 发布', "GPT-6.3 发布"}
+
+
 def test_ascii_query_uses_the_pattern_and_other_queries_a_substring() -> None:
     sql, params = _captured("OpenAI")
     assert params["exact_pattern"] == literal.exact_pattern("OpenAI")

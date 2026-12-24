@@ -136,6 +136,8 @@ Both frontends are Vue 3 + Vite projects on Node 24, matching the Trace image an
 | `web/chat/` | `5174` | `/api/*` is forwarded without the prefix to the Web API at `http://127.0.0.1:8000` |
 | `web/trace/` | `5173` | `/trace-api/*` is forwarded to the Trace Console backend at `http://127.0.0.1:8010` |
 
+The dev servers listen on the local address only; to open them from another device, use `npm run dev -- --host`.
+
 In production, the `trace` container serves both the Trace Console build and the `/trace-api/*` endpoints; for publishing the web chat frontend, see [Automated deployment](#automated-deployment).
 
 ### Tests and CI

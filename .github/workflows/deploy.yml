@@ -25,6 +25,7 @@ jobs:
           username: ${{ secrets.SSH_USER }}
           key: ${{ secrets.SSH_KEY }}
           port: 63210
+          command_timeout: 20m
           script: |
             set -euo pipefail
 

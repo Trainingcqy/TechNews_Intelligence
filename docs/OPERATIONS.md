@@ -189,6 +189,8 @@ When the database connection pool is full, requests fail instead of queuing. Eac
 
 After a push to `main`, `deploy.yml` connects to the server over SSH, pulls the code, updates the schema, and builds and restarts the services; when the PostgreSQL image changes, it also rebuilds the indexes, and when a deployment fails before the rebuild, the next deployment does it. A push during a deployment queues a new deployment instead of interrupting the running one.
 
+On a restart, `api` and `bot` get up to 120 seconds to finish the turns in progress. The steps on the server may take 20 minutes in total.
+
 While `ingest` needs to stay stopped, do not push to `main` or restart the server. The `up -d` of a deployment restarts a manually stopped `ingest`, and `restart: always` starts it when the server reboots.
 
 Cloudflare Pages builds the web chat frontend `web/chat/` from `main` and publishes it at `agent.trainingcqy.com`. The API address that the build requests is hardcoded in `web/chat/src/api.js`; change it to your own address when you deploy it yourself. Build settings of the Pages project: root directory `web/chat`, build command `npm run build`, output directory `dist`. The Node version comes from `web/chat/.node-version`.

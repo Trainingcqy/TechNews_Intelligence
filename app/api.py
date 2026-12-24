@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import logging
 import os
 import uuid
@@ -39,6 +40,8 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    # A turn holds a worker thread until its model call returns; the default of cpu count + 4 threads is soon used up.
+    asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(32))
     init_db_pool()
     logger.info("数据库连接池已初始化")
     try:

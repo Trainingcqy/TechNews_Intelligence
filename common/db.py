@@ -21,7 +21,7 @@ _slots: threading.BoundedSemaphore | None = None
 def init_db_pool(maxconn: int = 30):
     """Create the connection pool from the environment.
 
-    A step runs up to five tool calls at once, and check_follows one search per follow, up to 20, each holding a
+    A step runs up to five tool calls at once, and check_follows up to eight searches, each holding a
     connection; when the pool is full, get_conn waits up to CONN_WAIT_SEC seconds and then raises. Connections
     above minconn close when returned, so maxconn only caps concurrency.
     """

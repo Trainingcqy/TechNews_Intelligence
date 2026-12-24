@@ -47,7 +47,7 @@ def run_check_follows(prepared: PreparedCall, *, registry, state) -> FollowsResu
         return FollowsResult([], {})
     told = _load_told_dates(state.history_reader)
     # All follows at once: the searches wait on Jina and the database, not on this process.
-    with ThreadPoolExecutor(len(follows)) as pool:
+    with ThreadPoolExecutor(min(len(follows), 8)) as pool:
         # Each search runs in a copy of this context, so its spans land under the check_follows span.
         futures = [pool.submit(contextvars.copy_context().run, _check, follow, told) for follow in follows]
         return FollowsResult([future.result() for future in futures], told)

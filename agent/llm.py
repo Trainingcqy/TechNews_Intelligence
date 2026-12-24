@@ -66,6 +66,9 @@ def _invoke(handle: ModelHandle, messages: list, invoke: Callable[[], Any]) -> A
     # Raised outside the span so trace_span does not overwrite the error code recorded above.
     if failure is not None:
         raise ModelCallError(_error_code(failure), str(failure)) from failure
+    finish_reason = str((getattr(result, "response_metadata", None) or {}).get("finish_reason") or "stop").lower()
+    if finish_reason not in ("stop", "tool_calls") and not getattr(result, "tool_calls", None):
+        raise ModelCallError(f"model_{finish_reason}", "the output was cut off")
     return result
 
 

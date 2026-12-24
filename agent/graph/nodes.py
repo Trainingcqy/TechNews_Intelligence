@@ -10,6 +10,7 @@ from langgraph.types import Send
 
 from agent import progress, prompts
 from agent.citations import (
+    ERROR_TEXT,
     NO_FOLLOWS_TEXT,
     NOT_FOUND_TEXT,
     clean_direct_reply,
@@ -283,9 +284,26 @@ def _route_after_tools(runtime: TurnRuntime, state, citable_count: int) -> dict:
         runtime.route["reply"] = follows_reply
     if decision == "synthesize":
         return {}
+    if not follows_reply and _retrieval_failed(state):
+        # Nothing was looked up, so the reply does not say what the news database holds.
+        runtime.route["decision"] = "failed"
+        return {"answer": Answer(status="error", text=ERROR_TEXT[reply_language(state["question"])],
+                                 error_code="retrieval_failed")}
     text = _render_not_found(follows_reply, follow_checks, reply_language(state["question"]),
                              prompts.follow_entrance(runtime.channel))
     return {"answer": Answer(status="not_found", text=text)}
+
+
+def _retrieval_failed(state) -> bool:
+    """Whether every call of the turn was rejected or failed."""
+    payloads = [payload for payload in state.get("payloads", {}).values() if payload.name != "read_history"]
+    return not state.get("payloads") or (bool(payloads) and all(_is_failed(payload) for payload in payloads))
+
+
+def _is_failed(payload: ToolPayload) -> bool:
+    """Whether a call ended without a result: it raised, or every search of a follow check failed."""
+    checks = payload.data.checks if payload.ok and payload.name == "check_follows" else []
+    return not payload.ok or (bool(checks) and all(check.error is not None for check in checks))
 
 
 def _render_not_found(follows_reply: str | None, follow_checks: list[FollowCheck], language: str,

@@ -658,7 +658,7 @@ def test_follow_check_with_a_failed_search_and_no_new_reports_is_not_found(turn,
     assert r.trace.output["route"] == {"decision": "not_found", "tools_called": True, "citable": 0}
 
 
-def test_a_failed_follow_check_is_not_found(turn, monkeypatch):
+def test_a_failed_follow_check_is_an_error(turn, monkeypatch):
     def broken(user_key, limit):
         raise RuntimeError("database unavailable")
 
@@ -666,8 +666,8 @@ def test_a_failed_follow_check_is_not_found(turn, monkeypatch):
 
     r = turn([CHECK, DONE], user_key="tg:1")
 
-    assert (r.answer.status, r.answer.text) == ("not_found", NOT_FOUND_TEXT["zh"])
-    assert r.trace.output["route"] == {"decision": "not_found", "tools_called": True, "citable": 0}
+    assert (r.answer.status, r.answer.text, r.answer.error_code) == ("error", ERROR_TEXT["zh"], "retrieval_failed")
+    assert r.trace.output["route"] == {"decision": "failed", "tools_called": True, "citable": 0}
 
 
 def test_follow_check_without_new_reports_says_so_over_history_evidence(turn, monkeypatch):

@@ -61,6 +61,9 @@ def parse_reader_response(status: int, text: str, *, url: str, expected_title: s
     body = extract_article(content, title or expected_title)
     error_kind = _error_kind(data, lowered_warning, body, url=url, title=title, expected_title=expected_title)
     if error_kind is not None:
+        if retry_headers or "cached snapshot" in lowered_warning:
+            # Reader keeps a page for an hour, a failed one included.
+            retry_headers["X-No-Cache"] = "true"
         return ReaderResult(False, error_kind, title, published_at, content, warning, retry_headers)
     return ReaderResult(True, None, title, published_at, body, warning, retry_headers, is_paywalled(content))
 

@@ -289,6 +289,6 @@ Publishers and channels are defined in `ingest/sources.toml`, the single source 
   - `max_path_segments`: entries whose URL path has more segments than this are not stored.
   - `url_pattern`: required for sitemap channels; only entries whose path contains this substring are taken.
   - `lastmod_optional`: sitemap entries without `lastmod` are kept.
-  - `feed_timezone`: times in the feed are read as local time in this zone, ignoring the offset in the value.
+  - `feed_timezone`: times in the feed are read as local time in this zone, ignoring the offset in the value; when that gives a time later than now, the offset in the value is used instead.
   - `body_from_feed`: a body of at least 1,500 characters carried by the feed is stored as the full text, without Reader.
   - `excerpt_only`: a paywalled source; only the feed summary is stored, and Reader is not called.

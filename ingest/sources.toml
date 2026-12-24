@@ -261,7 +261,7 @@ fetch_kind = "feed"
 endpoint = "https://openai.com/news/rss.xml"
 publisher = "OpenAI"
 lang = "en"
-# The feed writes Pacific clock times labelled GMT.
+# The feed labels every time GMT: some are Pacific clock times, the others are GMT.
 config = { exclude_url = '/business/learn/', feed_timezone = "America/Los_Angeles" }
 
 [[channel]]

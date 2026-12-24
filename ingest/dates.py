@@ -37,7 +37,7 @@ def _parse_raw(value: str) -> datetime | None:
 def parse_datetime(value: str | None, *, now: datetime | None = None, zone: tzinfo | None = None) -> datetime | None:
     """Return an aware UTC datetime, or None if unparseable or a placeholder. Naive input is taken as UTC; future values
     are clamped to now. zone is for a source whose clock times are in another zone than the one it states: the clock
-    time is read in zone, whatever offset the value carries."""
+    time is read in zone, whatever offset the value carries, unless that gives a future time."""
     text = (value or "").strip()
     if not text:
         return None
@@ -51,4 +51,6 @@ def parse_datetime(value: str | None, *, now: datetime | None = None, zone: tzin
         return None
     result = as_written if zone is None else parsed.replace(tzinfo=zone).astimezone(UTC)
     current = now or datetime.now(UTC)
+    if result > current:
+        result = as_written
     return min(result, current)

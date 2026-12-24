@@ -10,7 +10,7 @@ import time
 
 API_BASE_URL = os.getenv("API_BASE_URL", "https://agentapi.trainingcqy.com")
 APPROVE_LINK_SECRET = os.getenv("APPROVE_LINK_SECRET", os.getenv("SECRET_KEY", ""))
-APPROVE_LINK_TTL_SEC = max(60, int(os.getenv("APPROVE_LINK_TTL_SEC", "86400")))
+APPROVE_LINK_TTL_SEC = max(60, int(os.getenv("APPROVE_LINK_TTL_SEC", "2592000")))
 
 
 def build_approve_signature(record_id: int, tier: int, exp: int) -> str:

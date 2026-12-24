@@ -11,7 +11,8 @@ from eval.cases import Ask, Case, Check, Follow, Precondition
 
 def turn(**fields):
     base = {"case": "c", "rep": 0, "turn": 0, "conv": "main", "question": "q", "clock": "2026-12-01T12:00:00+08:00",
-            "status": "answered", "text": "", "sources": [], "calls": [], "route": None, "degraded": False}
+            "status": "answered", "text": "", "sources": [], "calls": [], "route": None, "brief": None,
+            "degraded": False}
     return {**base, **fields}
 
 
@@ -264,6 +265,16 @@ def test_no_url():
 ])
 def test_no_evidence_id(text, clean):
     assert (global_check("no_evidence_id").run(turn(text=text), []) is None) is clean
+
+
+@pytest.mark.parametrize("fields,text,clean", [
+    ({"question": "E3 还办吗"}, "E3 停办 [1]", True),
+    ({"brief": "The user asks about the trade show E3."}, "E3 停办 [1]", True),
+    ({"question": "E3 还办吗"}, "E3 停办 [E3]", False),
+    ({"question": "E3 还办吗"}, "E3 停办，见 E7", False),
+])
+def test_no_evidence_id_allows_a_name_from_the_question(fields, text, clean):
+    assert (global_check("no_evidence_id").run(turn(text=text, **fields), []) is None) is clean
 
 
 def test_answers_in_chinese():

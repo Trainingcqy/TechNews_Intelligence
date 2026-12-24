@@ -65,6 +65,7 @@ _MONTHS = ("January", "February", "March", "April", "May", "June", "July", "Augu
 NUMERIC_CITATION_RE = re.compile(r"\[(\d{1,3})\]")
 _EID_LIST_RE = re.compile(r"\[(E\d{1,3}(?:\s*[,，、]\s*E\d{1,3})+)\]")
 EID_RE = re.compile(r"\[E(\d{1,3})\]|(?<![A-Za-z0-9_\[])E(\d{1,3})(?![A-Za-z0-9_\]-])")
+_WIDE_BRACKET_RE = re.compile(r"［(E\d{1,3}(?:\s*[,，、]\s*E\d{1,3})*)］")
 EID_MARKER_RE = re.compile(r"\[E\d{1,3}(?:\s*[,，、]\s*E\d{1,3})*\]")
 # Deletions leave a placeholder so that the cleanup at the end of resolve_citations touches only the spots
 # where something was removed, never brackets or spacing the model wrote itself.
@@ -137,8 +138,23 @@ def _loose_status(value: str) -> str | None:
     return None
 
 
-def resolve_citations(body: str, registry: EvidenceRegistry) -> tuple[str, tuple[Source, ...], CitationCheck]:
-    text, removed_numeric = NUMERIC_CITATION_RE.subn(_DELETED, body)
+def words_like_ids(*texts: str) -> frozenset[str]:
+    """The words of the texts that have the shape of an evidence id, such as the trade show E3."""
+    return frozenset(match.group(0) for text in texts for match in EID_RE.finditer(text))
+
+
+def _given_words(question: str, registry: EvidenceRegistry) -> frozenset[str]:
+    texts = [question.upper()]
+    for evidence in registry.items():
+        texts += [evidence.article.title, evidence.article.summary, evidence.fulltext or ""]
+    texts += [*registry.follows_without_news, *(name for names in registry.follows_by_eid.values() for name in names)]
+    return words_like_ids(*texts)
+
+
+def resolve_citations(body: str, registry: EvidenceRegistry,
+                      words: frozenset[str] = frozenset()) -> tuple[str, tuple[Source, ...], CitationCheck]:
+    """words are the bare ids that are names in what the writer was given; they stay as they are."""
+    text, removed_numeric = NUMERIC_CITATION_RE.subn(_DELETED, _WIDE_BRACKET_RE.sub(r"[\1]", body))
     text = _EID_LIST_RE.sub(lambda m: "".join(f"[{eid.strip()}]" for eid in re.split(r"[,，、]", m.group(1))), text)
     text, removed_urls = URL_RE.subn(_DELETED, text)
 
@@ -149,6 +165,8 @@ def resolve_citations(body: str, registry: EvidenceRegistry) -> tuple[str, tuple
     def renumber(match: re.Match[str]) -> str:
         bracketed = match.group(1) is not None
         eid = f"E{match.group(1) if bracketed else match.group(2)}"
+        if not bracketed and eid in words:
+            return match.group(0)
         if eid in citable_ids:
             number_by_eid.setdefault(eid, len(number_by_eid) + 1)
             return f"[{number_by_eid[eid]}]"
@@ -174,7 +192,7 @@ def finalize_answer(raw: str, registry: EvidenceRegistry, question: str) -> tupl
     if not raw.strip():
         return Answer(status="error", text=ERROR_TEXT[language], error_code="empty_synthesis"), CitationCheck()
     status, body = split_status(raw)
-    text, sources, check = resolve_citations(strip_emoji(body), registry)
+    text, sources, check = resolve_citations(strip_emoji(body), registry, _given_words(question, registry))
     check = replace(check, status_line=status)
     text = text.strip()
     if status == "insufficient":

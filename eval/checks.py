@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from typing import Any
 
-from agent.citations import EID_MARKER_RE, EID_RE, has_cjk
+from agent.citations import EID_MARKER_RE, EID_RE, has_cjk, words_like_ids
 from agent.config import DEFAULT_ZONE
 from common.urls import url_key
 from eval.cases import Ask, Case, Check, Precondition
@@ -316,7 +316,9 @@ def _no_url(turn: TurnRecord, earlier: Sequence[TurnRecord]) -> str | None:
 
 def _no_evidence_id(turn: TurnRecord, earlier: Sequence[TurnRecord]) -> str | None:
     # EID_RE alone misses the members of a bracketed list such as [E1, E2].
-    found = EID_MARKER_RE.search(turn["text"]) or EID_RE.search(turn["text"])
+    words = words_like_ids(turn["question"], turn["brief"] or "")
+    found = EID_MARKER_RE.search(turn["text"]) or next(
+        (match for match in EID_RE.finditer(turn["text"]) if match.group(0) not in words), None)
     return f"the text has an evidence id: {found.group(0)}" if found else None
 
 

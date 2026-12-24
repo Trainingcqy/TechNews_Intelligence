@@ -111,6 +111,12 @@ def test_resolve_expands_lists_and_merges_duplicates() -> None:
     assert len(sources) == 2
 
 
+def test_resolve_reads_full_width_brackets() -> None:
+    text, _, check = resolve_citations("甲［E1］，乙［E3、E1］。", _registry())
+    assert text == "甲[1]，乙[2][1]。"
+    assert check.cited == (("E1", 1), ("E3", 2))
+
+
 def test_resolve_drops_raw_urls_up_to_non_ascii() -> None:
     text, _, _ = resolve_citations("见（https://a.com/1）的说法 [E1]，原文 https://a.com/x，有更多。", _registry())
     assert text == "见的说法 [1]，原文，有更多。"
@@ -253,6 +259,29 @@ def test_finalize_removes_status_line_after_heading_and_converts_bare_ids() -> N
     answer, check = finalize_answer("## 结论\nSTATUS: answered\n\n甲 [E3]，注：E1、E3 仅有摘要。", _registry(), "问题")
     assert (answer.status, answer.text) == ("answered", "## 结论\n\n甲 [1]，注：[2]、[1] 仅有摘要。")
     assert check.status_line == "answered"
+
+
+@pytest.mark.parametrize("given_in", ["question", "title", "summary", "fulltext", "follow with news", "follow without news"])
+def test_finalize_keeps_a_name_that_looks_like_an_id(given_in: str) -> None:
+    """E3 is also an evidence id here, so the trade show would become a link to an unrelated report."""
+    registry = _registry()
+    article = registry.get("E1").article
+    if given_in == "title":
+        registry.get("E1").article = replace(article, title="E3 展会取消")
+    elif given_in == "summary":
+        registry.get("E1").article = replace(article, summary="主办方宣布 E3 停办。")
+    elif given_in == "fulltext":
+        registry.set_fulltext("E1", "The E3 trade show is over.", 26, False)
+    elif given_in == "follow with news":
+        registry.follows_by_eid["E1"] = ["E3 展会 (last 30 days)"]
+    elif given_in == "follow without news":
+        registry.follows_without_news.append("E3 展会 (last 30 days)")
+    question = "e3 还办吗" if given_in == "question" else "展会还办吗"
+
+    answer, _ = finalize_answer("STATUS: answered\nE3 停办 [E1]，另见 [E3]。", registry, question)
+
+    assert answer.text == "E3 停办 [1]，另见 [2]。"
+    assert [source.url for source in answer.sources] == ["https://a.com/1", "https://b.com/3"]
 
 
 def test_finalize_without_valid_citation_is_blocked_in_question_language() -> None:

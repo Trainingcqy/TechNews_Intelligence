@@ -89,7 +89,7 @@ class WindowCounts:
     unlabeled: int = 0  # ready with empty topics or kind
     too_long: int = 0  # ready with a summary over SUMMARY_TOO_LONG_CHARS characters
     analyze_failed: int = 0  # failed, with analyze as the stage of the latest failure
-    fetched: int = 0  # left discovered after Reader was asked for the page
+    fetched: int = 0  # Reader was asked for the page, also when it is still being retried
     degraded: int = 0  # of those, with body_level other than full
 
 
@@ -621,8 +621,8 @@ def monitor_counts(cur, windows: int) -> tuple[int, dict[int, WindowCounts]]:
                count(*) FILTER (WHERE a.status = 'ready' AND (cardinality(a.topics) = 0 OR a.kind IS NULL)),
                count(*) FILTER (WHERE a.status = 'ready' AND char_length(a.summary) > %s),
                count(*) FILTER (WHERE a.status = 'failed' AND f.stage = 'analyze'),
-               count(*) FILTER (WHERE a.status <> 'discovered' AND reader.was_asked),
-               count(*) FILTER (WHERE a.status <> 'discovered' AND reader.was_asked AND a.body_level <> 'full')
+               count(*) FILTER (WHERE reader.was_asked),
+               count(*) FILTER (WHERE reader.was_asked AND a.body_level <> 'full')
         FROM news.article a
         CROSS JOIN scope
         LEFT JOIN LATERAL (

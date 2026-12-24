@@ -27,7 +27,10 @@ def parse_sitemap(
     """
     cutoff = now - timedelta(days=lookback_days)
     candidates = []
-    for node in ET.fromstring(content).iter(f"{_NS}url"):
+    root = ET.fromstring(content)
+    if root.tag != f"{_NS}urlset":
+        raise ValueError(f"not a sitemap urlset: {root.tag}")
+    for node in root.iter(f"{_NS}url"):
         loc = (node.findtext(f"{_NS}loc") or "").strip()
         path = urlsplit(loc).path
         if url_pattern not in path:

@@ -67,14 +67,15 @@ def _resolve_urls(cur, urls: list[str], state) -> list[_ResolvedTarget]:
     key_by_url = {url: url_key(url) for url in urls}
     allowed_key_by_url = {url: key for url, key in key_by_url.items()
                           if state.allow_any_library_url or key in state.user_url_keys}
-    article_by_key = {url_key(article.url): article
-                      for article in fetch_articles_by_url_keys(cur, list(allowed_key_by_url.values()))}
+    # A shared link carries the site's own parameters, such as NYT's smid, which the stored url does not.
+    keys = [*allowed_key_by_url.values(), *(key.partition("?")[0] for key in allowed_key_by_url.values())]
+    article_by_key = {url_key(article.url): article for article in fetch_articles_by_url_keys(cur, keys)}
     resolved = []
     for url, key in key_by_url.items():
         if url not in allowed_key_by_url:
             resolved.append((url, None, "the link was not provided by the user"))
-        elif key in article_by_key:
-            resolved.append((url, article_by_key[key], None))
+        elif article := article_by_key.get(key) or article_by_key.get(key.partition("?")[0]):
+            resolved.append((url, article, None))
         else:
             resolved.append((url, None, "the link is not in the news database"))
     return resolved

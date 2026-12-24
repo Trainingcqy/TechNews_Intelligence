@@ -225,7 +225,7 @@ The gather model uses tools to search and read reports, check memory, or reply d
 
 - `search_news` requires `query`, in English and at most 200 characters; `sort` is `relevance` or `importance`, `relevance` by default. `browse_news` has no `query`; its `sort` is `importance` or `time`, `importance` by default. Sorting is described in [Retrieval](#retrieval).
 - Both take the time window as `days`, 1 to 365 and 14 by default, or as a past period through `start_date` and `end_date`. `topic`, `kind`, and `publisher_kind` narrow the scope, and `limit` is 1 to 20.
-- In `read_articles`, `ids` takes evidence IDs from search results or earlier answers, and `urls` takes only links that appeared in user messages, at most 5 each. Each article is read up to `max_chars` characters, 40,000 by default and at least 800; a report without a stored body returns its summary.
+- In `read_articles`, `ids` takes evidence IDs from search results or earlier answers, and `urls` takes only links that appeared in user messages, at most 5 each; a link whose query parameters are not in the database is looked up again without them. Each article is read up to `max_chars` characters, 40,000 by default and at least 800; a report without a stored body returns its summary.
 - `read_history` and `check_follows` are described in [Context and memory](#context-and-memory).
 
 The gather prompt maps question types to tools:
@@ -252,7 +252,7 @@ When the quota covers only some targets, the targets cut off are returned as fai
 `EvidenceRegistry` in `agent/evidence.py` registers the material that appears in a turn and decides what can be cited. There is one instance per `run_turn`, and the identifier that stays stable across turns is the URL.
 
 - **IDs**: `E1`, `E2`, and so on are assigned in order of first registration. Identity is decided by `url_key`, and registering the same material again reuses its ID.
-- **Levels only go up**: `listed` is only listed, `summary` has a summary, and `fulltext` has the body. Only `summary` and `fulltext` evidence can be cited.
+- **Levels only go up**: `listed` is only listed, `summary` has a summary, and `fulltext` has the body. Only `summary` and `fulltext` evidence can be cited. Reading the same report again never replaces the body with a shorter part.
 - **Earlier evidence**: Evidence registered from the thread context is marked as earlier evidence; once a tool in the turn registers or reads it again, it becomes evidence of the turn.
 - **Writes happen only in serial nodes**: Only `prepare` and `collect` register and upgrade evidence, and parallel branches only read.
 - **Annotations**: After `read_history` or `check_follows` commits, the registry records the reports that earlier answers cited and the date of the latest citation. `check_follows` also records which follow found each representative article and which follows have no new reports. This information appears as annotation lines in later search results and in the evidence block.

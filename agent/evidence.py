@@ -57,9 +57,11 @@ class EvidenceRegistry:
 
     def set_fulltext(self, eid: str, text: str, total_chars: int, truncated: bool) -> None:
         evidence = self._items[eid]
-        evidence.fulltext = text
-        evidence.fulltext_total_chars = total_chars
-        evidence.truncated = truncated
+        # A second read with a smaller max_chars must not cut the text already there.
+        if len(text) >= len(evidence.fulltext or ""):
+            evidence.fulltext = text
+            evidence.fulltext_total_chars = total_chars
+            evidence.truncated = truncated
         evidence.level = "fulltext"
         evidence.history = False
 

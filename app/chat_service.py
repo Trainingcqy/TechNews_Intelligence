@@ -163,7 +163,8 @@ def prepare_chat_turn(body: ChatRequest, token_info: dict, request_id: str, *, i
     token_id = int(token_info["id"])
     replace_ids = load_last_turn_or_error(thread_id, token_id=token_id) if body.replace_last else None
     history = _load_turn_history(thread_id, token_id, replace_ids)
-    reservation = quota_service.reserve_quota_or_notify_403(token_info)
+    is_turn_running = any(owner == token_id for owner, _ in list(_running_turn_by_request_id.values()))
+    reservation = quota_service.reserve_quota_or_notify_403(token_info, is_turn_running=is_turn_running)
     logger.info(
         "[%s] %s: request_id=%s message=%s...",
         token_info["email"],
@@ -288,9 +289,7 @@ def _run_turn_and_settle_quota(turn: ChatTurn, on_event: Callable[[Progress], No
             exc,
         )
         return None
-    if answer.status == "answered":
-        quota_service.mark_quota_exhausted_and_notify(turn.token_info, turn.reservation)
-    else:
+    if answer.status != "answered":
         quota_service.refund_reserved_quota(turn.token_info)
     return answer
 
@@ -312,6 +311,9 @@ def _run_streamed_turn(turn: ChatTurn, loop: asyncio.AbstractEventLoop, item_que
     finally:
         _running_turn_by_request_id.pop(turn.request_id, None)
         queue_item(answer)
+    # After the answer is on its way: the mails take seconds.
+    if answer is not None and answer.status == "answered":
+        quota_service.mark_quota_exhausted_and_notify(turn.token_info, turn.reservation)
 
 
 async def _relay_turn_events(turn: ChatTurn, item_queue: asyncio.Queue) -> AsyncIterator[str]:

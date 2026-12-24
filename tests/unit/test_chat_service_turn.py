@@ -35,6 +35,7 @@ MESSAGES = [{"id": i, "thread_id": "thread-9", "role": "user" if i % 2 else "mod
 STATUSES = ["answered", "insufficient", "direct", "not_found", "blocked", "error", "stopped"]
 # uvicorn reports ASGI 2.3 for HTTP, so Starlette listens for the disconnect while it streams.
 HTTP_SCOPE = {"type": "http", "asgi": {"version": "3.0", "spec_version": "2.3"}}
+RESERVE_OR_NOTIFY = chat_service.quota_service.reserve_quota_or_notify_403  # env replaces it
 
 
 def _parse(chunk: str) -> tuple[str, dict]:
@@ -89,7 +90,7 @@ def env(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(chat_service, "create_thread", lambda **_k: {"thread_id": "thread-new"})
     monkeypatch.setattr(chat_service.memory, "record_turn", _record_turn)
     monkeypatch.setattr(
-        quota, "reserve_quota_or_notify_403", lambda _t: {"remaining": 4, "quota": 10, "tier": 0, "unlimited": False}
+        quota, "reserve_quota_or_notify_403", lambda _t, **_k: {"remaining": 4, "quota": 10, "tier": 0, "unlimited": False}
     )
     monkeypatch.setattr(quota, "refund_reserved_quota", _refund)
     monkeypatch.setattr(quota, "mark_quota_exhausted_and_notify", _notify)
@@ -118,6 +119,24 @@ def test_a_refund_waiting_for_a_worker_still_runs_when_the_request_is_cancelled(
 
     asyncio.run(cancel_while_queued())
     assert refunded.is_set()
+
+
+@pytest.mark.parametrize(("running_token_id", "status", "notices"), [(7, 429, 0), (8, 403, 1)])
+def test_no_quota_mail_while_a_running_turn_of_the_token_may_give_its_unit_back(
+    env, monkeypatch: pytest.MonkeyPatch, running_token_id: int, status: int, notices: int
+) -> None:  # noqa: ANN001
+    def _exhausted(_token):  # noqa: ANN001
+        raise HTTPException(status_code=403, detail="quota_exhausted")
+
+    quota = chat_service.quota_service
+    monkeypatch.setattr(quota, "reserve_quota_or_403", _exhausted)
+    monkeypatch.setattr(quota, "reserve_quota_or_notify_403", RESERVE_OR_NOTIFY)
+    monkeypatch.setitem(chat_service._running_turn_by_request_id, "req-0", (running_token_id, threading.Event()))
+
+    with pytest.raises(HTTPException) as refused:
+        chat_service.prepare_chat_turn(ChatRequest(message="问题"), TOKEN, "req-1")
+
+    assert (refused.value.status_code, env.notices) == (status, notices)
 
 
 @pytest.mark.parametrize("status", STATUSES)

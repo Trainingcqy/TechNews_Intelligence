@@ -318,7 +318,7 @@ The web app, the Telegram bot, and the CLI call the agent through `agent.run_tur
 - A question has at most 4,000 characters. A request body has at most 64 KB, and a larger one gets 413, at `/mcp` as well.
 - `/threads` lists conversations, and `/history/{thread_id}` reads or deletes a conversation, keeping its traces on deletion; `/follows` manages follows. When the web app edits the last question, the request carries `replace_last` and replaces the last turn of the conversation.
 
-The web app reserves one unit of quota before a turn starts. Only `answered` is charged, and the other statuses refund it. For streaming requests, the worker thread running the turn settles the quota, also when the page disconnects, and a page that disconnects before receiving `final` is treated as a stop. Turns with status `error` or `stopped` are not written to the conversation history. Follows are added and removed only through the web `/follows` endpoint, the follow list in the web sidebar, and the Telegram commands.
+The web app reserves one unit of quota before a turn starts. Only `answered` is charged, and the other statuses refund it. When no quota is left while a streaming request of the token is still running, a new question gets 429 and no used-up quota email is sent, because the running turn may give its unit back. For streaming requests, the worker thread running the turn settles the quota, also when the page disconnects, and a page that disconnects before receiving `final` is treated as a stop. Turns with status `error` or `stopped` are not written to the conversation history. Follows are added and removed only through the web `/follows` endpoint, the follow list in the web sidebar, and the Telegram commands.
 
 ### MCP server
 

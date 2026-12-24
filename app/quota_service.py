@@ -65,11 +65,14 @@ def reserve_quota_or_403(token_info: dict) -> dict:
         put_conn(conn)
 
 
-def reserve_quota_or_notify_403(token_info: dict) -> dict:
+def reserve_quota_or_notify_403(token_info: dict, *, is_turn_running: bool = False) -> dict:
     try:
         return reserve_quota_or_403(token_info)
     except HTTPException as exc:
         if exc.status_code == 403 and exc.detail == QUOTA_EXHAUSTED_DETAIL:
+            if is_turn_running:
+                # The unit of the running turn may still be given back.
+                raise HTTPException(status_code=429, detail="previous_turn_running") from exc
             mark_quota_exhausted_and_notify(token_info, {"remaining": 0})
         raise
 
@@ -82,7 +85,7 @@ def refund_reserved_quota(token_info: dict) -> None:
         cur.execute(
             """
             UPDATE access_tokens
-            SET used = GREATEST(used - 1, 0)
+            SET used = GREATEST(used - 1, 0), status = 'active', notified = FALSE
             WHERE id = %s
             RETURNING used, quota
             """,

@@ -656,9 +656,10 @@ def failing_channels(cur, min_streak: int) -> list[str]:
 
 
 def lagging_channels(cur, *, days: int, min_articles: int, grace_minutes: int) -> list[tuple[str, float, int]]:
-    """Channels whose articles of the last days were first seen, at the median, more than the poll interval plus
+    """Feed channels whose articles of the last days were first seen, at the median, more than the poll interval plus
     grace_minutes after their published time, as when a source states its clock times in the wrong zone. Returns
-    the key, the median lag in minutes and the article count.
+    the key, the median lag in minutes and the article count. A sitemap states no published time, and it lists an old
+    page again when the page changes.
 
     Each article counts for the channel that saw it first. Left out are the channel's first stored poll, which holds
     its backlog, and times of exactly midnight in the feed's zone, which carry only a date.
@@ -683,7 +684,8 @@ def lagging_channels(cur, *, days: int, min_articles: int, grace_minutes: int) -
             JOIN first_sight f ON f.article_id = r.article_id
             JOIN news.channel ch ON ch.channel_id = f.channel_id
             JOIN started s ON s.channel_id = ch.channel_id
-            WHERE r.first_seen_at > s.started_at + make_interval(mins => ch.poll_minutes / 2)
+            WHERE ch.fetch_kind = 'feed'
+              AND r.first_seen_at > s.started_at + make_interval(mins => ch.poll_minutes / 2)
               AND (r.published_at AT TIME ZONE COALESCE(ch.config ->> 'feed_timezone', 'UTC'))::time <> time '00:00'
         )
         SELECT key, percentile_cont(0.5) WITHIN GROUP (ORDER BY minutes), count(*)

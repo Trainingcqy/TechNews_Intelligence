@@ -60,8 +60,10 @@ def evaluate(
     baseline: list[store.WindowCounts],
     failing_channels: list[str],
     lagging_channels: list[tuple[str, float, int]],
+    volume_baseline: list[store.WindowCounts] | None = None,
 ) -> list[str]:
-    """Breached rules as "name：detail". baseline holds one entry per whole day of polling, at most 14."""
+    """Breached rules as "name：detail". baseline holds one entry per whole day of polling, at most 14, and
+    volume_baseline those of its days that the number of new articles is compared with, all of them by default."""
     breaches = []
     if current.unlabeled > 0:
         breaches.append(f"{UNLABELED}：{current.unlabeled} 篇，上限 0")
@@ -71,9 +73,9 @@ def evaluate(
             limit = max(2 * base_rate, floor)
             if rate(current) > limit:
                 breaches.append(f"{name}：{rate(current):.1%}，上限 {limit:.1%}（14 天中位数 {base_rate:.1%}）")
-        base_ready = median(day.ready for day in baseline)
+        base_ready = median(day.ready for day in volume_baseline or baseline)
         if current.ready < base_ready / 2:
-            breaches.append(f"{VOLUME}：{current.ready}，下限为 14 天中位数 {base_ready:g} 的一半")
+            breaches.append(f"{VOLUME}：{current.ready}，下限为 14 天内同类日中位数 {base_ready:g} 的一半")
     if failing_channels:
         breaches.append(f"{FAILING_CHANNELS}：{', '.join(failing_channels)}")
     if lagging_channels:
@@ -87,6 +89,7 @@ def format_metrics_line(
     baseline: list[store.WindowCounts],
     failing_channels: list[str],
     lagging_channels: list[tuple[str, float, int]],
+    volume_baseline: list[store.WindowCounts],
 ) -> str:
     line = (
         f"窗口内文章 {current.articles}，可检索 {current.ready}，topics 或 kind 为空 {current.unlabeled}，"
@@ -98,12 +101,22 @@ def format_metrics_line(
     )
     if baseline:
         line += (
-            f"，中位数：可检索 {median(day.ready for day in baseline):g}，"
+            f"，中位数：可检索 {median(day.ready for day in volume_baseline or baseline):g}，"
             f"摘要超长 {median(too_long_rate(day) for day in baseline):.1%}，"
             f"analyze 失败 {median(analyze_failed_rate(day) for day in baseline):.1%}，"
             f"正文降级 {median(degraded_rate(day) for day in baseline):.1%}"
         )
     return line
+
+
+def same_kind_days(baseline: list[store.WindowCounts], today: date) -> list[store.WindowCounts]:
+    """The days of baseline that are weekend days if today is one, and workdays otherwise. The 24 hours that end on
+    a Beijing Sunday or Monday cover the American weekend, when a third as many articles appear."""
+    def is_weekend(day: date) -> bool:
+        return day.weekday() in (6, 0)
+
+    return [counts for days_back, counts in enumerate(baseline, 1)
+            if is_weekend(today - timedelta(days=days_back)) == is_weekend(today)]
 
 
 def due_day(now: datetime, done_on: date | None) -> date | None:
@@ -124,8 +137,9 @@ def run_monitor(*, transaction: store.Transaction, dry_run: bool = False) -> lis
     empty = store.WindowCounts()
     current = counts_by_day.get(0, empty)
     baseline = [counts_by_day.get(day, empty) for day in range(1, min(polled_days, BASELINE_DAYS) + 1)]
-    breaches = evaluate(current, baseline, failing_channels, lagging_channels)
-    line = format_metrics_line(current, baseline, failing_channels, lagging_channels)
+    volume_baseline = same_kind_days(baseline, datetime.now(_BEIJING).date())
+    breaches = evaluate(current, baseline, failing_channels, lagging_channels, volume_baseline)
+    line = format_metrics_line(current, baseline, failing_channels, lagging_channels, volume_baseline)
     logger.info("monitor: %s", line)
     if breaches:
         logger.warning("monitor 越限：%s", "；".join(breaches))

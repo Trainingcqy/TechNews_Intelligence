@@ -63,7 +63,7 @@ def _print_span_tree(request_id: str) -> None:
         SELECT span_id, parent_span_id, kind, name, status, started_at_ms, finished_at_ms, warnings, error_code
         FROM public.agent_trace_spans
         WHERE request_id = %s
-        ORDER BY started_at_ms, span_id
+        ORDER BY started_at_ms, finished_at_ms, span_id
         """,
         (request_id,),
     )

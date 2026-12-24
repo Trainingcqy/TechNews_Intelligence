@@ -206,7 +206,7 @@ def fetch_trace(request_id: str) -> TraceRows | None:
             f"""
             SELECT {", ".join(span_columns)}
             FROM public.agent_trace_spans WHERE request_id = %s
-            ORDER BY started_at_ms, span_id
+            ORDER BY started_at_ms, finished_at_ms, span_id
             """,
             (request_id,),
         )

@@ -157,7 +157,7 @@ def get_run(request_id: str, _: None = Depends(_verify_trace_token)) -> dict[str
         raise HTTPException(status_code=404, detail="trace_run_not_found")
     spans = fetch_dicts(
         f"SELECT {_SPAN_COLUMNS} FROM public.agent_trace_spans WHERE request_id = %s "
-        "ORDER BY started_at_ms, span_id",
+        "ORDER BY started_at_ms, finished_at_ms, span_id",
         (request_id,),
     )
     return _json_safe({

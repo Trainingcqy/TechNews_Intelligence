@@ -14,6 +14,7 @@ class ChatRequest(BaseModel):
     thread_id: str | None = None
     timezone: str | None = Field(default=None, max_length=64)  # the browser's IANA zone, e.g. Asia/Shanghai
     replace_last: bool = False  # replace the thread's last turn instead of adding one
+    replace_question: str | None = None  # the last question the page shows; refused when the thread ends with another
 
 
 class FollowRequest(BaseModel):

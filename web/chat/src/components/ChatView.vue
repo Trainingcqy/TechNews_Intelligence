@@ -262,6 +262,7 @@ async function httpErrorOutcome(res) {
     showQuotaExhausted();
     return { kind: "handled" };
   }
+  if (res.status === 409) return { kind: "error", text: "这个对话在别处有了新的提问，请刷新页面后再编辑。" };
   const err = await res.json().catch(() => ({}));
   if (err.detail === "previous_turn_running") return { kind: "error", text: "上一个问题还没有结束，请稍后再试。" };
   if (res.status === 429) return { kind: "error", text: "请求过于频繁，请稍后再试。" };
@@ -277,16 +278,16 @@ function applyChatPayload(data) {
   loadThreads();
 }
 
-function chatRequestBody(text, replaceLast) {
+function chatRequestBody(text, replace) {
   const payload = { message: text, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone };
   if (session.threadId) payload.thread_id = session.threadId;
-  if (replaceLast) payload.replace_last = true;
+  if (replace) Object.assign(payload, { replace_last: true, replace_question: replace.turn[0].text });
   return JSON.stringify(payload);
 }
 
 // Resolves to final, stopped, error with the text to show, or handled when a 401 or 403 has been dealt with.
-async function requestAnswer(text, replaceLast, request, typing) {
-  const options = { method: "POST", body: chatRequestBody(text, replaceLast), signal: request.controller.signal };
+async function requestAnswer(text, replace, request, typing) {
+  const options = { method: "POST", body: chatRequestBody(text, replace), signal: request.controller.signal };
   let streamRes = null;
   try {
     streamRes = await apiFetch("/chat-stream", options);
@@ -335,7 +336,7 @@ async function submitQuestion(text, replace = null) {
   started.value = true;
   const question = appendQuestion(text, false);
   const typing = showTyping();
-  const outcome = await requestAnswer(text, replace !== null, request, typing);
+  const outcome = await requestAnswer(text, replace, request, typing);
   // Signing out detaches the request and resets the page.
   if (activeRequest !== request) return;
   activeRequest = null;

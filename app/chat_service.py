@@ -150,11 +150,16 @@ def persist_conversation_turn(
         append_message_for_token(thread_id, token_id, message, metadata=metadata)
 
 
-def _load_turn_history(thread_id: str | None, token_id: int, replace_ids: tuple[int, int] | None) -> list[dict]:
+def _load_turn_history(
+    thread_id: str | None, token_id: int, replace_ids: tuple[int, int] | None, replace_question: str | None
+) -> list[dict]:
     """The history the model sees: none for a new thread, and without the turn being replaced."""
     if replace_ids is not None:
         # The turn being replaced is the last two messages.
-        return load_thread_history_or_404(thread_id, token_id=token_id, limit=HISTORY_LOAD_LIMIT + 2)[:-2]
+        messages = load_thread_history_or_404(thread_id, token_id=token_id, limit=HISTORY_LOAD_LIMIT + 2)
+        if replace_question is not None and messages[-2]["parts"][0]["text"].strip() != replace_question.strip():
+            raise HTTPException(status_code=409, detail="last_turn_not_replaceable")
+        return messages[:-2]
     return load_thread_history_or_404(thread_id, token_id=token_id) if thread_id else []
 
 
@@ -162,7 +167,7 @@ def prepare_chat_turn(body: ChatRequest, token_info: dict, request_id: str, *, i
     thread_id = normalize_request_thread_id(body.thread_id)
     token_id = int(token_info["id"])
     replace_ids = load_last_turn_or_error(thread_id, token_id=token_id) if body.replace_last else None
-    history = _load_turn_history(thread_id, token_id, replace_ids)
+    history = _load_turn_history(thread_id, token_id, replace_ids, body.replace_question)
     is_turn_running = any(owner == token_id for owner, _ in list(_running_turn_by_request_id.values()))
     reservation = quota_service.reserve_quota_or_notify_403(token_info, is_turn_running=is_turn_running)
     logger.info(

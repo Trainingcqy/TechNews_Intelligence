@@ -102,21 +102,24 @@ async function loadRuns({ append = false } = {}) {
   loadingRuns.value = true;
   errorText.value = "";
   try {
-    const params = new URLSearchParams();
+    const listed = append ? runs.value : [];
+    const params = new URLSearchParams({ offset: String(listed.length) });
+    // Requests that arrived since would shift the pages.
+    if (append) params.set("started_to", listed.at(thread.value ? -1 : 0).started_at);
     if (thread.value) {
       params.set("thread_id", thread.value);
       params.set("limit", String(THREAD_PAGE_SIZE));
     } else {
       params.set("limit", String(PAGE_SIZE));
-      params.set("offset", String(append ? runs.value.length : 0));
       for (const [key, value] of Object.entries(filters.value)) {
         if (value) params.set(key, String(value));
       }
     }
     const payload = await client().runs(params);
+    const known = new Set(listed.map((run) => run.request_id));
+    const items = payload.items.filter((run) => !known.has(run.request_id));
     // A thread reads in order of its turns; the API lists the newest first.
-    const items = thread.value ? [...payload.items].reverse() : payload.items;
-    runs.value = append ? [...runs.value, ...items] : items;
+    runs.value = thread.value ? [...items.reverse(), ...listed] : [...listed, ...items];
     total.value = payload.total;
     if (!selectedId.value && runs.value.length) await selectRun(runs.value[0].request_id, { reveal: false });
   } catch (error) {

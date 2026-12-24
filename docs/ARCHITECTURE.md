@@ -313,7 +313,7 @@ The web app, the Telegram bot, and the CLI call the agent through `agent.run_tur
 | CLI | `app/cli.py` | Local command line that keeps the conversation history in process |
 | MCP | `agent/mcp/`, `app/mcp_http.py` | Server built on the official MCP Python SDK that offers three tools and the resource `news://corpus` over stdio or Streamable HTTP |
 
-- `/request-access` mails the access token to the address. An address keeps one token: a later request sends the same token again, also after its quota is used up. The request returns 503 when the mail was not sent.
+- `/request-access` mails the access token to the address. An address keeps one token: a later request sends the same token again, also after its quota is used up. The request returns 503 when the mail was not sent. An address can ask at most 5 times in 24 hours, and all addresses together at most 10 times a minute and 200 times in 24 hours; a request over a limit gets 429. The counts are kept in process memory and are cleared when the process restarts.
 - `/chat` returns synchronously. `/chat-stream` pushes `start`, progress lines as `progress`, and the final `final` over SSE, or `error` on failure. `/chat-stream/{request_id}/stop` stops the token's streaming request in progress.
 - A question has at most 4,000 characters. A request body has at most 64 KB, and a larger one gets 413, at `/mcp` as well.
 - `/threads` lists conversations, and `/history/{thread_id}` reads or deletes a conversation, keeping its traces on deletion; `/follows` manages follows. When the web app edits the last question, the request carries `replace_last` and replaces the last turn of the conversation.

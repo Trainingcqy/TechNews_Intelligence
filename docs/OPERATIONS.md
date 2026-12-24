@@ -25,7 +25,7 @@ The template lists secrets, plus the accounts, addresses, and paths that vary by
 | `HTTP_PROXY`, `HTTPS_PROXY` | Set when DeepSeek, Google, or Jina cannot be reached directly | ingest, bot, api |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ADMIN_IDS` | Server. The latter is the comma-separated IDs of users allowed to run `/settings` and `/quota` | bot |
 | `CORS_ORIGINS`, `API_BASE_URL`, `APPROVE_LINK_SECRET` | Server. Frontend CORS origins, the public API address in approval links, and the approval link signing key | api |
-| `SMTP_USER`, `SMTP_PASS`, `ADMIN_EMAIL` | Server. Sending account and admin email; the mail server defaults to `smtp.gmail.com:587`. api sends access token and quota emails, and ingest sends alerts; when unset, these are only logged, and a token request returns a sending failure | ingest, api |
+| `SMTP_USER`, `SMTP_PASS`, `ADMIN_EMAIL` | Server. Sending account and admin email; the mail server defaults to `smtp.gmail.com:587`, and its TLS certificate must pass verification. api sends access token and quota emails, and ingest sends alerts; when unset, these are only logged, and a token request returns a sending failure | ingest, api |
 | `TRACE_DASHBOARD_TOKEN` | Server. Access token for Trace Console, also needed when running Trace Console locally | trace |
 
 `DB_NAME` defaults to `DB`. Leave `DB_PORT` unset locally: `DB_HOST` and `DB_PORT` then default to `127.0.0.1` and `5555`, which connects through the SSH tunnel.

@@ -77,6 +77,7 @@ def health():
 
 @app.post("/request-access")
 def request_access(body: AccessRequest):
+    rate_limit.check_access_mail_limit(str(body.email))
     return access_token_service.request_access_token(str(body.email))
 
 

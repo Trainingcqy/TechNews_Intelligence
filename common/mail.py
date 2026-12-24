@@ -2,6 +2,7 @@
 
 import os
 import smtplib
+import ssl
 import logging
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
@@ -40,7 +41,7 @@ def send_email(to: str, subject: str, html_body: str) -> bool:
 
     try:
         with smtplib.SMTP(cfg["host"], cfg["port"], timeout=_SMTP_TIMEOUT_SEC) as server:
-            server.starttls()
+            server.starttls(context=ssl.create_default_context())
             server.login(cfg["user"], cfg["password"])
             server.sendmail(cfg["user"], recipient, msg.as_string())
         logger.info("邮件已发送至 %s: %s", recipient, subject)

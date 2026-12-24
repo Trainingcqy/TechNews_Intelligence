@@ -91,6 +91,7 @@ function onDocumentClick(event) {
 }
 
 function onDocumentKeydown(event) {
+  if (event.isComposing || event.keyCode === 229) return;
   if (event.key === "Escape") close();
 }
 

@@ -81,6 +81,7 @@ function onInput(event) {
 }
 
 function onKeydown(event) {
+  if (event.isComposing || event.keyCode === 229) return;
   if (event.key === "Enter" && !event.shiftKey) {
     event.preventDefault();
     sendFromInput();
@@ -371,7 +372,9 @@ function showOutcome(outcome, question, replace) {
   } else if (outcome.kind === "error") {
     appendAnswer(outcome.text);
   }
-  inputEl.value.focus();
+  nextTick(() => {
+    if (document.activeElement === document.body && getSelection().isCollapsed) inputEl.value.focus();
+  });
 }
 
 function outcomeNote(outcome) {
@@ -390,7 +393,7 @@ function restoreTurn(question, replace, outcome) {
   original.editing = true;
   if (outcome.kind === "final") updateQuotaFrom(outcome.data);
   else if (outcome.kind === "stopped") fetchQuota();
-  focusEditor();
+  focusEditor(true);
 }
 
 function setEditor(el) {
@@ -402,10 +405,11 @@ function resizeEditor(el) {
   el.style.height = `${Math.min(el.scrollHeight, 240)}px`;
 }
 
-async function focusEditor() {
+async function focusEditor(onlyIfFree = false) {
   await nextTick();
   if (!editorEl) return;
   resizeEditor(editorEl);
+  if (onlyIfFree && document.activeElement !== document.body) return;
   editorEl.focus();
   editorEl.setSelectionRange(editorEl.value.length, editorEl.value.length);
 }
@@ -429,6 +433,7 @@ function onEditInput(item, event) {
 }
 
 function onEditKeydown(item, event) {
+  if (event.isComposing || event.keyCode === 229) return;
   if (event.key === "Enter" && !event.shiftKey) {
     event.preventDefault();
     submitEdit(item);

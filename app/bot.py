@@ -10,10 +10,11 @@ from urllib.parse import urlparse, unquote
 
 from cachetools import TTLCache
 from telegram import Update, BotCommand
-from telegram.error import BadRequest
+from telegram.error import BadRequest, RetryAfter
 from telegram.ext import (
     ApplicationBuilder,
     CommandHandler,
+    Defaults,
     MessageHandler,
     ContextTypes,
     filters,
@@ -325,7 +326,7 @@ async def _reply_text_with_retry(message, text: str, parse_mode: str | None = No
             # Telegram turned the message itself down, as it does markup it cannot parse; resending changes nothing.
             raise
         except Exception as e:
-            wait_sec = base_delay * (2 ** attempt)
+            wait_sec = min(e.retry_after, 60) if isinstance(e, RetryAfter) else base_delay * (2 ** attempt)
             logger.warning(
                 f"Message send failed (attempt {attempt + 1}/{retries + 1}), retry in {wait_sec:.1f}s: {e}"
             )
@@ -661,19 +662,19 @@ async def _answer_in_place_of(placeholder, update: Update, user_text: str) -> No
         await _replace_placeholder(placeholder, update.message, answer.text)
         return
 
+    await _send_reply(update.message, answer)
     # /clear and /start put a new list in place while the turn runs.
     if history_by_chat.get(chat_id) is history:
         history.append(user_history_item(user_text))
         history.append(model_history_item(answer))
         history_limit = history_limit_by_chat.get(chat_id, MAX_HISTORY_TURNS)
         history_by_chat[chat_id] = _trim_history(history, max_turns=history_limit)
-    if answer.status == "answered":
-        await asyncio.to_thread(memory.record_turn, _user_key(update), answer)
     try:
         await placeholder.delete()
     except Exception:
         pass
-    await _send_reply(update.message, answer)
+    if answer.status == "answered":
+        await asyncio.to_thread(memory.record_turn, _user_key(update), answer)
 
 
 async def _replace_placeholder(placeholder, message, text: str) -> None:
@@ -722,6 +723,8 @@ def main():
     app = (
         ApplicationBuilder()
         .token(token)
+        # A question deleted before its answer must not make the answer fail.
+        .defaults(Defaults(allow_sending_without_reply=True))
         .post_init(_post_init)
         .post_shutdown(_post_shutdown)
         .build()

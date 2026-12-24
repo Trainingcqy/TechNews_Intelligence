@@ -199,6 +199,8 @@ Cloudflare Pages builds the web chat frontend `web/chat/` from `main` and publis
 
 `bash scripts/db/apply_schema.sh` waits until the database accepts connections, runs `sql/public.sql` and then `sql/news.sql`, and can be run repeatedly. Automated deployment calls it.
 
+The services keep answering requests during a schema update, so each statement waits at most 5 seconds for a lock and then stops the run, which can simply be repeated.
+
 Dropping a column takes two pushes: the first removes its use from the code, and the statement that drops it is pushed after that deployment has finished. The schema is updated before the services restart, so with a single push the old code still running would fail.
 
 ### Evaluation snapshot databases

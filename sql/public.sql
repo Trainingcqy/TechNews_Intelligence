@@ -1,3 +1,7 @@
+-- A deployment runs this file while the services answer requests. An ALTER TABLE that waits for a lock makes every
+-- later reader of the table wait behind it, so it gives up after 5 seconds and the deployment stops here.
+SET lock_timeout = '5s';
+
 -- [DDL] PostgreSQL Table
 
 -- 0. Extensions
@@ -85,12 +89,12 @@ CREATE TABLE IF NOT EXISTS public.agent_runs (
 );
 
 -- CREATE TABLE IF NOT EXISTS leaves an existing table as it is, so the channel and status checks are (re)created here.
-ALTER TABLE public.agent_runs DROP CONSTRAINT IF EXISTS chk_agent_runs_channel;
-ALTER TABLE public.agent_runs ADD CONSTRAINT chk_agent_runs_channel CHECK (channel IN (
+ALTER TABLE public.agent_runs DROP CONSTRAINT IF EXISTS chk_agent_runs_channel,
+    ADD CONSTRAINT chk_agent_runs_channel CHECK (channel IN (
     'web', 'telegram', 'cli', 'eval', 'mcp'
 ));
-ALTER TABLE public.agent_runs DROP CONSTRAINT IF EXISTS chk_agent_runs_status;
-ALTER TABLE public.agent_runs ADD CONSTRAINT chk_agent_runs_status CHECK (status IN (
+ALTER TABLE public.agent_runs DROP CONSTRAINT IF EXISTS chk_agent_runs_status,
+    ADD CONSTRAINT chk_agent_runs_status CHECK (status IN (
     'running', 'answered', 'insufficient', 'direct', 'not_found', 'blocked', 'error', 'stopped', 'ok'
 ));
 
@@ -117,8 +121,8 @@ CREATE TABLE IF NOT EXISTS public.agent_trace_spans (
 );
 
 -- CREATE TABLE IF NOT EXISTS leaves an existing table as it is, so the kind check is (re)created here.
-ALTER TABLE public.agent_trace_spans DROP CONSTRAINT IF EXISTS chk_agent_trace_spans_kind;
-ALTER TABLE public.agent_trace_spans ADD CONSTRAINT chk_agent_trace_spans_kind CHECK (kind IN (
+ALTER TABLE public.agent_trace_spans DROP CONSTRAINT IF EXISTS chk_agent_trace_spans_kind,
+    ADD CONSTRAINT chk_agent_trace_spans_kind CHECK (kind IN (
     'context', 'step', 'llm', 'tool', 'search', 'embedding', 'retrieval', 'rerank'
 ));
 
@@ -153,8 +157,7 @@ BEGIN
 END;
 $$ language 'plpgsql';
 
-DROP TRIGGER IF EXISTS update_conversation_threads_modtime ON public.conversation_threads;
-CREATE TRIGGER update_conversation_threads_modtime
+CREATE OR REPLACE TRIGGER update_conversation_threads_modtime
     BEFORE UPDATE ON public.conversation_threads
     FOR EACH ROW
     EXECUTE FUNCTION update_modified_column();

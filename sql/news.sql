@@ -1,3 +1,7 @@
+-- A deployment runs this file while the services answer requests. An ALTER TABLE that waits for a lock makes every
+-- later reader of the table wait behind it, so it gives up after 5 seconds and the deployment stops here.
+SET lock_timeout = '5s';
+
 CREATE SCHEMA IF NOT EXISTS news;
 
 -- 1. Publisher: who wrote the article
@@ -103,11 +107,11 @@ CREATE INDEX IF NOT EXISTS idx_article_title_trgm ON news.article USING GIN (tit
 
 -- CREATE TABLE IF NOT EXISTS leaves an existing table as it is, so checks added later are (re)created here.
 -- A ready article must carry its labels; rows labelled by the legacy mapping are exempt until they are rebuilt.
-ALTER TABLE news.article DROP CONSTRAINT IF EXISTS article_status_check;
-ALTER TABLE news.article ADD CONSTRAINT article_status_check
+ALTER TABLE news.article DROP CONSTRAINT IF EXISTS article_status_check,
+    ADD CONSTRAINT article_status_check
     CHECK (status IN ('discovered', 'fetched', 'analyzed', 'embedded', 'ready', 'failed', 'excluded'));
-ALTER TABLE news.article DROP CONSTRAINT IF EXISTS chk_article_ready_labels;
-ALTER TABLE news.article ADD CONSTRAINT chk_article_ready_labels
+ALTER TABLE news.article DROP CONSTRAINT IF EXISTS chk_article_ready_labels,
+    ADD CONSTRAINT chk_article_ready_labels
     CHECK (status <> 'ready' OR label_source = 'mapped' OR (kind IS NOT NULL AND cardinality(topics) > 0));
 
 -- 4. Body text

@@ -58,14 +58,22 @@ _ATTACHMENT = re.compile(
 # "Ashley is a senior policy reporter for Ars Technica, dedicated to tracking ..."
 _AUTHOR_BIO = re.compile(
     r"[A-Z][\w.'’-]+(?: [A-Z][\w.'’-]+){0,3} (?:is|was|has been) (?:a|an|the)\b[^.]{0,80}"
-    r"\b(?:reporter|editor|writer|journalist)s?\b"
+    r"\b(?i:reporter|editor|writer|journalist)s?\b"
 )
+# The same bio with the name on a line of its own before it.
+_NAMELESS_BIO = re.compile(r"(?:is|was) (?:a|an|the)\b[^.]{0,80}\b(?i:reporter|editor|writer|journalist)s?\b")
+# "When you purchase through links in our articles, we may earn a small commission."
+_PURCHASE_NOTICE = re.compile(r"\bwe may earn a (?:small )?commission\b", re.I)
 _TITLE_WORD = re.compile(r"[a-z0-9]{3,}")
 _TITLE_SEPARATOR = re.compile(r"\s+[|–—·-]\s+")
 _LIST_ITEM = re.compile(r"^\s*(?:(?:[*+-]|\d+[.)])\s+|[•▪◦‣\u2600-\u27bf\U0001f300-\U0001faff]\ufe0f?\s*)\S")
 # What a paywalled page shows after its free part: Ghost sites such as 404 Media, and SCMP Plus.
-_PAYWALL = re.compile(
-    r"this post is for paid members only|to access our exclusive content you['’]ll need to subscribe", re.I
+_PAYWALL = re.compile(r"this post is for paid members only|to enjoy scmp plus on a mobile device", re.I)
+# The lines of the SCMP Plus promotion that stands inside free SCMP articles.
+_PROMOTION = re.compile(
+    r"scmp plus is a new premium news platform that gives you an|all-inclusive edge to stay ahead on china news\."
+    r"|to access our exclusive content you['’]ll need to subscribe\.|already a subscriber\?|log in",
+    re.I,
 )
 
 _LONG_WORDS, _PROSE_WORDS, _SHORT_WORDS = 20, 10, 3
@@ -90,7 +98,7 @@ def extract_article(content: str, title: str | None) -> str:
     paywalled page the article is the free part before the paywall notice, and nothing when none of it reads as prose:
     what follows the notice is the site's, such as teasers of other articles.
     """
-    lines = content.splitlines()
+    lines = [line for line in content.splitlines() if not _PROMOTION.fullmatch(_text(line))]
     paywall_line = next((i for i, line in enumerate(lines) if _PAYWALL.search(line)), None)
     if paywall_line is not None:
         lines = lines[:paywall_line]
@@ -321,15 +329,19 @@ def _cut_at_attachment(lines: list[str], scores: list[int], start: int, end: int
     """What follows the article ends it, although it can score as prose."""
     prose_score = 0
     for i in range(start, end + 1):
-        if prose_score >= _FOUND_SCORE and _is_attachment_start(lines[i]):
-            return start, i - 1
+        if prose_score >= _FOUND_SCORE:
+            if _is_attachment_start(lines[i]):
+                return start, i - 1
+            if _NAMELESS_BIO.match(_text(lines[i])):
+                name_line = next((j for j in range(i - 1, start, -1) if _text(lines[j])), i)
+                return start, name_line - 1
         prose_score += max(scores[i], 0)
     return start, end
 
 
 def _is_attachment_start(line: str) -> bool:
-    """An attachment heading or an author bio. A heading does not end like a sentence."""
+    """An attachment heading, an author bio or a purchase notice. A heading does not end like a sentence."""
     text = _text(line)
     label = text.rstrip(":")
     is_heading = bool(_ATTACHMENT.fullmatch(label)) and not _TERMINAL.search(label)
-    return is_heading or bool(_AUTHOR_BIO.match(text))
+    return is_heading or bool(_AUTHOR_BIO.match(text) or _PURCHASE_NOTICE.search(text))

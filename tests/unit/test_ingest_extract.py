@@ -191,7 +191,7 @@ def test_paywalled_page_is_cut_at_the_paywall_notice():
 
 
 def test_paywalled_page_without_a_free_part_has_no_article():
-    content = page(NAV, "To access our exclusive content you’ll need to subscribe.", TEASERS, FOOTER)
+    content = page(NAV, "To enjoy SCMP Plus on a mobile device, download the app.", TEASERS, FOOTER)
     assert extract_article(content, None) == ""
 
 
@@ -199,7 +199,7 @@ def test_paywalled_page_without_a_free_part_has_no_article():
     ("content", "expected"),
     [
         (P1 + "\n\n## This post is for paid members only\n\nBecome a paid member for unlimited access.", True),
-        (P1 + "\n\nTo access our exclusive content you’ll need to subscribe.\n\nAlready a subscriber?", True),
+        (P1 + "\n\nTo enjoy SCMP Plus on a mobile device, download the app.", True),
         (ARTICLE + "\n\n* Subscribers only\n\nLearn more", False),
     ],
 )

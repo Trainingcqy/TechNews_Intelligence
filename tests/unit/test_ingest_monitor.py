@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import UTC, date, datetime
 
 import pytest
@@ -88,3 +89,24 @@ def test_rolling_rules_need_seven_days(days, expected):
 )
 def test_due_day_is_the_first_round_after_nine_beijing(now, done_on, expected):
     assert monitor.due_day(now, done_on) == expected
+
+
+@pytest.mark.parametrize(("account", "is_failed"), [("ops@example.com", True), ("", False)])
+def test_an_alert_that_was_not_sent_fails_the_run_only_with_a_sending_account(monkeypatch, account, is_failed):
+    """loop marks the day done unless the run raises, so a failure that passes in silence drops the day's alert."""
+    for name in ("ADMIN_EMAIL", "SMTP_USER", "SMTP_PASS"):
+        monkeypatch.setenv(name, account)
+    monkeypatch.setattr(monitor.store, "monitor_counts", lambda cur, windows: (0, {}))
+    monkeypatch.setattr(monitor.store, "failing_channels", lambda cur, min_streak: ["techcrunch"])
+    monkeypatch.setattr(monitor.store, "lagging_channels", lambda cur, **kwargs: [])
+    monkeypatch.setattr(monitor, "send_email", lambda *args: False)
+
+    @contextmanager
+    def transaction():
+        yield None
+
+    if is_failed:
+        with pytest.raises(RuntimeError):
+            monitor.run_monitor(transaction=transaction)
+    else:
+        assert _names(monitor.run_monitor(transaction=transaction)) == [monitor.FAILING_CHANNELS]

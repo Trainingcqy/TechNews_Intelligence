@@ -145,9 +145,13 @@ def run_monitor(*, transaction: store.Transaction, dry_run: bool = False) -> lis
         logger.warning("monitor 越限：%s", "；".join(breaches))
         if not dry_run:
             items_html = "".join(f"<li>{html.escape(breach)}</li>" for breach in breaches)
-            send_email(
+            is_sent = send_email(
                 os.getenv("ADMIN_EMAIL", ""),
                 f"[TechNews] 质量监控 {len(breaches)} 项越限",
                 f"<p>越限项：</p><ul>{items_html}</ul><p>当日指标：{html.escape(line)}</p>",
             )
+            # Raising leaves the day not done, so loop runs monitor again in its next round. Without a sending
+            # account alerts are only logged.
+            if not is_sent and all(os.getenv(name, "").strip() for name in ("ADMIN_EMAIL", "SMTP_USER", "SMTP_PASS")):
+                raise RuntimeError("the alert email was not sent")
     return breaches

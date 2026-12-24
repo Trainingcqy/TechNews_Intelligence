@@ -16,6 +16,7 @@ defineEmits(["toggle-theme"]);
 
 const EXHAUSTED_PLACEHOLDER = "额度已耗尽，申请提额邮件已发送，通过后将通过邮件告知";
 const CAPPED_PLACEHOLDER = "已达最高额度上限，如需更多请直接联系管理员";
+const HISTORY_FAILED = "对话内容加载失败，请重新点击这个对话，或刷新页面。";
 const DEFAULT_LOADING_STATUS = "正在理解问题";
 const STOPPED_TEXT = "已停止回答";
 const TYPING_LEAVE_STYLE = { opacity: "0", transform: "translateY(-8px)", transition: "all 0.2s ease" };
@@ -368,7 +369,6 @@ function showOutcome(outcome, question, replace) {
     applyChatPayload(outcome.data);
   } else if (outcome.kind === "stopped") {
     pushItem({ id: nextItemId++, role: "stopped" });
-    fetchQuota();
   } else if (outcome.kind === "error") {
     appendAnswer(outcome.text);
   }
@@ -392,7 +392,6 @@ function restoreTurn(question, replace, outcome) {
   original.note = outcomeNote(outcome);
   original.editing = true;
   if (outcome.kind === "final") updateQuotaFrom(outcome.data);
-  else if (outcome.kind === "stopped") fetchQuota();
   focusEditor(true);
 }
 
@@ -475,7 +474,10 @@ async function loadHistory(threadId) {
       loadThreads();
       return;
     }
-    if (!res.ok) return;
+    if (!res.ok) {
+      appendAnswer(HISTORY_FAILED);
+      return;
+    }
 
     const data = await res.json();
     if (serial !== viewSerial) return;
@@ -489,6 +491,7 @@ async function loadHistory(threadId) {
       }
     }
   } catch {
+    if (serial === viewSerial) appendAnswer(HISTORY_FAILED);
   } finally {
     if (serial === viewSerial) historyLoading.value = false;
   }
@@ -513,7 +516,7 @@ function newChat() {
 
 function openThread(threadId) {
   drawerOpen.value = false;
-  if (threadId === session.threadId) return;
+  if (threadId === session.threadId && (historyLoading.value || items.value.some((item) => item.role === "user"))) return;
   viewSerial += 1;
   resetChat();
   setThreadId(threadId);

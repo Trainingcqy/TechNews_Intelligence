@@ -27,7 +27,7 @@ async function requestAccess() {
       setAuthStatus(data.message, "success");
       tokenInputEl.value.focus();
     } else {
-      setAuthStatus(data.detail || "请求失败", "error");
+      setAuthStatus(res.status === 422 ? "邮箱格式不正确，请检查后重试" : data.detail || "请求失败", "error");
     }
   } catch {
     setAuthStatus("网络错误，请检查连接", "error");

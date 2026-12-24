@@ -13,6 +13,7 @@ from urllib3.util.retry import Retry
 
 # allowed_methods=None: by default a POST is not retried after the connection broke.
 _RETRY = Retry(total=2, backoff_factor=0.3, status_forcelist=(502, 503, 504), allowed_methods=None,
+               respect_retry_after_header=False,
                raise_on_status=False)
 
 session = requests.Session()

@@ -45,7 +45,7 @@ def _strip_once(html: str) -> str:
 def strip_html(html: str) -> str:
     text = _strip_once(html)
     # Some feeds escape their markup twice, so the first pass leaves the tags as literal text.
-    if _MARKUP_RE.search(text):
+    if _MARKUP_RE.search(text) and not _MARKUP_RE.search(html):
         text = _strip_once(text)
     return text
 

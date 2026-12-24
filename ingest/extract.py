@@ -156,9 +156,10 @@ def _line_score(line: str, is_repeated: bool) -> int:
     words = _WORD.findall(text)
     word_count = len(words)
     label = text.rstrip(":")
-    if _SECTION_END.fullmatch(label) or _READ_MORE.fullmatch(label):
+    if _SECTION_END.fullmatch(label) or (_READ_MORE.fullmatch(label) and not line.lstrip().startswith("#")):
         return -_LABEL_COST
-    if is_repeated or _is_notice(text) or _is_short_boilerplate(text, word_count):
+    is_quoted = line.lstrip().startswith((">", "“", '"'))
+    if is_repeated or (_is_notice(text) and not is_quoted) or _is_short_boilerplate(text, word_count):
         return -max(word_count, _SHORT_COST)
     if _is_link_row(words):
         return -_SHORT_COST

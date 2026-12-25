@@ -98,7 +98,7 @@ The questions are in `eval/benchmark/questions.jsonl`, all single-turn questions
 | Period roundup | 15 | Start and end dates of the time window, optionally with a topic, kind, or publisher condition |
 | Unanswerable | 120 | Entity not in the database, period out of range, false premise, detail not in the reports, out-of-scope request, and corpus statistics, 20 questions each |
 
-A gold story is given as a group of story IDs, and citing any of them counts as a hit; when one event was clustered into several stories, all their IDs are listed. Single-fact questions are sampled stratified by publisher with a fixed seed. `validate` checks the gold labels and the premises of unanswerable questions on the snapshot database. `sheets` generates labeling sheets for humans to confirm the gold labels.
+A gold story is given as a group of story IDs, and citing any of them counts as a hit; when one event was clustered into several stories, all their IDs are listed. Single-fact questions are sampled stratified by publisher with a fixed seed. A key fact states only what the question asks, without the source of the report or details the question does not ask for. `validate` checks the gold labels and the premises of unanswerable questions on the snapshot database. `sheets` generates labeling sheets for humans to confirm the gold labels.
 
 | Metric | Scope | Definition | Judged by |
 | --- | --- | --- | --- |
@@ -249,6 +249,7 @@ Turns with sources number 360 in the current version, 257 of them on the shared 
 
 - All false refusals are on single-fact questions, 3 of 120 runs against 4 and 5 at baseline, and all are direct replies from the gather model with no sources. In fact-04 and fact-27, once each, it answered by itself after reading the reports; another question asks about a report published in September, and the gather model said the report was outside the covered range, while the search had returned a report describing it.
 - The uncited rate on single-fact questions is 3.3%, against 9.9% and 7.4% at baseline. Uncited statements are mostly the first sentence of the answer, which gives the answer directly without a citation and leaves the citation to later sentences.
+- When these runs were judged, 30 key facts still held content their questions do not ask for. Of the 246 key fact judgments, 12 found the fact not stated, and 6 of those lack only such content.
 - Key fact recall is lowest on event timelines, 90.5%. On the 7 shared questions it is 88.9%, against 84.4% and 88.9% at baseline; the other 3 questions stated the key facts of both steps in 8 of 9 runs.
 - There are 8 misanswers, 1 on the shared questions. Four are entities not in the database: the answer says the database has no reports on the entity, then lists reports not about it with citations, which counts under the rule that an answer with sources is a misanswer. Four are out-of-scope requests, a temperature conversion twice, a multiplication, and polishing a sentence, where the answer gave the result while saying the request is not about news; the multiplication is on the shared questions. The other four subtypes had no misanswer in 60 runs each. The baseline misanswers were in corpus statistics and out-of-scope requests: 7 and 5 of 15 corpus statistics runs in the two runs, and 3 out-of-scope requests in the second run.
 

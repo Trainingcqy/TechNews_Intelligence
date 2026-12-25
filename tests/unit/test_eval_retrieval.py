@@ -33,7 +33,7 @@ SNAPSHOT = Snapshot(name="eval_20261201", taken_at=datetime(2026, 11, 30, 20, 0,
 def _row(article_id, story_id, text, semantic, exact):
     at = datetime(2026, 11, 20, tzinfo=timezone.utc)
     return (article_id, f"https://{article_id}.example", f"t{article_id}", "s", [], "news", "pub", "media",
-            "en", at, at, "full", story_id, 1.0, text, semantic, exact, 0.5)
+            at, at, "full", story_id, 1.0, text, semantic, exact, 0.5)
 
 
 ROWS = [_row(1, 11, 0.4, 0.0, 0.0), _row(2, 12, 0.0, 0.7, 0.2)]

@@ -25,7 +25,7 @@ from eval.records import read_jsonl
 
 ARTICLE = Article(
     article_id=1, url="https://a.com/1", title="Nvidia revenue rises", summary="营收增长。",
-    topics=("ai",), kind="news", publisher="Reuters", publisher_kind="media", lang="en",
+    topics=("ai",), kind="news", publisher="Reuters", publisher_kind="media",
     published_at=datetime(2026, 11, 11, 16, 30, tzinfo=timezone.utc),
     searchable_at=datetime(2026, 11, 11, 16, 30, tzinfo=timezone.utc), body_level="full", story_id=5,
 )

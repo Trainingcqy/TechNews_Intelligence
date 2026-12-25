@@ -82,7 +82,7 @@ def _report(item: Item, n: int, text: str) -> Article:
     """A document as a report. It is a text and nothing else: the text goes where a report has its summary, and the
     title, publisher and date that the brief shows are placeholders."""
     return Article(article_id=n, url=f"https://rgb.invalid/{item.id}/{n}", title=f"Document {n}",
-                   summary=text, topics=(), kind=None, publisher="unknown", publisher_kind="unknown", lang=item.lang,
+                   summary=text, topics=(), kind=None, publisher="unknown", publisher_kind="unknown",
                    published_at=CLOCK, searchable_at=CLOCK, body_level="full", story_id=n)
 
 

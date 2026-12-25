@@ -80,7 +80,7 @@ def test_search_defects_change_the_result_and_are_undone_after_an_exception(monk
 def test_no_thread_sources_registers_nothing_and_drops_the_history_citations(monkeypatch):
     article = Article(
         article_id=1, url="https://a.com/new", title="t", summary="", topics=(), kind=None,
-        publisher="TechCrunch", publisher_kind="media", lang="en", published_at=NOW, searchable_at=NOW,
+        publisher="TechCrunch", publisher_kind="media", published_at=NOW, searchable_at=NOW,
         body_level="full", story_id=1,
     )
     cursor = SimpleNamespace(close=lambda: None)

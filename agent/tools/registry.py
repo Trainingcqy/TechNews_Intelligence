@@ -147,7 +147,7 @@ def tool_schemas() -> list[dict[str, Any]]:
 
 
 def reject(index: int, call_id: str, name: str, text: str, reason: str | None = None) -> ToolOutcome:
-    return ToolOutcome(index=index, call_id=call_id, name=name, ok=False, gather_text=text, error=text, reason=reason)
+    return ToolOutcome(index=index, call_id=call_id, name=name, ok=False, gather_text=text, reason=reason)
 
 
 def _validation_text(exc: ValidationError) -> str:

@@ -127,5 +127,4 @@ class ToolOutcome:
     name: str
     ok: bool
     gather_text: str  # 返回给取证模型的文本
-    error: str | None = None
     reason: str | None = None  # 拒绝的原因：call_limit、unknown_tool、duplicate、invalid_args、read_quota

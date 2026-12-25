@@ -104,8 +104,7 @@ def commit_check_follows(args: CheckFollowsArgs, result: FollowsResult, *, regis
         lines.extend(_commit_check(check, registry))
     text = "\n".join(lines)
     ok = any(check.error is None for check in result.checks)
-    return ToolOutcome(index=0, call_id="", name="check_follows", ok=ok, gather_text=text,
-                       error=None if ok else text)
+    return ToolOutcome(index=0, call_id="", name="check_follows", ok=ok, gather_text=text)
 
 
 def _commit_check(check: FollowCheck, registry) -> list[str]:

@@ -16,7 +16,7 @@ from common.urls import url_key
 ARTICLE = Article(
     article_id=30, url="https://www.techcrunch.com/genie-4/", title="Genie 4 adds audio",
     summary="谷歌发布 Genie 4。", topics=("ai",), kind="release", publisher="TechCrunch", publisher_kind="media",
-    lang="en", published_at=datetime(2026, 11, 11, 16, 30, tzinfo=timezone.utc),
+    published_at=datetime(2026, 11, 11, 16, 30, tzinfo=timezone.utc),
     searchable_at=datetime(2026, 11, 11, 16, 30, tzinfo=timezone.utc), body_level="full", story_id=5,
 )
 
@@ -122,7 +122,7 @@ def test_article_without_body_registers_summary_and_skips_fetch(monkeypatch):
         'evidence',
         "Summary: 谷歌发布 Genie 4。",
     ]
-    assert (outcome.ok, outcome.error) == (True, None)
+    assert outcome.ok is True
 
 
 def test_without_max_chars_the_whole_body_is_read(monkeypatch):

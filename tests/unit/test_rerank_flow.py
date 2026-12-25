@@ -58,7 +58,7 @@ class _FakeResponse:
 def _row(article_id: int, title: str, publisher: str, *, score: float, match_score: float = 0.5) -> tuple:
     return (
         article_id, f"https://{article_id}.com", title, f"Summary {article_id}", ["ai"], "news",
-        publisher, "media", "en", datetime(2026, 4, 10, 10, 0, 0), datetime(2026, 4, 10, 11, 0, 0), "full",
+        publisher, "media", datetime(2026, 4, 10, 10, 0, 0), datetime(2026, 4, 10, 11, 0, 0), "full",
         100 + article_id,
         score, 0.1, 0.2, 0.0, match_score,
     )
@@ -93,9 +93,10 @@ def test_resolve_rerank_mode_prefers_explicit_then_env(monkeypatch) -> None:
     assert rerank_mod.resolve_rerank_mode("llm_rerank") == rerank_mod.RERANK_MODE_JINA
 
 
-def test_fetch_candidates_by_query_rerank_off_keeps_recall_order(traced) -> None:
+def test_fetch_candidates_by_query_rerank_off_keeps_recall_order(monkeypatch, traced) -> None:
     fake_conn = _FakeConn(ROWS)
 
+    monkeypatch.setenv("NEWS_RERANK_MODE", "none")
     with (
         patch.object(retrieval_mod, "get_conn", lambda: fake_conn),
         patch.object(retrieval_mod, "put_conn", lambda _conn: None),
@@ -105,7 +106,6 @@ def test_fetch_candidates_by_query_rerank_off_keeps_recall_order(traced) -> None
             query="OpenAI",
             days=14,
             limit=2,
-            rerank_mode="none",
         ))
 
     assert [item["url"] for item in candidates] == ["https://1.com", "https://2.com"]
@@ -118,7 +118,8 @@ def test_fetch_candidates_by_query_rerank_off_keeps_recall_order(traced) -> None
                                                  "semantic_score": 0.2, "exact_score": 0.0, "match_score": 0.5}
 
 
-def test_fetch_candidates_by_query_passes_filters_and_records_them(traced) -> None:
+def test_fetch_candidates_by_query_passes_filters_and_records_them(monkeypatch, traced) -> None:
+    monkeypatch.setenv("NEWS_RERANK_MODE", "none")
     seen_after = datetime(2026, 4, 1, 8, 0, tzinfo=timezone.utc)
     clock = datetime(2026, 4, 9, 8, 0, tzinfo=timezone.utc)
     received = {}
@@ -135,7 +136,7 @@ def test_fetch_candidates_by_query_passes_filters_and_records_them(traced) -> No
         using_clock(clock),
     ):
         _, spans = traced(lambda: retrieval_mod.fetch_candidates_by_query(
-            query="OpenAI", days=3, limit=2, rerank_mode="none", seen_after=seen_after,
+            query="OpenAI", days=3, limit=2, seen_after=seen_after,
             exclude_url_keys={"a.com/1", "b.com/2"},
         ))
 
@@ -152,7 +153,8 @@ def test_fetch_candidates_by_query_passes_filters_and_records_them(traced) -> No
     ({"semantic": False}, [0.1, 0.2], [], None, ["lexical", "exact"], False),
 ])
 def test_fetch_candidates_by_query_requests_the_vector_with_semantic_recall_and_matches_any_word_if_it_fails(
-        traced, kwargs, returned, requested, vector, channels, matches_any_term) -> None:
+        monkeypatch, traced, kwargs, returned, requested, vector, channels, matches_any_term) -> None:
+    monkeypatch.setenv("NEWS_RERANK_MODE", "none")
     embedded, received = [], {}
 
     def embed(query):
@@ -170,7 +172,7 @@ def test_fetch_candidates_by_query_requests_the_vector_with_semantic_recall_and_
         patch.object(retrieval_mod, "fetch_hybrid_rows", fetch),
     ):
         candidates, spans = traced(lambda: retrieval_mod.fetch_candidates_by_query(
-            query="OpenAI", limit=2, rerank_mode="none", **kwargs))
+            query="OpenAI", limit=2, **kwargs))
 
     assert [item["url"] for item in candidates] == ["https://1.com", "https://2.com"]
     assert (embedded, received["query_vec"], received["matches_any_term"]) == (requested, vector, matches_any_term)
@@ -181,19 +183,21 @@ def test_fetch_candidates_by_query_requests_the_vector_with_semantic_recall_and_
 def test_fetch_candidates_by_query_without_semantic_recall_never_warns_of_a_skipped_embedding(
         monkeypatch, traced, kwargs, warned) -> None:
     monkeypatch.setenv("JINA_API_KEY", "")
+    monkeypatch.setenv("NEWS_RERANK_MODE", "none")
 
     with (
         patch.object(retrieval_mod, "get_conn", lambda: _FakeConn(ROWS)),
         patch.object(retrieval_mod, "put_conn", lambda _conn: None),
     ):
         _, spans = traced(lambda: retrieval_mod.fetch_candidates_by_query(
-            query="OpenAI", limit=2, rerank_mode="none", **kwargs))
+            query="OpenAI", limit=2, **kwargs))
 
     assert (spans["retrieval"].attributes["channels"], spans["retrieval"].warnings) == (["lexical", "exact"], [])
     assert (spans["embedding"].warnings if "embedding" in spans else None) == warned
 
 
-def test_fetch_candidates_by_query_keeps_sql_order_and_maps_columns() -> None:
+def test_fetch_candidates_by_query_keeps_sql_order_and_maps_columns(monkeypatch) -> None:
+    monkeypatch.setenv("NEWS_RERANK_MODE", "none")
     rows = [
         _row(1, "Headline A", "TechCrunch", score=2.0, match_score=0.3),
         _row(2, "Headline B", "The Verge", score=1.5, match_score=0.9),
@@ -209,7 +213,6 @@ def test_fetch_candidates_by_query_keeps_sql_order_and_maps_columns() -> None:
             query="OpenAI",
             days=14,
             limit=2,
-            rerank_mode="none",
         )
 
     assert [item["url"] for item in candidates] == ["https://1.com", "https://2.com"]
@@ -222,8 +225,9 @@ def test_fetch_candidates_by_query_keeps_sql_order_and_maps_columns() -> None:
         datetime(2026, 4, 10, 10, 0, 0), datetime(2026, 4, 10, 11, 0, 0))
 
 
-def test_fetch_candidates_by_query_empty_query_returns_nothing(traced) -> None:
-    candidates, spans = traced(lambda: retrieval_mod.fetch_candidates_by_query(query="   ", rerank_mode="llm_rerank"))
+def test_fetch_candidates_by_query_empty_query_returns_nothing(monkeypatch, traced) -> None:
+    monkeypatch.setenv("NEWS_RERANK_MODE", "llm_rerank")
+    candidates, spans = traced(lambda: retrieval_mod.fetch_candidates_by_query(query="   "))
     assert (candidates, spans) == ([], {})
 
 
@@ -250,6 +254,7 @@ def test_fetch_candidates_by_query_rerank_on_uses_reranker_order(monkeypatch, tr
         )
 
     monkeypatch.setenv("JINA_API_KEY", "fake-key")
+    monkeypatch.setenv("NEWS_RERANK_MODE", "llm_rerank")
     with (
         patch.object(retrieval_mod, "get_conn", lambda: fake_conn),
         patch.object(retrieval_mod, "put_conn", lambda _conn: None),
@@ -260,7 +265,6 @@ def test_fetch_candidates_by_query_rerank_on_uses_reranker_order(monkeypatch, tr
             query="OpenAI",
             days=14,
             limit=2,
-            rerank_mode="llm_rerank",
         ))
 
     assert candidates[0]["url"] == "https://2.com"
@@ -270,7 +274,8 @@ def test_fetch_candidates_by_query_rerank_on_uses_reranker_order(monkeypatch, tr
     assert rerank.output == {"ranked": [{"article_id": 2, "score": 0.95}, {"article_id": 1, "score": 0.12}]}
 
 
-def test_fetch_candidates_by_query_returns_the_connection_before_reranking() -> None:
+def test_fetch_candidates_by_query_returns_the_connection_before_reranking(monkeypatch) -> None:
+    monkeypatch.setenv("NEWS_RERANK_MODE", "llm_rerank")
     returned = []
 
     def _rerank(_query, candidates, **_kwargs):
@@ -283,7 +288,7 @@ def test_fetch_candidates_by_query_returns_the_connection_before_reranking() -> 
         patch.object(retrieval_mod, "get_query_embedding", lambda _q: None),
         patch.object(retrieval_mod, "rerank_candidates", _rerank),
     ):
-        retrieval_mod.fetch_candidates_by_query(query="OpenAI", days=14, limit=2, rerank_mode="llm_rerank")
+        retrieval_mod.fetch_candidates_by_query(query="OpenAI", days=14, limit=2)
 
 
 def test_fetch_candidates_by_query_rerank_failure_fallbacks_to_recall_order(monkeypatch, traced) -> None:
@@ -293,6 +298,7 @@ def test_fetch_candidates_by_query_rerank_failure_fallbacks_to_recall_order(monk
         raise requests.Timeout("rerank timeout")
 
     monkeypatch.setenv("JINA_API_KEY", "fake-key")
+    monkeypatch.setenv("NEWS_RERANK_MODE", "llm_rerank")
     with (
         patch.object(retrieval_mod, "get_conn", lambda: fake_conn),
         patch.object(retrieval_mod, "put_conn", lambda _conn: None),
@@ -303,7 +309,6 @@ def test_fetch_candidates_by_query_rerank_failure_fallbacks_to_recall_order(monk
             query="OpenAI",
             days=14,
             limit=2,
-            rerank_mode="llm_rerank",
         ))
 
     assert [item["url"] for item in candidates] == ["https://1.com", "https://2.com"]

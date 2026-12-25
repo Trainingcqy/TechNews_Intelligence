@@ -65,7 +65,7 @@ def _trace_candidate(row: tuple) -> dict[str, Any]:
 
 def fetch_candidates_by_query(
     query: str, *, days: int = 14, start_date: date | None = None, end_date: date | None = None,
-    limit: int = 5, rerank_mode: str | None = None,
+    limit: int = 5,
     topic: str | None = None, kinds: tuple[str, ...] | None = None,
     publisher_kind: str | None = None,
     seen_after: datetime | None = None, exclude_url_keys: Collection[str] = (),
@@ -76,7 +76,7 @@ def fetch_candidates_by_query(
     if not query_clean:
         return []
 
-    resolved_mode = resolve_rerank_mode(rerank_mode)
+    resolved_mode = resolve_rerank_mode()
     days = clamp_int(days, 1, 365)
     limit = clamp_int(limit, 1, MAX_ARTICLE_LIMIT)
     start_at, end_at = time_window(days, start_date, end_date, now=now_utc())

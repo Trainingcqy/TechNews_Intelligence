@@ -22,7 +22,7 @@ PUBLISHED = datetime(2026, 11, 11, 16, 30, tzinfo=timezone.utc)
 ARTICLE = Article(
     article_id=30, url="https://techcrunch.com/genie-4", title="Genie 4 adds audio",
     summary="谷歌发布 Genie 4。", topics=("ai",), kind="release", publisher="TechCrunch", publisher_kind="media",
-    lang="en", published_at=PUBLISHED, searchable_at=PUBLISHED, body_level="full", story_id=5,
+    published_at=PUBLISHED, searchable_at=PUBLISHED, body_level="full", story_id=5,
 )
 STATS = StoryStats(story_id=5, report_count=1, publisher_count=1, publisher_kinds=("media",),
                    first_at=PUBLISHED, last_at=PUBLISHED)
@@ -76,7 +76,7 @@ UNKNOWN_TOOL_TEXT = ("Unknown tool: query_news. "
 def test_prepare_unknown_tool():
     outcome = _prepare("query_news", {"query": "x"})
     assert outcome == ToolOutcome(index=2, call_id="c1", name="query_news", ok=False,
-                                  gather_text=UNKNOWN_TOOL_TEXT, error=UNKNOWN_TOOL_TEXT, reason="unknown_tool")
+                                  gather_text=UNKNOWN_TOOL_TEXT, reason="unknown_tool")
 
 
 def test_prepare_duplicate_call_ignores_key_order():

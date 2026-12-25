@@ -45,7 +45,6 @@ def _synthetic_registry() -> EvidenceRegistry:
         kind="release",
         publisher="TechCrunch",
         publisher_kind="media",
-        lang="en",
         published_at=datetime(2026, 11, 12, 8, 0, tzinfo=timezone.utc).astimezone(DEFAULT_ZONE),
         searchable_at=datetime(2026, 11, 12, 8, 0, tzinfo=timezone.utc).astimezone(DEFAULT_ZONE),
         body_level="full",

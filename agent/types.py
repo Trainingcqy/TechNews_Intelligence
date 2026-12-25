@@ -15,7 +15,6 @@ class Article:
     kind: str | None
     publisher: str  # 发布方名称
     publisher_kind: str  # official | media | community | ... | unknown
-    lang: str | None
     published_at: datetime  # news.article.event_at
     searchable_at: datetime  # news.story_member.assigned_at
     body_level: str  # full | excerpt | none

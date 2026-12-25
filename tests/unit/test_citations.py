@@ -26,7 +26,6 @@ ARTICLE = Article(
     kind="news",
     publisher="TechCrunch",
     publisher_kind="media",
-    lang="en",
     published_at=datetime(2026, 11, 11, 16, tzinfo=timezone.utc),  # 2026-11-12 00:00 in Beijing
     searchable_at=datetime(2026, 11, 11, 16, tzinfo=timezone.utc),
     body_level="full",

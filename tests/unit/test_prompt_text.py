@@ -41,7 +41,7 @@ def test_render_rejects_missing_and_extra_values():
 def test_the_synthesis_prompt_and_the_evidence_block_use_the_same_wording():
     published = datetime(2026, 11, 12, tzinfo=timezone.utc)
     article = Article(article_id=1, url="https://example.com/a", title="t", summary="s", topics=(),
-                      kind=None, publisher="OpenAI", publisher_kind="official", lang="en", published_at=published,
+                      kind=None, publisher="OpenAI", publisher_kind="official", published_at=published,
                       searchable_at=published, body_level="excerpt", story_id=1)
     registry = EvidenceRegistry()
     evidence = registry.add_article(article, "summary", StoryStats(1, 1, 1, ("official",), published, published))

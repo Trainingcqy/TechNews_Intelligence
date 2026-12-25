@@ -32,7 +32,7 @@ from agent.types import Article, StoryHit, StoryStats
 PUBLISHED = datetime(2026, 11, 24, 8, 0, tzinfo=timezone.utc)
 ARTICLE = Article(article_id=30, url="https://example.com/a", title="Nvidia unveils Rubin",
                   summary="Nvidia announced Rubin.", topics=("chips",), kind="release", publisher="TechCrunch",
-                  publisher_kind="media", lang="en", published_at=PUBLISHED, searchable_at=PUBLISHED,
+                  publisher_kind="media", published_at=PUBLISHED, searchable_at=PUBLISHED,
                   body_level="full", story_id=5)
 HIT = StoryHit(lead=ARTICLE, stats=StoryStats(5, 1, 1, ("media",), PUBLISHED, PUBLISHED), related=(), match_score=None)
 OTHER = replace(ARTICLE, article_id=31, url="https://example.com/b", title="Rubin ships", story_id=6)
@@ -313,7 +313,7 @@ def test_commit_without_follows_or_with_every_search_failed():
     empty = commit_check_follows(CheckFollowsArgs(), FollowsResult([], {}), registry=registry)
     assert (empty.ok, empty.gather_text) == (True, "check_follows: the user has no follows.")
     failed = commit_check_follows(CheckFollowsArgs(), FollowsResult([ANTHROPIC], {}), registry=registry)
-    assert (failed.ok, failed.error) == (False, failed.gather_text)
+    assert failed.ok is False
     assert (registry.items(), registry.follows_without_news) == ([], [])
 
 

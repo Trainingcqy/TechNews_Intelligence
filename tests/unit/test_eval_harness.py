@@ -94,7 +94,7 @@ def _run(tmp_path, cases, fetch, models, **kwargs):
 
 def _row(article_id, story_id, text_score, semantic_score, exact_score):
     return (article_id, f"https://example.com/{article_id}", f"Title {article_id}", f"Summary {article_id}",
-            ["ai"], "news", "TechCrunch", "media", "en", PUBLISHED, PUBLISHED, "full", story_id,
+            ["ai"], "news", "TechCrunch", "media", PUBLISHED, PUBLISHED, "full", story_id,
             1.0, text_score, semantic_score, exact_score, 0.8)
 
 
@@ -115,7 +115,7 @@ def test_turn_record_carries_story_ids_retrieval_stages_and_the_brief(monkeypatc
     monkeypatch.setattr(retrieval_mod, "put_conn", lambda conn: None)
     monkeypatch.setattr(retrieval_mod, "get_query_embedding", lambda query: None)
     monkeypatch.setattr(retrieval_mod, "fetch_hybrid_rows", lambda cur, **kwargs: rows)
-    members = {row[12]: [retrieval_mod.candidate_from_row(row)["article"]] for row in rows}
+    members = {row[11]: [retrieval_mod.candidate_from_row(row)["article"]] for row in rows}
     monkeypatch.setattr(retrieval_mod, "fetch_story_members", lambda cur, ids: {i: members[i] for i in ids})
     monkeypatch.setattr(rerank_mod, "_call_jina_rerank", lambda *, candidates, **kwargs: [
         {**candidates[2], "rerank_score": 0.9}, {**candidates[0], "rerank_score": 0.5}])
@@ -317,7 +317,7 @@ def test_a_follow_applies_from_the_next_ask_and_an_answered_turn_is_recorded(mon
     monkeypatch.setattr(memory, "record_turn",
                         lambda user_key, answer: events.append(("record_turn", user_key, answer.status)))
     article = Article(article_id=7, url="https://example.com/7", title="OpenAI launches", summary="",
-                      topics=(), kind=None, publisher="TechCrunch", publisher_kind="media", lang="en",
+                      topics=(), kind=None, publisher="TechCrunch", publisher_kind="media",
                       published_at=PUBLISHED, searchable_at=PUBLISHED, body_level="full", story_id=70)
     stats = StoryStats(story_id=70, report_count=1, publisher_count=1, publisher_kinds=("media",),
                        first_at=PUBLISHED, last_at=PUBLISHED)

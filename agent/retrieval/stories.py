@@ -18,7 +18,6 @@ ARTICLE_COLUMNS = """
             a.kind,
             p.name AS publisher,
             p.kind AS publisher_kind,
-            a.lang,
             a.event_at,
             m.assigned_at,
             a.body_level,
@@ -31,7 +30,7 @@ ARTICLE_JOINS = """
 
 def article_from_row(row: tuple) -> Article:
     (article_id, url, title, summary, topics, kind, publisher, publisher_kind,
-     lang, event_at, searchable_at, body_level, story_id) = row[:13]
+     event_at, searchable_at, body_level, story_id) = row[:12]
     return Article(
         article_id=article_id,
         url=url,
@@ -41,7 +40,6 @@ def article_from_row(row: tuple) -> Article:
         kind=kind,
         publisher=publisher,
         publisher_kind=publisher_kind,
-        lang=lang,
         published_at=event_at,
         searchable_at=searchable_at,
         body_level=body_level,

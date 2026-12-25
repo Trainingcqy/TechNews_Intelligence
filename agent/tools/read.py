@@ -111,8 +111,7 @@ def commit_read_articles(args: ReadArticlesArgs, result: ReadResult, *, registry
     text = "\n".join(lines)
     # A report without stored full text still gives its title and summary.
     ok = any(item.error in (None, NO_FULL_TEXT_STORED) for item in result.items)
-    return ToolOutcome(index=0, call_id="", name="read_articles", ok=ok, gather_text=text,
-                       error=None if ok else text)
+    return ToolOutcome(index=0, call_id="", name="read_articles", ok=ok, gather_text=text)
 
 
 def _commit_item(item: ReadItem, registry) -> list[str]:

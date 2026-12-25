@@ -34,12 +34,3 @@ class Analysis(BaseModel):
     summary: str = Field(min_length=40, max_length=800)
     topics: list[str] = Field(min_length=1, max_length=3)
     kind: str
-
-
-@dataclass(frozen=True)
-class ReferenceHeadline:
-    external_id: str
-    title: str
-    target_url: str | None
-    outlet: str | None
-    published_at: datetime | None

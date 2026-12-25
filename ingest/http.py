@@ -7,7 +7,7 @@ from dataclasses import dataclass
 import requests
 from urllib3.exceptions import ReadTimeoutError
 
-# Every collection request sends a browser UA: huxiu's feed does not return 200 to a non-browser one.
+# Every collection request sends a browser UA: a feed can refuse a non-browser one.
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
     "Chrome/130.0.0.0 Safari/537.36"

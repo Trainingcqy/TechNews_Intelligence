@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, tzinfo
 from email.utils import parsedate_to_datetime
 
-# 36Kr pubDate: "2026-11-17 12:31:40  +0800"
+# A pubDate with two spaces before the offset: "2026-11-17 12:31:40  +0800"
 _EXTRA_FORMATS = ("%Y-%m-%d %H:%M:%S  %z",)
 
 _EPOCHS = frozenset(datetime(year, 1, 1, tzinfo=UTC) for year in (1970, 1980))

@@ -34,13 +34,12 @@ The ingestion pipeline polls channels and processes new articles stage by stage 
 
 ### Sources
 
-Channels have three roles, and all sources are in English.
+Channels have two roles, and all sources are in English.
 
 | Role | Purpose | Channels |
 | --- | --- | --- |
 | Official | Releases from the companies and labs themselves, first-hand facts from the parties to an event | 12: 9 feeds, 3 sitemaps |
 | Media | Independent coverage of the same events | 14 feeds, 5 of them paywalled outlets that keep only the feed summary |
-| Reference | Techmeme's daily headlines, used only to check source coverage and importance ranking, not part of the corpus | 1 feed |
 
 Publishers and channels are defined in `ingest/sources.toml` and synced to the database with `python -m ingest sync-sources`. For channel-level parameters, see [Source maintenance](OPERATIONS.md#source-maintenance). Publishers fall into 8 groups by `kind`, such as `official` and `media`. An article's publisher is resolved from the domain and path prefix of its URL, and a publisher is created automatically for an unmatched domain.
 
@@ -81,7 +80,7 @@ link       find the nearest neighbor within 3 days of the event time; join its s
 - On failure, `error_kind` records the failure type and a row is appended to `stage_failure`. Retries back off at 5 minutes, 30 minutes, 3 hours, and 12 hours. `python -m ingest requeue` returns `failed` articles to the stage before the failure.
 - Articles whose body cannot be fetched are kept and still take part in story clustering and publisher counts; their summaries are generated from the title and excerpt alone.
 - An `excluded` article keeps only its row, which stops the same URL from being stored again, and it is not searchable. Articles that analyze classifies as `promo`, and entries with neither a publication time nor `<lastmod>` on a channel's first poll, are recorded as `excluded`.
-- **discover**: Candidates published before the channel's lookback period, 3 days by default, are dropped, and a publication time later than now counts as now. A poll of a sitemap channel fails when the response is not a `urlset`. Entries from the reference channel are written to `reference_headline` and do not enter later stages.
+- **discover**: Candidates published before the channel's lookback period, 3 days by default, are dropped, and a publication time later than now counts as now. A poll of a sitemap channel fails when the response is not a `urlset`.
 - **Body at discover**: Feed text is stripped of HTML tags and of the footers WordPress appends. On channels with `body_from_feed`, feed text of at least 1,500 characters is used as the full text. Channels with `excerpt_only` use the feed text as the excerpt and do not call Reader. For other new articles, feed text of at least 200 characters is stored as an excerpt until fetch.
 - **fetch**: `ingest/extract.py` extracts the body from the full page Reader returns, excluding navigation, subscription boxes, footers, purchase link notices, and author bios after the body. On paywalled pages it extracts only the free part before the paywall notice and records the body level as `excerpt`. When an article has no publication time, it takes the one Reader gives.
 - **fetch failures**: A Reader response that is not 200 or not valid JSON, an origin status code of 400 or above, a warning that mentions captcha, or a body shorter than 200 characters counts as a failure. So does a response for another page whose title shares fewer than half its words with the feed title. When a Reader warning suggests a longer wait or enabling shadow DOM, or the failed result came from Reader's cache, the same attempt sends the request once more with the matching header and bypasses the cache.

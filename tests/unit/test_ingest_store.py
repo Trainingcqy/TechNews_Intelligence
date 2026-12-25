@@ -72,7 +72,7 @@ def test_fetch_success_records_the_body_level(body_level) -> None:
 
 
 def _channel(**config) -> store.DueChannel:
-    return store.DueChannel(1, "c", "feed", "https://example.com/feed", "corpus", "en", config, None, None)
+    return store.DueChannel(1, "c", "feed", "https://example.com/feed", "en", config, None, None)
 
 
 def _candidate(feed_text: str | None) -> store.Candidate:

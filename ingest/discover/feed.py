@@ -66,7 +66,7 @@ def entry_published_at(entry, *, now: datetime, zone: tzinfo | None = None) -> d
 
 
 def _feed_text(entry) -> str | None:
-    # An entry can carry several content items; Tom's Hardware puts the author bio first and the article second.
+    # An entry can carry several content items and the article need not be the first: the longest is taken.
     texts = [strip_html(content.get("value") or "") for content in entry.get("content") or []]
     text = max(texts, key=len, default="") or strip_html(entry.get("summary") or "")
     return _WORDPRESS_FOOTER_RE.sub("", text) or None

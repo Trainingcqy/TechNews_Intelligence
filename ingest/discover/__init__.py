@@ -8,13 +8,11 @@ import os
 import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
-from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from ingest import http, store
 from ingest.config import IngestConfig
 from ingest.discover.feed import parse_feed
-from ingest.discover.reference import parse_reference_feed
 from ingest.discover.sitemap import parse_sitemap
 from ingest.models import Candidate
 from ingest.sources import resolve_publisher
@@ -27,10 +25,6 @@ _ALERT_STREAK = 3
 _DEFAULT_LOOKBACK_DAYS = 3
 
 
-def path_depth(url: str) -> int:
-    return len([segment for segment in urlsplit(url.strip()).path.split("/") if segment])
-
-
 def is_candidate_kept(candidate: Candidate, config: dict, *, now: datetime) -> bool:
     if not url_key(candidate.url) or not host_of(candidate.url):
         return False
@@ -41,8 +35,7 @@ def is_candidate_kept(candidate: Candidate, config: dict, *, now: datetime) -> b
     exclude_pattern = config.get("exclude_url")
     if exclude_pattern and re.search(exclude_pattern, candidate.url, re.IGNORECASE):
         return False
-    max_segments = config.get("max_path_segments")
-    return max_segments is None or path_depth(candidate.url) <= max_segments
+    return True
 
 
 def _parse(channel: store.DueChannel, content: bytes, now: datetime) -> list[Candidate]:
@@ -75,23 +68,6 @@ def _store_candidates(channel: store.DueChannel, candidates: list[Candidate], tr
     return items_new
 
 
-def _store_headlines(channel: store.DueChannel, content: bytes, now: datetime, transaction: store.Transaction) -> tuple[int, int]:
-    headlines = parse_reference_feed(content, now=now)
-    items_new = 0
-    for headline in headlines:
-        with transaction() as cur:
-            items_new += store.insert_reference_headline(
-                cur,
-                channel.channel_id,
-                external_id=headline.external_id,
-                title=headline.title,
-                target_url=headline.target_url,
-                outlet=headline.outlet,
-                published_at=headline.published_at,
-            )
-    return len(headlines), items_new
-
-
 def discover_channel(channel: store.DueChannel, *, transaction: store.Transaction, config: IngestConfig) -> None:
     now = datetime.now(UTC)
     http_status = None
@@ -108,13 +84,10 @@ def discover_channel(channel: store.DueChannel, *, transaction: store.Transactio
         )
         http_status = response.status
         if response.status == 200:
-            if channel.purpose == "reference":
-                items_seen, items_new = _store_headlines(channel, response.content, now, transaction)
-            else:
-                candidates = _parse(channel, response.content, now)
-                items_seen = len(candidates)
-                kept = [c for c in candidates if is_candidate_kept(c, channel.config, now=now)]
-                items_new = _store_candidates(channel, kept, transaction)
+            candidates = _parse(channel, response.content, now)
+            items_seen = len(candidates)
+            kept = [c for c in candidates if is_candidate_kept(c, channel.config, now=now)]
+            items_new = _store_candidates(channel, kept, transaction)
             # feedparser returns no entries instead of raising when the response is not a feed.
             if channel.fetch_kind == "feed" and items_seen == 0:
                 error = "no feed entries in response"

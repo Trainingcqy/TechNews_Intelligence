@@ -283,7 +283,6 @@ Publishers and channels are defined in `ingest/sources.toml`, the single source 
 - Channel-level parameters are in `config`:
   - `lookback_days`: entries whose publication time or sitemap `lastmod` is older than this many days are not stored; 3 by default.
   - `exclude_url`: entries whose URL matches this regular expression, case-insensitively, are not stored.
-  - `max_path_segments`: entries whose URL path has more segments than this are not stored.
   - `url_pattern`: required for sitemap channels; only entries whose path contains this substring are taken.
   - `lastmod_optional`: sitemap entries without `lastmod` are kept.
   - `feed_timezone`: times in the feed are read as local time in this zone, ignoring the offset in the value; when that gives a time later than now, the offset in the value is used instead.

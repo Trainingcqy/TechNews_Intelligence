@@ -43,7 +43,6 @@ class DueChannel:
     key: str
     fetch_kind: str
     endpoint: str
-    purpose: str
     lang: str
     config: dict
     etag: str | None
@@ -134,16 +133,16 @@ def sync_sources(cur, sources: Sources) -> None:
         cur.execute(
             """
             INSERT INTO news.channel AS c
-                (key, name, fetch_kind, endpoint, purpose, publisher_id, lang, enabled, config)
-            VALUES (%(key)s, %(name)s, %(fetch_kind)s, %(endpoint)s, %(purpose)s,
+                (key, name, fetch_kind, endpoint, publisher_id, lang, enabled, config)
+            VALUES (%(key)s, %(name)s, %(fetch_kind)s, %(endpoint)s,
                     (SELECT publisher_id FROM news.publisher WHERE name = %(publisher)s),
                     %(lang)s, %(enabled)s, %(config)s)
             ON CONFLICT (key) DO UPDATE SET
                 name = EXCLUDED.name, fetch_kind = EXCLUDED.fetch_kind, endpoint = EXCLUDED.endpoint,
-                purpose = EXCLUDED.purpose, publisher_id = EXCLUDED.publisher_id, lang = EXCLUDED.lang,
+                publisher_id = EXCLUDED.publisher_id, lang = EXCLUDED.lang,
                 enabled = EXCLUDED.enabled, config = EXCLUDED.config, updated_at = now()
-            WHERE (c.name, c.fetch_kind, c.endpoint, c.purpose, c.publisher_id, c.lang, c.enabled, c.config)
-                IS DISTINCT FROM (EXCLUDED.name, EXCLUDED.fetch_kind, EXCLUDED.endpoint, EXCLUDED.purpose,
+            WHERE (c.name, c.fetch_kind, c.endpoint, c.publisher_id, c.lang, c.enabled, c.config)
+                IS DISTINCT FROM (EXCLUDED.name, EXCLUDED.fetch_kind, EXCLUDED.endpoint,
                                   EXCLUDED.publisher_id, EXCLUDED.lang, EXCLUDED.enabled, EXCLUDED.config)
             """,
             {
@@ -151,7 +150,6 @@ def sync_sources(cur, sources: Sources) -> None:
                 "name": channel.name,
                 "fetch_kind": channel.fetch_kind,
                 "endpoint": channel.endpoint,
-                "purpose": channel.purpose,
                 "publisher": channel.publisher,
                 "lang": channel.lang,
                 "enabled": channel.enabled,
@@ -221,7 +219,7 @@ def ensure_auto_publisher(cur, host: str) -> None:
 def due_channels(cur) -> list[DueChannel]:
     cur.execute(
         """
-        SELECT channel_id, key, fetch_kind, endpoint, purpose, lang, config, etag, last_modified
+        SELECT channel_id, key, fetch_kind, endpoint, lang, config, etag, last_modified
         FROM news.channel
         WHERE enabled
           AND (last_polled_at IS NULL OR last_polled_at <= now() - make_interval(mins => poll_minutes))
@@ -233,7 +231,7 @@ def due_channels(cur) -> list[DueChannel]:
 
 def enabled_channel(cur, key: str) -> DueChannel | None:
     cur.execute(
-        "SELECT channel_id, key, fetch_kind, endpoint, purpose, lang, config, etag, last_modified "
+        "SELECT channel_id, key, fetch_kind, endpoint, lang, config, etag, last_modified "
         "FROM news.channel WHERE enabled AND key = %s",
         (key,),
     )
@@ -362,29 +360,6 @@ def record_poll(
         {"etag": etag, "last_modified": last_modified, "ok": ok, "channel_id": channel_id},
     )
     return cur.fetchone()[0]
-
-
-def insert_reference_headline(
-    cur,
-    channel_id: int,
-    *,
-    external_id: str,
-    title: str,
-    target_url: str | None,
-    outlet: str | None,
-    published_at: datetime | None,
-) -> bool:
-    """Returns whether the headline is new."""
-    cur.execute(
-        """
-        INSERT INTO news.reference_headline
-            (channel_id, external_id, title, target_url, target_url_key, outlet, published_at)
-        VALUES (%s, %s, %s, %s, %s, %s, %s)
-        ON CONFLICT (channel_id, external_id) DO NOTHING
-        """,
-        (channel_id, external_id, title, target_url, url_key(target_url) if target_url else None, outlet, published_at),
-    )
-    return cur.rowcount == 1
 
 
 def load_fetch_items(cur, limit: int) -> list[FetchItem]:

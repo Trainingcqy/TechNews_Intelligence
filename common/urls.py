@@ -9,7 +9,7 @@ from urllib.parse import SplitResult, urlsplit
 # or full-width punctuation right after a link ends it.
 URL_RE = re.compile(r"(?i:https?)://[^\s<>\])\"'\u0080-\U0010ffff]+")
 _TRAILING_PUNCT = ")]}）】》.,。，;；:：!！?？、"
-# f=rss is appended to every link in the 36Kr and Huxiu feeds.
+# f=rss marks a link taken from a feed.
 _TRACKING_PARAMS = frozenset({"f", "fbclid", "gclid", "mc_cid", "mc_eid", "ref_src"})
 # The FT feed appends syn-<id>=1 to most of its links; a link copied from the browser does not carry it.
 _TRACKING_PREFIXES = ("utm_", "syn-")

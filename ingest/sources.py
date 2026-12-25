@@ -30,7 +30,6 @@ class Channel:
     endpoint: str
     publisher: str | None
     lang: str
-    purpose: str
     enabled: bool
     config: dict
 
@@ -70,7 +69,6 @@ def parse_sources(text: str) -> Sources:
             endpoint=raw["endpoint"],
             publisher=raw.get("publisher"),
             lang=raw["lang"],
-            purpose=raw.get("purpose", "corpus"),
             enabled=raw.get("enabled", True),
             config=raw.get("config", {}),
         )

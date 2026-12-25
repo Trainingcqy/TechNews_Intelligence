@@ -24,7 +24,17 @@ class Estimate:
     numerator: float
     denominator: float
     questions: int
-    method: str  # bootstrap | wilson | none
+
+
+@dataclass(frozen=True)
+class Difference:
+    """The mean over the questions of one run's value minus the other's."""
+
+    value: float | None
+    low: float | None
+    high: float | None
+    questions: int  # those with a value in both runs
+    changed: int  # of them, those whose two values differ
 
 
 def wilson(successes: float, n: float, level: float = 0.95) -> tuple[float, float]:
@@ -73,15 +83,15 @@ def estimate(metric: Metric, *, samples: int = 2000, seed: int = 0, level: float
     counted = [pairs for pairs in metric.values() if sum(p[1] for p in pairs) != 0]
     units = [(sum(p[0] for p in pairs), sum(p[1] for p in pairs)) for pairs in counted]
     if not units:
-        return Estimate(None, None, None, numerator, denominator, 0, "none")
+        return Estimate(None, None, None, numerator, denominator, 0)
     value = numerator / denominator
     if len(units) == 1:
-        return Estimate(value, None, None, numerator, denominator, 1, "none")
+        return Estimate(value, None, None, numerator, denominator, 1)
     if all(_is_single_binary(pairs) for pairs in counted):
         low, high = wilson(numerator, len(units), level)
-        return Estimate(value, low, high, numerator, denominator, len(units), "wilson")
-    low, high = _bootstrap_interval(units, samples, seed, level)
-    return Estimate(value, low, high, numerator, denominator, len(units), "bootstrap")
+    else:
+        low, high = _bootstrap_interval(units, samples, seed, level)
+    return Estimate(value, low, high, numerator, denominator, len(units))
 
 
 def _is_single_binary(pairs: Sequence[tuple[float, float]]) -> bool:
@@ -124,18 +134,18 @@ def _without_float_error(mean: float) -> float:
 
 def paired_difference(
     a: Metric, b: Metric, *, samples: int = 2000, seed: int = 0, level: float = 0.95
-) -> Estimate:
+) -> Difference:
     values_a = _question_values(a)
     values_b = _question_values(b)
     diffs = [values_b[q] - values_a[q] for q in values_a if q in values_b]
     if not diffs:
-        return Estimate(None, None, None, 0.0, 0.0, 0, "none")
-    total = sum(diffs)
-    value = _without_float_error(total / len(diffs))
+        return Difference(None, None, None, 0, 0)
+    value = _without_float_error(sum(diffs) / len(diffs))
+    changed = sum(diff != 0 for diff in diffs)
     if len(diffs) == 1:
-        return Estimate(value, None, None, total, 1.0, 1, "none")
+        return Difference(value, None, None, 1, changed)
 
     rng = random.Random(seed)
     draws = [_without_float_error(sum(rng.choices(diffs, k=len(diffs))) / len(diffs)) for _ in range(samples)]
     low, high = _percentile_interval(draws, level)
-    return Estimate(value, low, high, total, float(len(diffs)), len(diffs), "bootstrap")
+    return Difference(value, low, high, len(diffs), changed)

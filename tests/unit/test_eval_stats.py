@@ -51,7 +51,6 @@ def test_cohen_kappa():
 def test_estimate_single_binary_run_uses_wilson():
     metric = {f"q{i}": [(1, 1)] for i in range(8)} | {"q8": [(0, 1)], "q9": [(0, 1)]}
     e = estimate(metric)
-    assert e.method == "wilson"
     assert e.value == pytest.approx(0.8)
     assert (e.numerator, e.denominator, e.questions) == (8, 10, 10)
     assert (e.low, e.high) == wilson(8, 10)
@@ -63,7 +62,6 @@ def test_estimate_value_is_ratio_of_sums_not_mean_of_ratios():
     e = estimate(metric)
     assert e.value == 0.25
     assert (e.numerator, e.denominator, e.questions) == (1, 4, 2)
-    assert e.method == "bootstrap"
     # resampled ratios are 1 (p=.25), 0.25 (p=.5) or 0 (p=.25); a mean of ratios would give 0.5 for the middle
     assert (e.low, e.high) == (0, 1)
     middle = estimate(metric, level=0.2)
@@ -71,8 +69,9 @@ def test_estimate_value_is_ratio_of_sums_not_mean_of_ratios():
 
 
 def test_estimate_counts_only_binary_single_runs_as_wilson():
+    # Every resample has the ratio 1; the Wilson interval of 3 successes in 2 questions does not exist.
     e = estimate({"a": [(2, 2)], "b": [(1, 1)]})
-    assert e.method == "bootstrap"
+    assert (e.low, e.high) == (1, 1)
 
 
 def test_estimate_resamples_questions_not_runs():
@@ -80,7 +79,6 @@ def test_estimate_resamples_questions_not_runs():
     # is far wider than the interval from treating the 15 runs as independent
     metric = {"a": [(1, 1)] * 5, "b": [(0, 1)] * 5, "c": [(1, 1)] * 5}
     e = estimate(metric)
-    assert e.method == "bootstrap"
     assert e.value == pytest.approx(2 / 3)
     assert e.questions == 3
     # a resample of three questions is all-b with probability 1/27 and all-a/c with 8/27
@@ -109,7 +107,7 @@ def test_estimate_is_deterministic_per_seed():
 
 def test_estimate_degenerate_inputs():
     empty = estimate({})
-    assert (empty.value, empty.low, empty.high, empty.questions, empty.method) == (None, None, None, 0, "none")
+    assert (empty.value, empty.low, empty.high, empty.questions) == (None, None, None, 0)
     assert estimate({"a": [(0, 0)]}).value is None
     single = estimate({"a": [(3, 4), (1, 4)]})
     assert single.value == 0.5
@@ -122,7 +120,6 @@ def test_estimate_ignores_zero_denominator_questions_in_sampling():
     e = estimate(metric)
     assert e.questions == 2
     assert e.value == 0.5
-    assert e.method == "wilson"
     assert (e.low, e.high) == wilson(1, 2)
 
 
@@ -141,10 +138,7 @@ def test_paired_difference_uses_per_question_ratio_then_mean():
     }
     e = paired_difference(a, b)
     assert e.value == pytest.approx(0.5)  # ((1 - .5) + (.5 - 0)) / 2
-    assert e.numerator == pytest.approx(1.0)
-    assert e.denominator == 2
-    assert e.questions == 2
-    assert e.method == "bootstrap"
+    assert (e.questions, e.changed) == (2, 2)
 
 
 def test_paired_difference_direction_and_constant_shift():
@@ -188,12 +182,13 @@ def test_paired_difference_is_exactly_zero_where_differences_cancel():
     e = paired_difference(on, off)
     assert e.high == 0.0
     assert math.copysign(1.0, e.high) == 1.0
+    assert (e.questions, e.changed) == (62, 5)
 
 
 def test_paired_difference_degenerate_inputs():
     none = paired_difference({"a": [(1, 1)]}, {"b": [(1, 1)]})
-    assert (none.value, none.low, none.high, none.questions, none.method) == (None, None, None, 0, "none")
+    assert (none.value, none.low, none.high, none.questions, none.changed) == (None, None, None, 0, 0)
     one = paired_difference({"a": [(1, 4)]}, {"a": [(3, 4)]})
     assert one.value == 0.5
     assert (one.low, one.high) == (None, None)
-    assert (one.numerator, one.denominator, one.questions) == (0.5, 1, 1)
+    assert (one.questions, one.changed) == (1, 1)

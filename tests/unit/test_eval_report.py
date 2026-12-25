@@ -308,8 +308,8 @@ def test_compare_runs_takes_second_minus_first(tmp_path):
 
     refusal = _row(report, "误拒率")
     assert refusal[1:4] == ["100.0%", "0.0%", "-100.0%"]
-    assert refusal[5:] == ["3", "是"]
-    assert _row(report, "金标故事引用率")[4:] == ["0.0% 至 0.0%", "3", "否"]
+    assert refusal[5:] == ["3", "3", "是"]
+    assert _row(report, "金标故事引用率")[4:] == ["0.0% 至 0.0%", "3", "0", "否"]
 
     cases = _behavior_cases()
     first = _write(tmp_path / "b1", _outcome_turns({"X": [False], "Y": [True], "U": [True, True]}))

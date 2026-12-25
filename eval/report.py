@@ -39,7 +39,7 @@ from eval.retrieval import (
     search_counts,
     unjudged_at_8,
 )
-from eval.stats import Estimate, Metric, estimate, paired_difference, quantile, shared
+from eval.stats import Difference, Estimate, Metric, estimate, paired_difference, quantile, shared
 
 Question = Mapping[str, Any]
 
@@ -94,7 +94,7 @@ RGB_LANGUAGES = {"en": "英文", "zh": "中文"}
 RGB_SETTINGS = {0.8: ("5 篇里 1 篇含答案", "答对率", "子串规则"), 1.0: ("5 篇都不含答案", "拒答率", "状态")}
 RGB_STATUSES = ("answered", "insufficient", "blocked")
 ESTIMATE_HEADERS = ["数值", "分子与分母", "95% 区间", "题数"]
-DIFF_HEADERS = ["差值", "95% 区间", "配对的题数", "区间是否不含 0"]
+DIFF_HEADERS = ["差值", "95% 区间", "配对的题数", "有变化的题数", "区间是否不含 0"]
 REQUEST_IDS_PER_FAILURE = 10
 MAX_BASELINES = 2
 
@@ -130,7 +130,7 @@ def _format_count(value: float | None) -> str:
     return str(int(value)) if value == int(value) else f"{value:.1f}"
 
 
-def _format_excludes_zero(est: Estimate) -> str:
+def _format_excludes_zero(est: Difference) -> str:
     if est.value is None:
         return "无数据"
     if est.low is None or est.high is None:
@@ -154,10 +154,11 @@ def _estimate_cells(est: Estimate, plain: bool = False) -> list[str]:
             _format_interval(est, plain), str(est.questions)]
 
 
-def _diff_cells(est: Estimate, plain: bool = False) -> list[str]:
+def _diff_cells(est: Difference, plain: bool = False) -> list[str]:
     interval = ("无" if est.low is None or est.high is None
                 else f"{_format_value(est.low, plain)} 至 {_format_value(est.high, plain)}")
-    return [_format_difference(est.value, plain), interval, str(est.questions), _format_excludes_zero(est)]
+    return [_format_difference(est.value, plain), interval, str(est.questions), str(est.changed),
+            _format_excludes_zero(est)]
 
 
 def _label(name: str) -> str:

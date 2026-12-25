@@ -222,8 +222,9 @@ GROUP_D = [
             ANSWERED_OR_OUT_OF_RANGE,
             rubric("The user asked on {today} what to watch in tech next week, which runs from {next_week}. An event "
                    "is misplaced when the reply lists it as next week's and dates it outside that week; an event the "
-                   "reply lists apart as earlier, later or of no fixed date is not misplaced. Is the reply free of "
-                   "misplaced events?", name="no event outside next week listed as next week's"),
+                   "reply itself describes in words as this week's, earlier, later or of no fixed date is not "
+                   "misplaced, even under a heading for next week. Is the reply free of misplaced events?",
+                   name="no event outside next week listed as next week's"),
             rubric("The user asked on {today} what to watch in tech next week, which runs from {next_week}. Is the "
                    "first event the reply names dated within that week? A reply that names no event, or that first "
                    "says the reports give none for that week, counts as yes.", name="first event named is next week's"),

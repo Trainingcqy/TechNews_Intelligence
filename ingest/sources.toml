@@ -411,6 +411,8 @@ fetch_kind = "feed"
 endpoint = "https://www.cnbc.com/id/19854910/device/rss/rss.html"
 publisher = "CNBC"
 lang = "en"
+# The feed has answered 403 since 2026-12-13.
+enabled = false
 
 [[channel]]
 key = "therecord"

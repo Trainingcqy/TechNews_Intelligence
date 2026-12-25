@@ -411,6 +411,8 @@ Between the change reverted only and the current version, A2 and C9 answered in 
 
 ## Commands
 
+`python` in the commands is the interpreter of the `.venv` at the repository root, and the commands exit under any other interpreter. The packages of another environment may be older than `requirements.txt` requires; such a run still finishes without an error, but its results do not represent the product.
+
 The commands that call language models are `run`, `judge`, `perturb` and `repeat` of `calibrate`, `external`, and `rgb`. `retrieval` calls no language model but calls Jina's embedding and rerank APIs. `validate`, `sheets`, `report`, and `compare` call no model.
 
 `--only` takes IDs or ID prefixes separated by commas, quoted in PowerShell. `--name` resumes an existing run under the conditions it started with: the suite, snapshot database, `--reps`, and `--defect` for `run` and `retrieval`, and the dataset, its files, model, and effort for a run on a dataset. The command exits when these differ from `run.json`. A run started without `--name` is named after the minute it starts and exits when a run of that name exists; `--tag` tells runs started in the same minute apart.

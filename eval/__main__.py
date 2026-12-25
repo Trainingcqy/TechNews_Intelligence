@@ -22,6 +22,14 @@ QUESTIONS_FILE = EVAL_DIR / "benchmark" / "questions.jsonl"
 REPS = {"behavior": 5, "benchmark": 3}
 
 
+def _require_project_venv() -> None:
+    """Exit under any interpreter but the one in .venv. Another one can hold packages older than requirements.txt
+    asks for: a run then still finishes without an error, and its records do not describe the product."""
+    venv = EVAL_DIR.parent / ".venv"
+    if Path(sys.prefix).resolve() != venv.resolve():
+        raise SystemExit(f"python -m eval runs only under the interpreter in {venv}; this one is {sys.executable}")
+
+
 def _run_dir(prefix: str, name: str | None, tag: str | None) -> Path:
     """The directory of the run named by --name, else the new directory of a run named after the minute it starts.
     Creating that directory here is what keeps two runs started in the same minute from sharing it."""
@@ -282,6 +290,7 @@ def _compare(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    _require_project_venv()
     from eval.judge import DEFAULT_MODEL
 
     parser = argparse.ArgumentParser(prog="python -m eval")

@@ -28,6 +28,18 @@ def test_a_new_run_does_not_take_the_directory_of_a_run_started_in_the_same_minu
     assert cli._run_dir("benchmark", first.name, None) == first
 
 
+def test_the_commands_run_only_under_the_project_venv(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "RUNS_DIR", tmp_path / "runs")
+
+    monkeypatch.setattr(cli.sys, "prefix", str(tmp_path))
+    with pytest.raises(SystemExit, match="runs only under"):
+        cli.main(["compare", "first", "second"])
+
+    monkeypatch.setattr(cli.sys, "prefix", str(cli.EVAL_DIR.parent / ".venv"))
+    with pytest.raises(SystemExit, match="no run named first"):
+        cli.main(["compare", "first", "second"])
+
+
 @pytest.mark.parametrize(("condition", "changed"), [
     ("dataset", {"dataset": "rgb"}), ("files_sha256", {"data_text": "[2]"}), ("model", {"model": "other"}),
     ("effort", {"effort": "low"}),

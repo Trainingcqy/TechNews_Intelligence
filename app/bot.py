@@ -6,7 +6,6 @@ import asyncio
 import logging
 import time
 from weakref import WeakValueDictionary
-from urllib.parse import urlparse, unquote
 
 from cachetools import TTLCache
 from telegram import Update, BotCommand
@@ -178,47 +177,8 @@ def _schedule_delete_messages(context: ContextTypes.DEFAULT_TYPE, chat_id: int, 
 import html as html_mod
 
 
-_LINK_PATTERN = re.compile(r"\[([^\]]+)\]\((https?://[^\s<>\]\)\}`]+)\)|(https?://[^\s<>\]\)\}`]+)")
-
-
-def _fallback_title_from_url(url: str) -> str:
-    """A title made from the URL's last path segment, or its host when the path has none."""
-    try:
-        parsed = urlparse(url)
-        host = parsed.netloc.lower().removeprefix("www.")
-        last_segment = unquote(parsed.path.strip("/").split("/")[-1]).strip()
-        title = re.sub(r"\.(html?|php)$", "", last_segment, flags=re.IGNORECASE)
-        title = re.sub(r"[-_]+", " ", title).strip()
-        if not title:
-            return host or url
-        return title if len(title) <= 80 else title[:77] + "..."
-    except Exception:
-        return url
-
-
 def _render_anchor(url: str, text: str) -> str:
     return f'<a href="{html_mod.escape(url, quote=True)}">{html_mod.escape(text)}</a>'
-
-
-def _render_link(match: re.Match[str], title_by_url: dict[str, str]) -> str:
-    """The anchor for a markdown link or a bare URL; punctuation that ends a bare URL stays outside the anchor."""
-    if match.group(1) is not None:
-        return _render_anchor(match.group(2), match.group(1).strip())
-    matched = match.group(3)
-    url = matched.rstrip(".,;:!?")
-    title = (title_by_url.get(url) or "").strip() or _fallback_title_from_url(url)
-    return _render_anchor(url, title) + html_mod.escape(matched[len(url):])
-
-
-def _escape_and_linkify(text: str, title_by_url: dict[str, str]) -> str:
-    html_parts: list[str] = []
-    cursor = 0
-    for match in _LINK_PATTERN.finditer(text):
-        html_parts.append(html_mod.escape(text[cursor:match.start()]))
-        html_parts.append(_render_link(match, title_by_url))
-        cursor = match.end()
-    html_parts.append(html_mod.escape(text[cursor:]))
-    return "".join(html_parts)
 
 
 def _linkify_numeric_citations_html(html_text: str, url_by_citation: dict[str, str]) -> str:
@@ -236,7 +196,7 @@ def _linkify_numeric_citations_html(html_text: str, url_by_citation: dict[str, s
     return "".join(parts)
 
 
-def _render_body_line(line: str, title_by_url: dict[str, str]) -> str:
+def _render_body_line(line: str) -> str:
     """Keep bold only for short segment-summary labels, plain text otherwise.
 
     Supported bold patterns:
@@ -256,20 +216,18 @@ def _render_body_line(line: str, title_by_url: dict[str, str]) -> str:
     if prefix_match:
         indent, label, colon, detail = prefix_match.groups()
         prefix = f"{html_mod.escape(indent)}<b>{html_mod.escape(label)}</b>{html_mod.escape(colon)}"
-        return f"{prefix} {_escape_and_linkify(detail, title_by_url)}" if detail else prefix
+        return f"{prefix} {html_mod.escape(detail)}" if detail else prefix
 
-    plain = re.sub(r"\*\*(.+?)\*\*", r"\1", line)
-    plain = re.sub(r"`(https?://[^`]+)`", r"\1", plain)
-    return _escape_and_linkify(plain, title_by_url)
+    return html_mod.escape(re.sub(r"\*\*(.+?)\*\*", r"\1", line))
 
 
-def _render_line(line: str, title_by_url: dict[str, str]) -> str | None:
+def _render_line(line: str) -> str | None:
     """One answer line as HTML whose citations are not linked yet; None for a heading without text."""
     stripped = line.strip()
     if stripped.startswith("#"):
         title = re.sub(r"\*\*(.+?)\*\*", r"\1", stripped.lstrip("#").strip())
         return f"<b>{html_mod.escape(title)}</b>" if title else None
-    return _render_body_line(line, title_by_url)
+    return _render_body_line(line)
 
 
 def _chunk_by_lines(text: str, max_len: int = 4096) -> list[str]:
@@ -300,10 +258,9 @@ def _format_for_telegram(text: str, sources=()) -> str:
     - everything else is HTML-escaped, so that Telegram can parse it
     """
     url_by_citation = {str(s.n): s.url for s in sources}
-    title_by_url = {s.url: s.title for s in sources}
     html_lines = []
     for line in text.split("\n"):
-        html_line = _render_line(line, title_by_url)
+        html_line = _render_line(line)
         if html_line is not None:
             html_lines.append(_linkify_numeric_citations_html(html_line, url_by_citation))
     if sources:

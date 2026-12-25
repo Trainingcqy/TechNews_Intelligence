@@ -26,12 +26,7 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-TRACE_STATIC_DIR = Path(
-    os.getenv(
-        "TRACE_DASHBOARD_STATIC_DIR",
-        str(Path(__file__).resolve().parents[1] / "web" / "trace" / "dist"),
-    )
-)
+TRACE_STATIC_DIR = Path(__file__).resolve().parents[1] / "web" / "trace" / "dist"
 
 _RUN_COLUMNS = ("request_id, thread_id, channel, user_message, status, error_code, error_message, exception, "
                 "started_at, latency_ms, token_usage, warnings, output")
@@ -103,7 +98,6 @@ def list_runs(
     channel: str | None = Query(default=None),
     thread_id: str | None = Query(default=None),
     q: str | None = Query(default=None),
-    started_from: str | None = Query(default=None),
     started_to: str | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
@@ -127,11 +121,10 @@ def list_runs(
         filters.append("(user_message ILIKE %s OR request_id ILIKE %s OR COALESCE(thread_id, '') ILIKE %s "
                        "OR COALESCE(error_code, '') ILIKE %s)")
         params.extend([term] * 4)
-    for value, operator, name in ((started_from, ">=", "started_from"), (started_to, "<=", "started_to")):
-        parsed = _parse_datetime(value, field_name=name)
-        if parsed is not None:
-            filters.append(f"started_at {operator} %s")
-            params.append(parsed)
+    latest_start = _parse_datetime(started_to, field_name="started_to")
+    if latest_start is not None:
+        filters.append("started_at <= %s")
+        params.append(latest_start)
 
     where = f"WHERE {' AND '.join(filters)}" if filters else ""
     total_row = _fetch_one(f"SELECT COUNT(*) AS total FROM public.agent_runs {where}", tuple(params))

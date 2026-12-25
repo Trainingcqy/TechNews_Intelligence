@@ -71,7 +71,6 @@ def env(monkeypatch: pytest.MonkeyPatch):
 
     def _append(thread_id, token_id, message, metadata=None):
         state.appended.append((thread_id, token_id, message, metadata))
-        return {"id": len(state.appended)}
 
     def _record_turn(user_key, answer):
         state.recorded.append((user_key, answer, len(state.appended)))
@@ -87,7 +86,7 @@ def env(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(chat_service, "load_history_for_token", _load_history)
     monkeypatch.setattr(chat_service, "load_messages_for_token", _load_messages)
     monkeypatch.setattr(chat_service, "append_message_for_token", _append)
-    monkeypatch.setattr(chat_service, "create_thread", lambda **_k: {"thread_id": "thread-new"})
+    monkeypatch.setattr(chat_service, "create_thread", lambda **_k: "thread-new")
     monkeypatch.setattr(chat_service.memory, "record_turn", _record_turn)
     monkeypatch.setattr(
         quota, "reserve_quota_or_notify_403", lambda _t, **_k: {"remaining": 4, "quota": 10, "tier": 0, "unlimited": False}

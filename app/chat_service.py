@@ -123,11 +123,7 @@ def create_thread_for_request(body: ChatRequest, token_info: dict) -> str:
         "email": str(token_info.get("email", "") or ""),
         "token_id": token_info.get("id"),
     }
-    row = create_thread(channel="web", subject=subject, metadata=metadata)
-    thread_id = str(row.get("thread_id", "")).strip()
-    if not thread_id:
-        raise RuntimeError("conversation thread creation returned empty thread_id")
-    return thread_id
+    return create_thread(channel="web", subject=subject, metadata=metadata)
 
 
 def persist_conversation_turn(
@@ -262,7 +258,7 @@ async def handle_chat_request(body: ChatRequest, token_info: dict, request_id: s
     turn = await asyncio.to_thread(prepare_chat_turn, body, token_info, request_id)
     try:
         answer = await asyncio.to_thread(run_agent_turn, turn)
-    except (HTTPException, asyncio.CancelledError):
+    except asyncio.CancelledError:
         # Synchronous: in a cancelled request another await can be cancelled before the refund runs.
         quota_service.refund_reserved_quota(token_info)
         raise

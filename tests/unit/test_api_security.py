@@ -161,9 +161,8 @@ def test_request_access_resends_existing_unlimited_token(api_mod, monkeypatch: p
     sent: list[tuple[str, str, int]] = []
     monkeypatch.setattr(service, "send_token_email", lambda email, token, quota: sent.append((email, token, quota)) or True)
 
-    result = service.request_access_token("admin@example.com")
+    service.request_access_token("admin@example.com")
 
-    assert result["request_id"] is None
     assert sent == [("admin@example.com", "existing-token", 200)]
     assert not any("INSERT INTO access_tokens" in sql for sql, _params in conn.executed)
 
@@ -183,7 +182,7 @@ def test_request_access_issues_no_second_token_to_an_email_whose_quota_is_used_u
 
     result = service.request_access_token("user@example.com")
 
-    assert result == {"message": service._RESENT_MESSAGE_BY_STATUS[status], "request_id": None}
+    assert result == {"message": service._RESENT_MESSAGE_BY_STATUS[status]}
     assert sent == [("user@example.com", "existing-token", 0)]
     assert not any("INSERT INTO access_tokens" in sql for sql, _params in conn.executed)
 
@@ -215,26 +214,22 @@ def test_get_quota_returns_unlimited_flag_and_nonnegative_remaining(
     assert result.unlimited is True
 
 
-def test_verify_token_returns_tier_and_unlimited(api_mod, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: ANN001
+def test_verify_token_returns_unlimited(api_mod, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: ANN001
     service = api_mod.access_token_service
-    _install_conn(
-        service, monkeypatch, {"FROM access_tokens": (7, "admin@example.com", 200, 201, "active", False, 3, True)}
-    )
+    _install_conn(service, monkeypatch, {"FROM access_tokens": (7, "admin@example.com", True)})
 
     result = service.verify_token("token")
 
     assert result["id"] == 7
-    assert result["tier"] == 3
     assert result["unlimited"] is True
 
 
 def test_reserve_quota_allows_unlimited_accounts(api_mod, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: ANN001
     quota_mod = api_mod.chat_service.quota_service
-    conn = _install_conn(quota_mod, monkeypatch, {"RETURNING used, quota, tier": (201, 200, 3, False, True)})
+    conn = _install_conn(quota_mod, monkeypatch, {"RETURNING used, quota, tier": (201, 200, 3, True)})
 
     result = quota_mod.reserve_quota_or_403({"id": 7, "email": "admin@example.com"})
 
-    assert result["used"] == 201
     assert result["quota"] == 200
     assert result["tier"] == 3
     assert result["unlimited"] is True
@@ -494,7 +489,6 @@ def _install_token_thread_memory(chat_mod, monkeypatch: pytest.MonkeyPatch):  # 
             raise chat_mod.ConversationThreadNotFoundError(thread_id)
         row["history"].append(message)
         append_calls.append((str(thread_id), int(token_id), message))
-        return {"thread_id": thread_id}
 
     monkeypatch.setattr(chat_mod, "load_history_for_token", _load_history_for_token)
     monkeypatch.setattr(chat_mod, "append_message_for_token", _append_message_for_token)
@@ -505,13 +499,10 @@ def _install_chat_route(api_mod, monkeypatch: pytest.MonkeyPatch, token_id: int,
     token_state = {
         "id": token_id,
         "email": email,
-        "quota": 10,
-        "used": 0,
-        "status": "active",
     }
     api_mod.app.dependency_overrides[api_mod._verify_token] = lambda: dict(token_state)  # pylint: disable=protected-access
     monkeypatch.setattr(api_mod.rate_limit, "check_rate_limit", lambda *_a, **_k: None)
-    monkeypatch.setattr(api_mod.chat_service.quota_service, "reserve_quota_or_notify_403", lambda *_a, **_k: {"remaining": 4, "quota": 10, "used": 6})
+    monkeypatch.setattr(api_mod.chat_service.quota_service, "reserve_quota_or_notify_403", lambda *_a, **_k: {"remaining": 4, "quota": 10})
     monkeypatch.setattr(api_mod.chat_service.quota_service, "mark_quota_exhausted_and_notify", lambda *_a, **_k: None)
     monkeypatch.setattr(api_mod.chat_service.quota_service, "refund_reserved_quota", lambda *_a, **_k: None)
     return _install_token_thread_memory(api_mod.chat_service, monkeypatch)

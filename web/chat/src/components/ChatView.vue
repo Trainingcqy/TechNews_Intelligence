@@ -213,7 +213,7 @@ function updateQuota(remaining, total, status, unlimited = false) {
   quotaText.value = `剩余 ${safeRemaining}/${safeTotal} 次`;
   quotaLow.value = safeRemaining <= 3;
 
-  if ((status === "pending" || status === "exhausted") && safeRemaining <= 0) {
+  if (status === "pending" && safeRemaining <= 0) {
     showQuotaExhausted("pending");
   } else if (status === "capped" && safeRemaining <= 0) {
     showQuotaExhausted("capped");

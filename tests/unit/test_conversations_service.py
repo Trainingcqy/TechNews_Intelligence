@@ -45,30 +45,18 @@ def test_append_message_for_token_checks_thread_ownership(monkeypatch: pytest.Mo
     created_at = datetime(2026, 4, 12, 13, 0, 0, tzinfo=timezone.utc)
     payload = {"role": "model", "parts": [{"text": "ack"}]}
     cursor = _FakeCursor(
-        fetchone_values=[
-            (1,),
-            (
-                10,
-                "thread-001",
-                "model",
-                [{"text": "ack"}],
-                payload,
-                {"source": "web"},
-                created_at,
-            ),
-        ],
+        fetchone_values=[(1,), (created_at,)],
     )
     monkeypatch.setattr(conv_mod, "Json", lambda value: value)
     monkeypatch.setattr(conv_mod, "db_transaction", _db_context(cursor))
 
-    out = conv_mod.append_message_for_token(
+    conv_mod.append_message_for_token(
         "thread-001",
         7,
         payload,
         metadata={"source": "web"},
     )
 
-    assert out["id"] == 10
     assert "channel = 'web'" in cursor.calls[0][0]
     assert "metadata->>'token_id' = %s" in cursor.calls[0][0]
     assert cursor.calls[0][1] == ("thread-001", "7")
@@ -93,20 +81,19 @@ def test_load_history_for_token_checks_thread_ownership(monkeypatch: pytest.Monk
     cursor = _FakeCursor(
         fetchone_values=[(1,)],
         fetchall_value=[
-            ({"role": "user", "parts": [{"text": "hello"}]}, "user", [{"text": "hello"}]),
-            ({"role": "model", "parts": [{"text": "ack"}]}, "model", [{"text": "ack"}]),
+            ({"role": "model", "parts": [{"text": "ack"}]},),
+            ({"role": "user", "parts": [{"text": "hello"}]},),
         ],
     )
     monkeypatch.setattr(conv_mod, "db_cursor", _db_context(cursor))
 
-    history = conv_mod.load_history_for_token("thread-001", 7)
+    history = conv_mod.load_history_for_token("thread-001", 7, limit=40)
 
-    assert len(history) == 2
+    assert [message["role"] for message in history] == ["user", "model"]
     assert "channel = 'web'" in cursor.calls[0][0]
     assert "metadata->>'token_id' = %s" in cursor.calls[0][0]
     assert cursor.calls[0][1] == ("thread-001", "7")
-    assert "ORDER BY id ASC" in cursor.calls[1][0]
-    assert cursor.calls[1][1] == ("thread-001",)
+    assert cursor.calls[1][1] == ("thread-001", 40)
 
 
 def test_load_history_for_token_raises_when_thread_not_owned(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -114,7 +101,7 @@ def test_load_history_for_token_raises_when_thread_not_owned(monkeypatch: pytest
     monkeypatch.setattr(conv_mod, "db_cursor", _db_context(cursor))
 
     with pytest.raises(conv_mod.ConversationThreadNotFoundError):
-        conv_mod.load_history_for_token("thread-001", 8)
+        conv_mod.load_history_for_token("thread-001", 8, limit=40)
 
 
 def test_list_threads_for_token_lists_owned_threads_with_messages(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -140,10 +127,10 @@ def test_load_messages_for_token_reads_the_latest_messages_of_every_web_thread_o
 ) -> None:
     first, second = (datetime(2026, 11, 25, 6, minute, tzinfo=timezone.utc) for minute in (0, 1))
     model = {"role": "model", "parts": [{"text": "回答 [1]"}], "sources": [{"n": 1, "url": "https://a.com/1"}]}
-    # Newest first, as the query returns them; a row without a payload falls back to its role and parts.
+    # Newest first, as the query returns them.
     cursor = _FakeCursor(fetchall_value=[
-        (31, "thread-002", second, model, "model", [{"text": "回答 [1]"}]),
-        (30, "thread-001", first, None, "user", [{"text": "问题"}]),
+        (31, "thread-002", second, model),
+        (30, "thread-001", first, {"role": "user", "parts": [{"text": "问题"}]}),
     ])
     monkeypatch.setattr(conv_mod, "db_cursor", _db_context(cursor))
 

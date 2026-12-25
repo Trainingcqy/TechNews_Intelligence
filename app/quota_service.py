@@ -34,7 +34,7 @@ def reserve_quota_or_403(token_info: dict) -> dict:
             UPDATE access_tokens
             SET used = used + 1
             WHERE id = %s AND (unlimited OR used < quota)
-            RETURNING used, quota, tier, notified, unlimited
+            RETURNING used, quota, tier, unlimited
             """,
             (token_info["id"],),
         )
@@ -44,15 +44,13 @@ def reserve_quota_or_403(token_info: dict) -> dict:
             cur.close()
             raise HTTPException(status_code=403, detail=QUOTA_EXHAUSTED_DETAIL)
 
-        used, quota, tier, notified, unlimited = row
+        used, quota, tier, unlimited = row
         conn.commit()
         cur.close()
         return {
-            "used": int(used),
             "quota": int(quota),
             "remaining": max(int(quota - used), 0),
             "tier": int(tier),
-            "notified": bool(notified),
             "unlimited": bool(unlimited),
         }
     except HTTPException:

@@ -22,7 +22,7 @@ def verify_token(token: str) -> dict:
         cur = conn.cursor()
         cur.execute(
             """
-            SELECT id, email, quota, used, status, notified, tier, unlimited
+            SELECT id, email, unlimited
             FROM access_tokens
             WHERE token = %s
             """,
@@ -33,17 +33,12 @@ def verify_token(token: str) -> dict:
             cur.close()
             raise HTTPException(status_code=401, detail="无效的 Token")
 
-        token_id, email, quota, used, status, notified, tier, unlimited = row
+        token_id, email, unlimited = row
         cur.close()
         return {
             "id": int(token_id),
             "email": email,
             "token": token,
-            "quota": int(quota),
-            "used": int(used),
-            "status": str(status or ""),
-            "notified": bool(notified),
-            "tier": int(tier),
             "unlimited": bool(unlimited),
         }
     finally:
@@ -82,7 +77,7 @@ def request_access_token(email: str) -> dict:
             remaining = int(quota) if unlimited else max(int(quota) - int(used), 0)
             status = quota_service.status_from_reservation(
                 {"unlimited": unlimited, "remaining": remaining, "tier": tier})
-            message, record_id = _RESENT_MESSAGE_BY_STATUS[status], None
+            message = _RESENT_MESSAGE_BY_STATUS[status]
         else:
             token, remaining = secrets.token_urlsafe(32), quota_service.DEFAULT_QUOTA
             cur.execute(
@@ -104,7 +99,7 @@ def request_access_token(email: str) -> dict:
     # A token whose mail failed stays stored, so the next request sends the same one.
     if not send_token_email(email, token, remaining):
         raise HTTPException(status_code=503, detail="邮件发送失败，请稍后重试")
-    return {"message": message, "request_id": record_id}
+    return {"message": message}
 
 
 def find_quota(token: str) -> QuotaResponse | None:

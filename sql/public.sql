@@ -137,16 +137,15 @@ CREATE TABLE IF NOT EXISTS public.agent_model_io (
 
 -- 6. Performance Indexes
 CREATE INDEX IF NOT EXISTS idx_access_tokens_email ON access_tokens (email);
-CREATE INDEX IF NOT EXISTS idx_conversation_threads_recent
-    ON public.conversation_threads (COALESCE(last_message_at, created_at) DESC);
-CREATE INDEX IF NOT EXISTS idx_conversation_threads_channel_recent
-    ON public.conversation_threads (channel, COALESCE(last_message_at, created_at) DESC);
 CREATE INDEX IF NOT EXISTS idx_conversation_messages_thread_order
     ON public.conversation_messages (thread_id, id);
-CREATE INDEX IF NOT EXISTS idx_conversation_messages_thread_created
-    ON public.conversation_messages (thread_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_agent_runs_started ON public.agent_runs(started_at DESC);
 CREATE INDEX IF NOT EXISTS idx_agent_runs_thread ON public.agent_runs(thread_id, started_at);
+
+-- No query needs these three; a database created before this file stopped defining them still has them.
+DROP INDEX IF EXISTS public.idx_conversation_threads_recent;
+DROP INDEX IF EXISTS public.idx_conversation_threads_channel_recent;
+DROP INDEX IF EXISTS public.idx_conversation_messages_thread_created;
 
 -- 7. Update Trigger Function
 CREATE OR REPLACE FUNCTION update_modified_column()

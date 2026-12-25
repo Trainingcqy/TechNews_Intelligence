@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS news.channel (
     channel_id     BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     key            TEXT NOT NULL UNIQUE,
     name           TEXT NOT NULL,
-    fetch_kind     TEXT NOT NULL CHECK (fetch_kind IN ('feed', 'sitemap', 'hn')),
+    fetch_kind     TEXT NOT NULL CHECK (fetch_kind IN ('feed', 'sitemap')),
     endpoint       TEXT NOT NULL,
     purpose        TEXT NOT NULL DEFAULT 'corpus' CHECK (purpose IN ('corpus', 'reference')),
     publisher_id   BIGINT REFERENCES news.publisher (publisher_id),
@@ -42,6 +42,10 @@ CREATE TABLE IF NOT EXISTS news.channel (
     created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- CREATE TABLE IF NOT EXISTS leaves an existing table as it is, so the check is (re)created here.
+ALTER TABLE news.channel DROP CONSTRAINT IF EXISTS channel_fetch_kind_check,
+    ADD CONSTRAINT channel_fetch_kind_check CHECK (fetch_kind IN ('feed', 'sitemap'));
 
 -- 3. Article: one row per canonical URL, from discovery onwards
 CREATE TABLE IF NOT EXISTS news.article (
@@ -60,7 +64,7 @@ CREATE TABLE IF NOT EXISTS news.article (
     topics           TEXT[] NOT NULL DEFAULT '{}',
     kind             TEXT,
     taxonomy_version SMALLINT,
-    label_source     TEXT CHECK (label_source IN ('model', 'mapped')),
+    label_source     TEXT CHECK (label_source = 'model'),
     body_level       TEXT NOT NULL DEFAULT 'none' CHECK (body_level IN ('full', 'excerpt', 'none')),
 
     -- pipeline state; excluded rows are kept only so that their URLs are not inserted again: promotional content,
@@ -103,25 +107,29 @@ CREATE INDEX IF NOT EXISTS idx_article_queue ON news.article (status, next_attem
 CREATE INDEX IF NOT EXISTS idx_article_publisher ON news.article (publisher_id);
 CREATE INDEX IF NOT EXISTS idx_article_topics ON news.article USING GIN (topics);
 CREATE INDEX IF NOT EXISTS idx_article_search_tsv ON news.article USING GIN (search_tsv);
-CREATE INDEX IF NOT EXISTS idx_article_title_trgm ON news.article USING GIN (title gin_trgm_ops);
 
 -- CREATE TABLE IF NOT EXISTS leaves an existing table as it is, so checks added later are (re)created here.
--- A ready article must carry its labels; rows labelled by the legacy mapping are exempt until they are rebuilt.
+-- A ready article must carry its labels.
 ALTER TABLE news.article DROP CONSTRAINT IF EXISTS article_status_check,
     ADD CONSTRAINT article_status_check
     CHECK (status IN ('discovered', 'fetched', 'analyzed', 'embedded', 'ready', 'failed', 'excluded'));
+ALTER TABLE news.article DROP CONSTRAINT IF EXISTS article_label_source_check,
+    ADD CONSTRAINT article_label_source_check CHECK (label_source = 'model');
 ALTER TABLE news.article DROP CONSTRAINT IF EXISTS chk_article_ready_labels,
     ADD CONSTRAINT chk_article_ready_labels
-    CHECK (status <> 'ready' OR label_source = 'mapped' OR (kind IS NOT NULL AND cardinality(topics) > 0));
+    CHECK (status <> 'ready' OR (kind IS NOT NULL AND cardinality(topics) > 0));
 
 -- 4. Body text
 CREATE TABLE IF NOT EXISTS news.article_body (
     article_id BIGINT PRIMARY KEY REFERENCES news.article (article_id) ON DELETE CASCADE,
-    source     TEXT NOT NULL CHECK (source IN ('feed', 'reader', 'hn')),
+    source     TEXT NOT NULL CHECK (source IN ('feed', 'reader')),
     text       TEXT NOT NULL,
     char_count INTEGER NOT NULL,
     fetched_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+ALTER TABLE news.article_body DROP CONSTRAINT IF EXISTS article_body_source_check,
+    ADD CONSTRAINT article_body_source_check CHECK (source IN ('feed', 'reader'));
 
 -- 5. Summary embedding
 CREATE TABLE IF NOT EXISTS news.article_embedding (
@@ -140,24 +148,12 @@ CREATE TABLE IF NOT EXISTS news.sighting (
     title         TEXT,
     first_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     last_seen_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
-    score         INTEGER,
-    comment_count INTEGER,
     CONSTRAINT uq_sighting_channel_article UNIQUE (channel_id, article_id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_sighting_article ON news.sighting (article_id);
 
--- 7. Discussion text attached to a sighting (HackerNews)
-CREATE TABLE IF NOT EXISTS news.discussion (
-    sighting_id   BIGINT PRIMARY KEY REFERENCES news.sighting (sighting_id) ON DELETE CASCADE,
-    url           TEXT NOT NULL,
-    comment_total INTEGER NOT NULL,
-    text          TEXT NOT NULL,
-    char_count    INTEGER NOT NULL,
-    fetched_at    TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-
--- 8. Story membership. story_id is derived and rebuildable; assigned_at is when the article became searchable,
+-- 7. Story membership. story_id is derived and rebuildable; assigned_at is when the article became searchable,
 -- and a follow check compares it with the time of its last check, so a rebuild has to keep it.
 CREATE SEQUENCE IF NOT EXISTS news.story_id_seq;
 
@@ -171,7 +167,7 @@ CREATE TABLE IF NOT EXISTS news.story_member (
 
 CREATE INDEX IF NOT EXISTS idx_story_member_story ON news.story_member (story_id);
 
--- 9. Operational records
+-- 8. Operational records
 CREATE TABLE IF NOT EXISTS news.channel_poll (
     poll_id     BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     channel_id  BIGINT NOT NULL REFERENCES news.channel (channel_id),
@@ -197,7 +193,7 @@ CREATE TABLE IF NOT EXISTS news.stage_failure (
 CREATE INDEX IF NOT EXISTS idx_stage_failure_created ON news.stage_failure (created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_stage_failure_article ON news.stage_failure (article_id);
 
--- 10. Reference headlines (acceptance only; never joined into the corpus)
+-- 9. Reference headlines (acceptance only; never joined into the corpus)
 CREATE TABLE IF NOT EXISTS news.reference_headline (
     headline_id    BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     channel_id     BIGINT NOT NULL REFERENCES news.channel (channel_id),
@@ -210,3 +206,8 @@ CREATE TABLE IF NOT EXISTS news.reference_headline (
     first_seen_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     CONSTRAINT uq_reference_headline UNIQUE (channel_id, external_id)
 );
+
+-- No code uses these; a database created before this file stopped defining them still has them.
+DROP INDEX IF EXISTS news.idx_article_title_trgm;
+DROP TABLE IF EXISTS news.discussion;
+ALTER TABLE news.sighting DROP COLUMN IF EXISTS score, DROP COLUMN IF EXISTS comment_count;

@@ -87,7 +87,9 @@ def _load_runnable(cases: list, snapshot) -> list:
 def _run(args: argparse.Namespace) -> int:
     from eval import defects, harness, snapshot
 
-    snap = snapshot.connect(args.db)
+    # The snapshot is reached through a tunnel, where opening a connection takes far longer than a query. A turn runs
+    # several tool calls at once, so twice the workers stay open.
+    snap = snapshot.connect(args.db, idle_connections=2 * args.workers)
     if args.suite == "behavior":
         cases = _load_runnable(harness.load_behavior(), snap)
     else:

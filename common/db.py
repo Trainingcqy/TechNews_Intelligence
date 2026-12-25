@@ -18,19 +18,21 @@ _pool: psycopg2.pool.ThreadedConnectionPool | None = None
 _slots: threading.BoundedSemaphore | None = None
 
 
-def init_db_pool(maxconn: int = 30):
+def init_db_pool(maxconn: int = 30, minconn: int = 1):
     """Create the connection pool from the environment.
 
     A step runs up to five tool calls at once, and check_follows up to eight searches, each holding a
-    connection; when the pool is full, get_conn waits up to CONN_WAIT_SEC seconds and then raises. Connections
-    above minconn close when returned, so maxconn only caps concurrency.
+    connection; when the pool is full, get_conn waits up to CONN_WAIT_SEC seconds and then raises. The pool opens
+    minconn connections at once and keeps that many idle; a connection returned above that closes, so maxconn only
+    caps concurrency. A process far from the database raises minconn, because each new connection costs it several
+    round trips.
     """
     global _pool, _slots
     if _pool is not None:
         return
     _slots = threading.BoundedSemaphore(maxconn)
     _pool = psycopg2.pool.ThreadedConnectionPool(
-        minconn=1,
+        minconn=minconn,
         maxconn=maxconn,
         host=os.getenv("DB_HOST", "127.0.0.1"),
         port=int(os.getenv("DB_PORT", "5555")),
@@ -51,14 +53,15 @@ def get_conn():
     if not _slots.acquire(timeout=CONN_WAIT_SEC):
         raise psycopg2.pool.PoolError("connection pool exhausted")
     try:
-        conn = _pool.getconn()
-        try:
-            conn.poll()
-        except psycopg2.Error:
-            # The server closed it while it was idle, as a restart does; the pool keeps one idle connection at most.
-            _pool.putconn(conn, close=True)
+        # The server closes idle connections when it restarts, and every idle one of the pool can be in that state.
+        for _ in range(_pool.minconn):
             conn = _pool.getconn()
-        return conn
+            try:
+                conn.poll()
+                return conn
+            except psycopg2.Error:
+                _pool.putconn(conn, close=True)
+        return _pool.getconn()
     except BaseException:
         _slots.release()
         raise

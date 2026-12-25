@@ -25,8 +25,9 @@ class Snapshot:
     articles: int
 
 
-def connect(db: str) -> Snapshot:
-    """Point the process at database `db` and return its snapshot row; exit unless it is a snapshot."""
+def connect(db: str, *, idle_connections: int = 1) -> Snapshot:
+    """Point the process at database `db` and return its snapshot row; exit unless it is a snapshot. The pool keeps
+    `idle_connections` connections open between uses."""
     if common.db.is_pool_open():
         raise SystemExit(
             f"cannot connect to {db}: the database pool is already open, so the process is connected to "
@@ -35,6 +36,7 @@ def connect(db: str) -> Snapshot:
     # Set before load_env, which keeps variables already present, so the given name wins over .env.
     os.environ["DB_NAME"] = db
     script_env.load_env()
+    common.db.init_db_pool(minconn=idle_connections)
     try:
         with common.db.db_cursor() as (_, cur):
             cur.execute("SELECT name, taken_at, source_db, articles FROM public.eval_snapshot")

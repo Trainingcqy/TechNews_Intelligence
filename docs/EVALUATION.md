@@ -50,7 +50,7 @@ Runner rules:
 - The `now` argument of `run_turn` fixes the current time within a turn; product entry points do not pass it and use the system time.
 - The runner does the work of the entry layer: it keeps conversation records and calls `memory.record_turn` when the answer is `answered`.
 - The request record of each turn and the report text the synthesis model received are written to `turns.jsonl`, and the run conditions to `run.json`. `judge`, `report`, and `compare` read only these files and do not connect to the database.
-- By default, 4 cases run in parallel. Running the same run name again skips cases with complete records and reruns cases that contain `error` or degraded turns.
+- By default, 4 cases run in parallel, and the process keeps twice as many database connections open: through an SSH tunnel to the snapshot database, opening a connection takes several times as long as a query on an open one. Running the same run name again skips cases with complete records and reruns cases that contain `error` or degraded turns.
 
 ## Evaluation suites
 

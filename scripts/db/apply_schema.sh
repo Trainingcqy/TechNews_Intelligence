@@ -17,7 +17,6 @@ Usage:
   bash scripts/db/apply_schema.sh
 
 Applies idempotent database schema DDL.
-Seed SQL is deliberately excluded from this deployment path.
 EOF
 }
 

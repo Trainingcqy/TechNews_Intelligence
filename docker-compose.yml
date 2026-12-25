@@ -57,7 +57,6 @@ services:
       ADMIN_EMAIL: ${ADMIN_EMAIL}
       HTTP_PROXY: ${HTTP_PROXY:-}
       HTTPS_PROXY: ${HTTPS_PROXY:-}
-      NO_PROXY: localhost,127.0.0.1,postgres
     networks:
       - app_network
     depends_on:

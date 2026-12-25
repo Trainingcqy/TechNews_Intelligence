@@ -28,9 +28,3 @@ model = "jina-reranker-v3"
 
 [providers.deepseek]
 default_model = "deepseek-flash"
-
-[providers.vertex]
-default_model = "gemini-3.8-flash"
-
-[providers.gemini_api]
-default_model = "gemini-3.8-flash"

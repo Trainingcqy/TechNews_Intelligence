@@ -25,10 +25,6 @@ def stored(monkeypatch):
 
 
 def test_usage_follows_otel_semantics() -> None:
-    gemini = SimpleNamespace(usage_metadata={"input_tokens": 6758, "output_tokens": 708, "total_tokens": 9178,
-                                             "output_token_details": {"reasoning": 1712}})
-    assert usage_from_message(gemini) == ({"input_tokens": 6758, "cache_read_tokens": 0, "output_tokens": 2420,
-                                           "reasoning_tokens": 1712, "total_tokens": 9178}, True)
     deepseek = SimpleNamespace(usage_metadata={"input_tokens": 100, "output_tokens": 30, "total_tokens": 130,
                                                "input_token_details": {"cache_read": 64},
                                                "output_token_details": {"reasoning": 12}})
@@ -87,13 +83,13 @@ def test_unfinished_spans_are_aborted_and_errors_keep_the_traceback(stored) -> N
     assert trace.exception.rstrip().endswith("RuntimeError: boom")
 
 
-def test_model_io_omits_provider_internals_and_keeps_tool_call_ids(stored) -> None:
+def test_model_io_keeps_content_and_tool_call_ids(stored) -> None:
     with request_trace(question="q", channel="web") as trace:
         with trace_span("llm", "gather") as span:
             set_model_io(
                 span,
                 [HumanMessage("prompt"), ToolMessage("result", tool_call_id="c1")],
-                AIMessage(content=[{"type": "text", "text": "answer", "thought_signature": "abc123def456"}]),
+                AIMessage(content=[{"type": "text", "text": "answer"}]),
             )
         trace.finish(status="answered")
 
@@ -101,9 +97,7 @@ def test_model_io_omits_provider_internals_and_keeps_tool_call_ids(stored) -> No
     human, tool = io["input_messages"]
     assert human["content"] == "prompt"
     assert (tool["class"], tool["tool_call_id"]) == ("ToolMessage", "c1")
-    part = io["output"]["content"][0]
-    assert part["text"] == "answer"
-    assert part["thought_signature"] == "[provider_internal_thought_signature_omitted chars=12]"
+    assert io["output"]["content"][0]["text"] == "answer"
 
 
 def test_tracing_outside_a_request_records_nothing() -> None:

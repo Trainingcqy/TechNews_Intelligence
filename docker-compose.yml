@@ -9,8 +9,6 @@ x-agent-common-env: &agent-common-env
   DB_USER: ${DB_USER}
   DB_PASS: ${DB_PASS}
   DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY}
-  VERTEX_PROJECT: ${VERTEX_PROJECT}
-  GOOGLE_APPLICATION_CREDENTIALS: /run/secrets/gcp-sa.json
   JINA_API_KEY: ${JINA_API_KEY}
   HTTP_PROXY: ${HTTP_PROXY:-}
   HTTPS_PROXY: ${HTTPS_PROXY:-}
@@ -79,8 +77,6 @@ services:
       <<: *agent-common-env
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN}
       TELEGRAM_ADMIN_IDS: ${TELEGRAM_ADMIN_IDS}
-    volumes:
-      - ${GOOGLE_APPLICATION_CREDENTIALS}:/run/secrets/gcp-sa.json:ro
     networks:
       - app_network
     depends_on:
@@ -107,8 +103,6 @@ services:
       SMTP_USER: ${SMTP_USER}
       SMTP_PASS: ${SMTP_PASS}
       ADMIN_EMAIL: ${ADMIN_EMAIL}
-    volumes:
-      - ${GOOGLE_APPLICATION_CREDENTIALS}:/run/secrets/gcp-sa.json:ro
     networks:
       - app_network
     depends_on:

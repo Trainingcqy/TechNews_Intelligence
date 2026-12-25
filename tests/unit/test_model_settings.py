@@ -17,6 +17,6 @@ def test_every_use_in_models_toml_parses():
 
 
 def test_a_key_the_use_does_not_take_raises(models_file):
-    models_file('[final]\nprovider = "vertex"\nmodel = "m"\nmax_tokens = 100\n')
+    models_file('[final]\nprovider = "deepseek"\nmodel = "m"\nmax_tokens = 100\n')
     with pytest.raises(TypeError, match="max_tokens"):
         model_settings.get("final")

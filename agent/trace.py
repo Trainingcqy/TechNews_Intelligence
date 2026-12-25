@@ -26,7 +26,6 @@ _MAX_MESSAGE_CHARS = 400
 _MAX_TRACEBACK_CHARS = 8000
 _MESSAGE_ATTRS = ("name", "id", "tool_call_id", "additional_kwargs", "response_metadata", "usage_metadata",
                   "tool_calls", "invalid_tool_calls")
-_PROVIDER_INTERNAL_KEYS = {"thought_signature"}
 
 
 def _now_ms() -> int:
@@ -217,15 +216,9 @@ def usage_from_message(message: Any) -> tuple[dict[str, int] | None, bool]:
     total_tokens = _count(meta.get("total_tokens"))
     cache_read = _count((meta.get("input_token_details") or {}).get("cache_read"))
     reasoning = _count((meta.get("output_token_details") or {}).get("reasoning"))
-    consistent = True
-    if reasoning and total_tokens == input_tokens + output_tokens + reasoning:
-        # Gemini reports output without reasoning; DeepSeek already includes it.
-        output_tokens += reasoning
-    elif total_tokens != input_tokens + output_tokens:
-        consistent = False
     usage = {"input_tokens": input_tokens, "cache_read_tokens": cache_read, "output_tokens": output_tokens,
              "reasoning_tokens": reasoning, "total_tokens": total_tokens}
-    return usage, consistent
+    return usage, total_tokens == input_tokens + output_tokens
 
 
 def _count(value: Any) -> int:
@@ -259,8 +252,8 @@ def _serialize(value: Any) -> Any:
             item = getattr(value, attr, None)
             if item not in (None, "", [], {}):
                 message[attr] = _json_safe(item)
-        return _strip_provider_internal(message)
-    return _strip_provider_internal(_json_safe(value))
+        return message
+    return _json_safe(value)
 
 
 def _json_safe(value: Any, path: tuple[int, ...] = ()) -> Any:
@@ -278,19 +271,6 @@ def _json_safe(value: Any, path: tuple[int, ...] = ()) -> Any:
         return value
     except (TypeError, ValueError):
         return repr(value)
-
-
-def _strip_provider_internal(value: Any) -> Any:
-    """Replace provider-internal payloads such as Gemini thought signatures with a size note."""
-    if isinstance(value, dict):
-        return {
-            key: (f"[provider_internal_{key}_omitted chars={len(str(item or ''))}]"
-                  if key in _PROVIDER_INTERNAL_KEYS else _strip_provider_internal(item))
-            for key, item in value.items()
-        }
-    if isinstance(value, list):
-        return [_strip_provider_internal(item) for item in value]
-    return value
 
 
 def _insert_running(trace: RequestTrace) -> None:

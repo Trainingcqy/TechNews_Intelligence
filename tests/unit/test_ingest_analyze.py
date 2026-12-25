@@ -118,7 +118,7 @@ def test_analyze_sends_no_extra_body_to_other_chat_models():
 
 
 def test_run_analyze_builds_the_model_of_models_toml(models_file, monkeypatch):
-    models_file('[analyze]\nprovider = "vertex"\nmodel = "m"\ntemperature = 0.7\nmax_tokens = 1\njson_mode = false\n')
+    models_file('[analyze]\nprovider = "deepseek"\nmodel = "m"\ntemperature = 0.7\nmax_tokens = 1\njson_mode = false\n')
     calls = []
     monkeypatch.setattr("ingest.analyze.build_chat_model", lambda **kwargs: calls.append(kwargs))
 
@@ -127,7 +127,7 @@ def test_run_analyze_builds_the_model_of_models_toml(models_file, monkeypatch):
         yield SimpleNamespace(execute=lambda *args: None, fetchall=lambda: [])
 
     run_analyze(IngestConfig(), transaction=transaction)
-    assert calls == [{"provider": "vertex", "model_name": "m", "temperature": 0.7}]
+    assert calls == [{"provider": "deepseek", "model_name": "m", "temperature": 0.7}]
 
 
 def test_analyze_retries_once_with_the_validation_error():

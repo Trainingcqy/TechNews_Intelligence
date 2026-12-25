@@ -14,15 +14,14 @@ The entry points in `app/` and `python -m ingest` read `.env` through `load_env(
 
 Containers on the server have no `.env` file. Compose reads `.env` in its own directory and passes the variables listed under each service's `environment` into the container.
 
-The template lists secrets, plus the accounts, addresses, and paths that vary by deployment and have no general default. Variables used only on the server are commented out in the template.
+The template lists secrets, plus the accounts and addresses that vary by deployment and have no general default. Variables used only on the server are commented out in the template.
 
 | Variable | Purpose | Passed to |
 | --- | --- | --- |
 | `DB_USER`, `DB_PASS` | Database account, also used as `POSTGRES_USER` and `POSTGRES_PASSWORD` of the postgres container | postgres, ingest, bot, api, trace |
 | `DEEPSEEK_API_KEY` | Key for the `deepseek` provider, which gathering, synthesis, follow rewriting, and ingestion analysis all select | ingest, bot, api |
 | `JINA_API_KEY` | Embeddings, reranking, and Reader | ingest, bot, api |
-| `VERTEX_PROJECT`, `GOOGLE_APPLICATION_CREDENTIALS` | Used with the `vertex` provider, which no role in `config/models.toml` selects; the latter is the host path of the service account JSON | bot, api |
-| `HTTP_PROXY`, `HTTPS_PROXY` | Set when DeepSeek, Google, or Jina cannot be reached directly | ingest, bot, api |
+| `HTTP_PROXY`, `HTTPS_PROXY` | Set when DeepSeek or Jina cannot be reached directly | ingest, bot, api |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ADMIN_IDS` | Server. The latter is the comma-separated IDs of users allowed to run `/settings` and `/quota` | bot |
 | `CORS_ORIGINS`, `API_BASE_URL`, `APPROVE_LINK_SECRET` | Server. Frontend CORS origins, the public API address in approval links, and the approval link signing key | api |
 | `SMTP_USER`, `SMTP_PASS`, `ADMIN_EMAIL` | Server. Sending account and admin email; the mail server defaults to `smtp.gmail.com:587`, and its TLS certificate must pass verification. api sends access token and quota emails, and ingest sends alerts; when unset, these are only logged, and a token request returns a sending failure | ingest, api |
@@ -31,8 +30,6 @@ The template lists secrets, plus the accounts, addresses, and paths that vary by
 `DB_NAME` defaults to `DB`. Leave `DB_PORT` unset locally: `DB_HOST` and `DB_PORT` then default to `127.0.0.1` and `5555`, which connects through the SSH tunnel.
 
 Unset port variables take their defaults from compose: `DB_PORT` is `5432`, `API_PORT` is `8000`, and `TRACE_DASHBOARD_PORT` is `8010`. `DB_PORT` is the host port that postgres is published on, bound to `127.0.0.1`.
-
-Inside containers, `GOOGLE_APPLICATION_CREDENTIALS` is fixed at `/run/secrets/gcp-sa.json`. Compose mounts the service account JSON from the host there, read-only. When the host path is empty, the compose file fails to load, and every `docker compose` command fails.
 
 To generate random values such as `APPROVE_LINK_SECRET` and `TRACE_DASHBOARD_TOKEN`:
 
@@ -48,9 +45,7 @@ Tunable parameters are not in the template, and the defaults in code are the pro
 | --- | --- | --- |
 | `AGENT_MAX_STEPS`, `AGENT_HISTORY_TURNS` | `5`, `4` | Maximum steps of the gather loop, 1 to 6, with an error outside that range; history turns brought into the context. |
 | `INGEST_<FIELD_NAME>` | See the next table | Any field of `IngestConfig`, such as `INGEST_FETCH_WORKERS`. |
-| `VERTEX_LOCATION` | `global` | Vertex region. |
 | `DEEPSEEK_BASE_URL`, `DEEPSEEK_TIMEOUT_SEC` | `https://api.deepseek.com`, `120` | Address and timeout in seconds of the OpenAI-compatible API. |
-| `GEMINI_API_KEY` | None | Required with the `gemini_api` provider. |
 | `NEWS_RERANK_MODE` | Unset, reranking on | `none` turns reranking off; any other value acts as unset. |
 | `LANGSMITH_TRACING`, `LANGSMITH_API_KEY`, `LANGSMITH_PROJECT`, `LANGSMITH_ENDPOINT` | Off | LangSmith external observability, read by the `langsmith` library. |
 | `BOT_SESSION_MAX_CHATS`, `BOT_SESSION_TTL_SEC`, `BOT_RATE_TRACK_MAX_CHATS`, `BOT_RATE_WINDOW_SEC`, `BOT_RATE_LIMIT`, `BOT_AUTO_DELETE_SEC`, `BOT_SEND_RETRY_ATTEMPTS`, `BOT_SEND_RETRY_BASE_SEC` | See `app/bot.py` | Session cache, rate limiting, message auto-deletion, and send retries of the Telegram bot. |
@@ -84,10 +79,10 @@ Providers, model names, and temperatures are in `config/models.toml`, and prompt
 
 Rules for model settings:
 
-- Providers come from `[providers.<name>]`: currently `gemini_api`, `vertex`, and `deepseek`. The first two call Gemini on Google AI Studio and on Vertex AI, and `deepseek` calls an OpenAI-compatible API.
+- Providers come from `[providers.<name>]`: currently only `deepseek`, which calls an OpenAI-compatible API.
 - `DEEPSEEK_BASE_URL` can point to another compatible service, but all roles that select `deepseek` share one address and key.
 - When the `model` of a role section is an empty string, the provider's `default_model` is used. A key that a role section does not accept is an error on read.
-- When ingestion analysis switches to `vertex` or `gemini_api`, set `json_mode` in `[analyze]` to `false`. The effect of `response_format` on these two providers is unverified. Ingestion analysis is adapted only to OpenAI-compatible clients: failures are classified by openai exception types, and `max_tokens` is sent only to `ChatOpenAI`.
+- `json_mode` in `[analyze]` decides whether ingestion analysis sends a `response_format` of `json_object`; set it to `false` when the service that `DEEPSEEK_BASE_URL` points to does not accept it.
 - The embedding model comes from `[embedding]`, and `ingest/embed.py` and `agent/retrieval/embeddings.py` read the same value.
 
 ## Local development

@@ -42,7 +42,7 @@ def models_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Cal
 
     def write(sections: str) -> None:
         path = tmp_path / "models.toml"
-        providers = '[providers.deepseek]\ndefault_model = "d"\n[providers.vertex]\ndefault_model = "v"\n'
+        providers = '[providers.deepseek]\ndefault_model = "d"\n[providers.other]\ndefault_model = "o"\n'
         path.write_text(sections + providers, encoding="utf-8")
         monkeypatch.setattr(model_settings, "MODELS_FILE", path)
         model_settings._settings.cache_clear()

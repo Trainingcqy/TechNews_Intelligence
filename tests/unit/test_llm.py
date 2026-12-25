@@ -26,12 +26,12 @@ def fake_build(monkeypatch):
 
 
 def test_build_models_reads_each_use(fake_build, models_file) -> None:
-    models_file('[gather]\nprovider = "vertex"\nmodel = "g-model"\ntemperature = 0.4\n'
+    models_file('[gather]\nprovider = "other"\nmodel = "g-model"\ntemperature = 0.4\n'
                 '[final]\nprovider = "DeepSeek"\nmodel = "f-model"\n')
     gather, final = build_models()
-    assert (gather.role, gather.provider, gather.model, gather.temperature) == ("gather", "vertex", "g-model", 0.4)
+    assert (gather.role, gather.provider, gather.model, gather.temperature) == ("gather", "other", "g-model", 0.4)
     assert (final.role, final.provider, final.model, final.temperature) == ("final", "deepseek", "f-model", None)
-    assert fake_build == [{"provider": "vertex", "model_name": "g-model", "temperature": 0.4},
+    assert fake_build == [{"provider": "other", "model_name": "g-model", "temperature": 0.4},
                           {"provider": "deepseek", "model_name": "f-model", "temperature": None}]
 
 
@@ -45,8 +45,8 @@ def test_build_failure_raises_and_is_not_cached(fake_build, models_file) -> None
     with pytest.raises(ModelCallError) as info:
         build_models()
     assert info.value.code == "model_build_valueerror"
-    models_file(_GATHER + '[final]\nprovider = "vertex"\nmodel = "f-model"\n')
-    assert build_models()[1].provider == "vertex"
+    models_file(_GATHER + '[final]\nprovider = "deepseek"\nmodel = "f-model"\n')
+    assert build_models()[1].provider == "deepseek"
 
 
 class _FailingClient:
@@ -59,7 +59,7 @@ class _FailingClient:
 
 @pytest.mark.parametrize("call", [lambda h: call_text(h, []), lambda h: call_with_tools(h, [], [])])
 def test_call_failure_raises_model_call_error(call) -> None:
-    handle = ModelHandle(role="final", provider="vertex", model="m", client=_FailingClient())
+    handle = ModelHandle(role="final", provider="deepseek", model="m", client=_FailingClient())
     with pytest.raises(ModelCallError) as info:
         call(handle)
     assert info.value.code == "model_timeouterror"
@@ -76,10 +76,10 @@ class _Client:
 
 def test_call_records_the_llm_span(monkeypatch) -> None:
     monkeypatch.setattr(trace_store, "insert_running", lambda trace: None)
-    reply = AIMessage(content="答案", response_metadata={"model_name": "gemini-3.1-pro-preview-0101",
+    reply = AIMessage(content="答案", response_metadata={"model_name": "deepseek-flash-0101",
                                                         "finish_reason": "STOP"},
                       usage_metadata={"input_tokens": 100, "output_tokens": 10, "total_tokens": 99})
-    handle = ModelHandle(role="final", provider="vertex", model="gemini-3.1-pro-preview", client=_Client(reply),
+    handle = ModelHandle(role="final", provider="deepseek", model="deepseek-flash", client=_Client(reply),
                          temperature=0.1)
 
     with request_trace(question="q", channel="web") as trace:
@@ -88,8 +88,8 @@ def test_call_records_the_llm_span(monkeypatch) -> None:
     (span,) = trace.spans
     assert (span.kind, span.name, span.status, span.output) == ("llm", "final", "ok", {"chars": 2, "tool_calls": 0})
     assert span.attributes == {
-        "provider": "vertex", "model": "gemini-3.1-pro-preview", "temperature": 0.1,
-        "response_model": "gemini-3.1-pro-preview-0101", "finish_reason": "STOP",
+        "provider": "deepseek", "model": "deepseek-flash", "temperature": 0.1,
+        "response_model": "deepseek-flash-0101", "finish_reason": "STOP",
         "usage": {"input_tokens": 100, "cache_read_tokens": 0, "output_tokens": 10, "reasoning_tokens": 0,
                   "total_tokens": 99},
     }

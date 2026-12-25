@@ -47,27 +47,6 @@ def build_chat_model(*, provider: str | None, model_name: str | None, temperatur
     config = resolve_model_config(provider=provider, model_name=model_name)
     options = {} if temperature is None else {"temperature": float(temperature)}
 
-    if config.provider == "gemini_api":
-        from langchain_google_genai import ChatGoogleGenerativeAI
-
-        api_key = _clean(os.getenv("GEMINI_API_KEY", ""))
-        if not api_key:
-            raise ValueError("GEMINI_API_KEY is required for provider=gemini_api.")
-        return ChatGoogleGenerativeAI(model=config.model, google_api_key=api_key, **options)
-
-    if config.provider == "vertex":
-        from langchain_google_vertexai import ChatVertexAI
-
-        project = _clean(os.getenv("VERTEX_PROJECT", ""))
-        if not project:
-            raise ValueError("VERTEX_PROJECT is required for provider=vertex.")
-        return ChatVertexAI(
-            model=config.model,
-            project=project,
-            location=_clean(os.getenv("VERTEX_LOCATION", "")) or "global",
-            **options,
-        )
-
     api_key = _clean(os.getenv("DEEPSEEK_API_KEY", ""))
     if not api_key:
         raise ValueError("DEEPSEEK_API_KEY is required for provider=deepseek.")

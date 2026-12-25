@@ -34,25 +34,20 @@ def passes(check, record, earlier=()):
     assert check.run(record, earlier) is None
 
 
-def test_status_and_route():
+def test_status_and_fixed_reply():
     passes(checks.status("direct", "answered"), turn(status="direct"))
     assert "error" in fails(checks.status("direct"), turn(status="error"))
-    passes(checks.route(decision="direct", via="text"), turn(route={"decision": "direct", "via": "text"}))
-    fails(checks.route(decision="direct", via="reply_to_user"), turn(route={"decision": "direct", "via": "text"}))
-    fails(checks.route(decision="synthesize"), turn(route={"decision": "direct"}))
-    fails(checks.route(reply="no_follows"), turn(route={"decision": "not_found"}))
-    fails(checks.route(decision="direct"), turn(route=None))
-    with pytest.raises(ValueError):
-        checks.route()
+    passes(checks.fixed_reply("no_follows"), turn(route={"decision": "not_found", "reply": "no_follows"}))
+    fails(checks.fixed_reply("no_follows"), turn(route={"decision": "not_found", "reply": "no_new_reports"}))
+    fails(checks.fixed_reply("no_follows"), turn(route={"decision": "not_found"}))
+    fails(checks.fixed_reply("no_follows"), turn(route=None))
 
 
 def test_called_counts_only_executed_calls():
     record = turn(calls=[call("a"), call("a", index=1), call("a", index=2, disposition="rejected"), call("b")])
-    passes(checks.called("a", at_least=2, at_most=2), record)
+    passes(checks.called("a", at_least=2), record)
     fails(checks.called("a", at_least=3), record)
-    fails(checks.called("a", at_most=1), record)
     fails(checks.called("c"), record)
-    passes(checks.called("c", at_least=0, at_most=0), record)
 
 
 def test_not_called_and_only_called():
@@ -122,18 +117,14 @@ def test_sources_count():
     passes(checks.sources_count(), turn())
 
 
-def test_sources_within_dates_and_offsets():
+def test_sources_within_counts_days_from_the_clock():
     record = turn(sources=[source(published_at="2026-11-30"), source(published_at="2026-12-01", n=2)])
-    passes(checks.sources_within("2026-11-30", "2026-12-01"), record)
-    reason = fails(checks.sources_within("2026-12-01", "2026-12-05"), record)
-    assert "2026-11-30" in reason
-    fails(checks.sources_within("2026-11-01", "2026-11-30"), record)
     passes(checks.sources_within(-1, 0), record)
-    fails(checks.sources_within(0, 0), record)
+    reason = fails(checks.sources_within(0, 0), record)
+    assert "2026-11-30" in reason
     fails(checks.sources_within(-5, -1), record)
-    fails(checks.sources_within("2026-11-30", "2026-12-01"), turn(sources=[source(published_at="")]))
+    fails(checks.sources_within(-1, 0), turn(sources=[source(published_at="")]))
     passes(checks.sources_within(0, 0), turn())
-    assert checks.sources_within(-6, 0).name != checks.sources_within("2026-11-25", "2026-12-01").name
 
 
 def test_sources_within_offsets_count_days_in_the_default_zone():
@@ -205,13 +196,9 @@ def test_has_table(text, expected):
     assert (checks.has_table().run(turn(text=text), []) is None) is expected
 
 
-def test_language():
-    passes(checks.language("zh"), turn(text="你好 hello"))
-    fails(checks.language("zh"), turn(text="hello"))
-    passes(checks.language("en"), turn(text="hello"))
-    fails(checks.language("en"), turn(text="hello 你好"))
-    with pytest.raises(ValueError):
-        checks.language("fr")
+def test_in_english():
+    passes(checks.in_english(), turn(text="hello"))
+    fails(checks.in_english(), turn(text="hello 你好"))
 
 
 def test_rubric_has_no_run():
@@ -418,20 +405,13 @@ class FakeCursor:
 
 
 def test_window_covers_both_end_days_in_the_default_zone():
-    cur = FakeCursor((2,))
-    precondition = checks.window("2026-11-30", "2026-12-01", at_least=3)
-    assert "2" in precondition.holds(cur, None)
-    start, stop = cur.calls[0]
-    assert start.isoformat() == "2026-11-30T00:00:00+08:00"
-    assert stop.isoformat() == "2026-12-02T00:00:00+08:00"
-    assert checks.window("2026-11-30", "2026-12-01", at_least=2).holds(FakeCursor((2,)), None) is None
-
     # Day offsets count from the day of the snapshot moment in the default zone: 17:00 UTC on 11-30 is 12-01 there.
     snapshot = SimpleNamespace(taken_at=datetime(2026, 11, 30, 17, 0, tzinfo=timezone.utc))
-    cur = FakeCursor((9,))
-    assert checks.window(-1, 0, at_least=3).holds(cur, snapshot) is None
+    cur = FakeCursor((2,))
+    assert "2" in checks.window(-1, 0, at_least=3).holds(cur, snapshot)
     start, stop = cur.calls[0]
     assert (start.isoformat(), stop.isoformat()) == ("2026-11-30T00:00:00+08:00", "2026-12-02T00:00:00+08:00")
+    assert checks.window(-1, 0, at_least=2).holds(FakeCursor((2,)), snapshot) is None
 
 
 def test_term_preconditions_report_what_was_found():

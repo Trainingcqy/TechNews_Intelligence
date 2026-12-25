@@ -121,21 +121,14 @@ def _retrieval(args: argparse.Namespace) -> int:
 
 
 def _validate(args: argparse.Namespace) -> int:
-    from eval import harness, snapshot
+    from common.db import db_cursor
+    from eval import gold, harness, snapshot
 
     snap = snapshot.connect(args.db)
     print(f"snapshot {snap.name}: taken at {snap.taken_at.isoformat()}, {snap.articles} retrievable articles")
-    try:
-        scenarios = harness.load_behavior()
-    except ModuleNotFoundError:
-        scenarios = []
+    scenarios = harness.load_behavior()
     runnable = _load_runnable(scenarios, snap)
     print(f"behavior: {len(runnable)} of {len(scenarios)} scenarios can run")
-    if not QUESTIONS_FILE.exists():
-        return 0
-    from common.db import db_cursor
-    from eval import gold
-
     questions = harness.load_benchmark(QUESTIONS_FILE)[1]
     with db_cursor() as (_, cur):
         problems = gold.load_problems(questions, cur, snap)

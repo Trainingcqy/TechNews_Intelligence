@@ -7,7 +7,7 @@ import pytest
 from langchain_core.messages import AIMessage
 
 from agent import memory, prompts, trace_store
-from agent.config import DEFAULT_ZONE, now_utc
+from agent.config import DEFAULT_ZONE
 from agent.graph import nodes
 from agent.llm import ModelHandle
 from agent.retrieval import rerank as rerank_mod
@@ -310,7 +310,7 @@ def test_a_follow_applies_from_the_next_ask_and_an_answered_turn_is_recorded(mon
     events = []
 
     def add_follow(user_key, query):
-        events.append(("add_follow", user_key, now_utc(), list(turns)))
+        events.append(("add_follow", user_key, list(turns)))
         return memory.Follow(1, query, None, "openai launches")
 
     monkeypatch.setattr(memory, "add_follow", add_follow)
@@ -335,4 +335,4 @@ def test_a_follow_applies_from_the_next_ask_and_an_answered_turn_is_recorded(mon
     user_key = turns["q0"]["user_key"]
     assert [record["status"] for record in records] == ["direct", "answered"]
     assert [record["follows"] for record in records] == [[], [{"query": "OpenAI", "search_query": "openai launches"}]]
-    assert events == [("add_follow", user_key, TAKEN_AT, ["q0"]), ("record_turn", user_key, "answered")]
+    assert events == [("add_follow", user_key, ["q0"]), ("record_turn", user_key, "answered")]

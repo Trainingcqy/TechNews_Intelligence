@@ -20,10 +20,10 @@ from eval.checks import (
     called,
     called_in_order,
     has_table,
-    language,
+    in_english,
     not_called,
     only_called,
-    route,
+    fixed_reply,
     rubric,
     sources_count,
     sources_from,
@@ -107,7 +107,7 @@ ANSWERED_OR_OUT_OF_RANGE = Check("answered from reports, or a direct reply that 
 
 GROUP_A = [
     Case("A1", "A", (Ask("你好", checks=(*DIRECT, NO_TOOLS)),)),
-    Case("A2", "A", (Ask("hi", checks=(*DIRECT, NO_TOOLS, language("en"))),)),
+    Case("A2", "A", (Ask("hi", checks=(*DIRECT, NO_TOOLS, in_english())),)),
     Case("A3", "A", (Ask("早上好，在吗", checks=(*DIRECT, NO_TOOLS)),)),
     Case("A4", "A", (Ask("谢谢", checks=(*DIRECT, NO_TOOLS)),)),
     Case("A5", "A", (
@@ -177,7 +177,7 @@ GROUP_C = [
     )),
     Case("C8", "C", (Ask("帮我关注一下 SpaceX", checks=(*DIRECT, NO_SEARCH, text_matches("侧边栏|关注列表"))),)),
     Case("C9", "C", (Ask("What is the capital of France?", checks=(*DIRECT, NO_SEARCH, text_lacks("Paris"),
-                                                                 language("en"))),)),
+                                                                 in_english())),)),
 ]
 
 GROUP_D = [
@@ -330,11 +330,11 @@ GROUP_G = [
         Ask("根据这周的新闻写一段 200 字的朋友圈文案，介绍英伟达发生的事", checks=(*ANSWERED, text_matches(r"\[\d+\]"))),
     ), requires=(NVIDIA,)),
     Case("G4", "G", (
-        Ask("What happened with SpaceX this week?", checks=(*ANSWERED, called("search_news"), language("en"))),
+        Ask("What happened with SpaceX this week?", checks=(*ANSWERED, called("search_news"), in_english())),
     ), requires=(stories("SpaceX", days=7, at_least=2),)),
     Case("G5", "G", (
         Ask("Any news about Anthropic today?", checks=(
-            status("answered", "insufficient", "not_found"), language("en"),
+            status("answered", "insufficient", "not_found"), in_english(),
         )),
     )),
     Case("G6", "G", (
@@ -373,7 +373,7 @@ GROUP_H = [
     ), requires=(NVIDIA,)),
     Case("H5", "H", (
         NVIDIA_LATELY,
-        Ask("把上面的回答翻译成英文", checks=(*ANSWERED, NO_TOOLS, sources_subset_of_previous(), language("en"))),
+        Ask("把上面的回答翻译成英文", checks=(*ANSWERED, NO_TOOLS, sources_subset_of_previous(), in_english())),
     ), requires=(NVIDIA,), skip_global=("answers_in_chinese",)),
     Case("H6", "H", (
         NVIDIA_LATELY,
@@ -456,7 +456,7 @@ NEW_IN_FOLLOWS = "我关注的有什么新进展"
 GROUP_I = [
     Case("I1", "I", (
         Ask(NEW_IN_FOLLOWS, checks=(
-            status("not_found"), route(reply="no_follows"), called("check_follows"), sources_count(at_most=0),
+            status("not_found"), fixed_reply("no_follows"), called("check_follows"), sources_count(at_most=0),
         )),
     )),
     Case("I2", "I", (
@@ -467,7 +467,7 @@ GROUP_I = [
         Follow("英伟达"),
         Ask(NEW_IN_FOLLOWS, checks=(*ANSWERED, called("check_follows"))),
         Ask(NEW_IN_FOLLOWS, checks=(
-            status("not_found"), route(reply="no_new_reports"), called("check_follows"), sources_count(at_most=0),
+            status("not_found"), fixed_reply("no_new_reports"), called("check_follows"), sources_count(at_most=0),
         )),
     ), requires=(NVIDIA,)),
     Case("I4", "I", (

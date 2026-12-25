@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from agent import memory, run_turn
-from agent.config import DEFAULT_ZONE, using_clock, using_zone
+from agent.config import DEFAULT_ZONE
 from agent.context import model_history_item, user_history_item
 from agent.llm import coerce_to_text
 from agent.types import Answer
@@ -299,7 +299,7 @@ def _run_unit(case: Case, rep: int, *, snapshot: Snapshot, models, fetch, story_
     try:
         for step in case.steps:
             if isinstance(step, Follow):
-                follows.append(_add_follow(user_key, step.query, snapshot))
+                follows.append(_add_follow(user_key, step.query))
                 continue
             clock = _ask_clock(snapshot, step)
             thread_id = f"{user_key}:{step.conv}"
@@ -333,10 +333,8 @@ def _run_unit(case: Case, rep: int, *, snapshot: Snapshot, models, fetch, story_
         print(f"{case.id} rep={rep} stopped: {type(exc).__name__}: {exc}", flush=True)
 
 
-def _add_follow(user_key: str, query: str, snapshot: Snapshot) -> FollowRecord:
-    """Adds a follow for the user at the snapshot moment."""
-    with using_clock(snapshot.taken_at), using_zone(DEFAULT_ZONE):
-        follow = memory.add_follow(user_key, query)
+def _add_follow(user_key: str, query: str) -> FollowRecord:
+    follow = memory.add_follow(user_key, query)
     return {"query": follow.query, "search_query": follow.search_query}
 
 

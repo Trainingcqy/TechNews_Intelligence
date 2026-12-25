@@ -257,9 +257,8 @@ def _funnel_section(outcomes: Sequence[GroupOutcome], questions) -> list[str]:
 
 def _category_blocks(category: str, metrics: Mapping[str, Metric],
                      subtype_counts: Mapping[str, tuple[int, int]]) -> list[str]:
-    blocks = [f"### {CATEGORIES.get(category, category)}"]
-    if metrics:
-        blocks.append(_table(["指标", *ESTIMATE_HEADERS], _estimate_rows(metrics, _ordered(metrics, LABELS))))
+    blocks = [f"### {CATEGORIES.get(category, category)}",
+              _table(["指标", *ESTIMATE_HEADERS], _estimate_rows(metrics, _ordered(metrics, LABELS)))]
     if category == "none" and subtype_counts:
         blocks.append(_table(["种类", "误答次数"], [[SUBTYPES.get(name, name), wrong]
                                                      for name, (wrong, _) in subtype_counts.items()]))
@@ -271,11 +270,9 @@ def _category_section(metrics: Mapping[str, Metric], turns, judgments, questions
         return []
     metrics_by_category = by_category(metrics, questions)
     subtype_counts = misanswers_by_subtype(turns, judgments, questions)
-    # The none section holds the misanswers by subtype.
-    shown = set(metrics_by_category) | ({"none"} if subtype_counts else set())
     blocks = ["## 分类别"]
-    for category in _ordered(shown, CATEGORIES):
-        blocks += _category_blocks(category, metrics_by_category.get(category, {}), subtype_counts)
+    for category in _ordered(metrics_by_category, CATEGORIES):
+        blocks += _category_blocks(category, metrics_by_category[category], subtype_counts)
     return blocks
 
 

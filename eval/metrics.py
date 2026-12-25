@@ -219,9 +219,7 @@ UNJUDGED = "unjudged"
 @dataclass(frozen=True)
 class GroupOutcome:
     case: str
-    rep: int
     request_id: str
-    group: int  # index of the group in the question's groups
     reached: str | None  # the furthest level reached; None when not even the first
     failure: str | None  # None when every applicable level was reached
 
@@ -276,7 +274,7 @@ def _outcome(turn: TurnRecord, question: Question, index: int, group: set[int], 
         if failure is not None:
             break
         reached = level
-    return GroupOutcome(turn["case"], turn["rep"], turn["request_id"], index, reached, failure)
+    return GroupOutcome(turn["case"], turn["request_id"], reached, failure)
 
 
 def funnel(turns: Sequence[TurnRecord], judgments: Sequence[Judgment],

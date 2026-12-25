@@ -46,35 +46,25 @@ def status(*allowed: str) -> Check:
     return Check(f"status in {{{', '.join(allowed)}}}", run)
 
 
-def route(*, decision: str | None = None, via: str | None = None, reply: str | None = None) -> Check:
-    expected = {key: value for key, value in (("decision", decision), ("via", via), ("reply", reply))
-                if value is not None}
-    if not expected:
-        raise ValueError("route needs at least one of decision, via, reply")
-
+def fixed_reply(name: str) -> Check:
     def run(turn: TurnRecord, earlier: Sequence[TurnRecord]) -> str | None:
-        actual = turn["route"]
-        if actual is None:
+        if turn["route"] is None:
             return "the turn has no route"
-        wrong = [f"{key} is {actual.get(key)!r}, expected {value!r}" for key, value in expected.items()
-                 if actual.get(key) != value]
-        return "; ".join(wrong) or None
+        reply = turn["route"].get("reply")
+        return None if reply == name else f"reply is {reply!r}, expected {name!r}"
 
-    return Check("route " + ", ".join(f"{key}={value}" for key, value in expected.items()), run)
+    return Check(f"route reply={name}", run)
 
 
 # --- tool calls -------------------------------------------------------------------------------------------------
 
 
-def called(tool: str, *, at_least: int = 1, at_most: int | None = None) -> Check:
+def called(tool: str, *, at_least: int = 1) -> Check:
     def run(turn: TurnRecord, earlier: Sequence[TurnRecord]) -> str | None:
         count = sum(call["name"] == tool for call in _executed_calls(turn))
-        if count < at_least or (at_most is not None and count > at_most):
-            return f"{tool} was executed {count} times"
-        return None
+        return f"{tool} was executed {count} times" if count < at_least else None
 
-    bounds = f"at least {at_least}" if at_most is None else f"{at_least} to {at_most}"
-    return Check(f"{tool} called {bounds} times", run)
+    return Check(f"{tool} called at least {at_least} times", run)
 
 
 def not_called(*tools: str) -> Check:
@@ -167,28 +157,18 @@ def sources_count(*, at_least: int = 0, at_most: int | None = None) -> Check:
     return Check(f"sources count {bounds}", run)
 
 
-def _bound(value: str | int) -> tuple[str, Callable[[TurnRecord], date]]:
-    """The name of a window bound and its date for a turn: an ISO date, or a day offset from the turn's clock."""
-    if isinstance(value, int):
-        return f"today{value:+d}", lambda turn: (
-            datetime.fromisoformat(turn["clock"]).astimezone(DEFAULT_ZONE).date() + timedelta(days=value))
-    fixed = date.fromisoformat(value)
-    return value, lambda turn: fixed
-
-
-def sources_within(start: str | int, end: str | int) -> Check:
-    """Every source is dated within [start, end]. A bound is an ISO date, or an integer number of days from the day
-    of the turn's clock in DEFAULT_ZONE: 0 is that day, -1 the day before."""
-    start_name, start_of = _bound(start)
-    end_name, end_of = _bound(end)
+def sources_within(start: int, end: int) -> Check:
+    """Every source is dated within [start, end], in days from the day of the turn's clock in DEFAULT_ZONE: 0 is that
+    day, -1 the day before."""
 
     def run(turn: TurnRecord, earlier: Sequence[TurnRecord]) -> str | None:
-        first, last = start_of(turn).isoformat(), end_of(turn).isoformat()
+        today = datetime.fromisoformat(turn["clock"]).astimezone(DEFAULT_ZONE).date()
+        first, last = ((today + timedelta(days=offset)).isoformat() for offset in (start, end))
         outside = [f"[{s['n']}] {s['published_at']}" for s in turn["sources"]
                    if not first <= s["published_at"] <= last]
         return f"sources outside {first}..{last}: {', '.join(outside)}" if outside else None
 
-    return Check(f"sources dated within {start_name}..{end_name}", run)
+    return Check(f"sources dated within today{start:+d}..today{end:+d}", run)
 
 
 def sources_from(*publishers: str) -> Check:
@@ -279,17 +259,11 @@ def has_table() -> Check:
     return Check("text has a table", run)
 
 
-def language(code: str) -> Check:
-    if code not in ("zh", "en"):
-        raise ValueError(f"unknown language {code!r}")
-
+def in_english() -> Check:
     def run(turn: TurnRecord, earlier: Sequence[TurnRecord]) -> str | None:
-        has_chinese = has_cjk(turn["text"])
-        if has_chinese == (code == "zh"):
-            return None
-        return "the text has no Chinese" if code == "zh" else "the text contains Chinese"
+        return "the text contains Chinese" if has_cjk(turn["text"]) else None
 
-    return Check(f"language is {code}", run)
+    return Check("language is en", run)
 
 
 def rubric(question: str, name: str | None = None) -> Check:
@@ -483,14 +457,12 @@ def stories(term: str, *, days: int, at_least: int) -> Precondition:
     return Precondition(f"stories {term!r} in {days} days at least {at_least}", holds)
 
 
-def window(start: str | int, end: str | int, *, at_least: int) -> Precondition:
-    """Stories with a retrievable member whose event time falls on a day from start to end, both included. A bound is
-    an ISO date, or an integer number of days from the day of the snapshot moment in DEFAULT_ZONE."""
+def window(start: int, end: int, *, at_least: int) -> Precondition:
+    """Stories with a retrievable member whose event time falls on a day from start to end, both included, in days
+    from the day of the snapshot moment in DEFAULT_ZONE."""
 
-    def day(value: str | int, snapshot: Any) -> date:
-        if isinstance(value, int):
-            return snapshot.taken_at.astimezone(DEFAULT_ZONE).date() + timedelta(days=value)
-        return date.fromisoformat(value)
+    def day(offset: int, snapshot: Any) -> date:
+        return snapshot.taken_at.astimezone(DEFAULT_ZONE).date() + timedelta(days=offset)
 
     def holds(cur: Any, snapshot: Any) -> str | None:
         first = datetime.combine(day(start, snapshot), time.min, DEFAULT_ZONE)
@@ -507,8 +479,7 @@ def window(start: str | int, end: str | int, *, at_least: int) -> Precondition:
         found = cur.fetchone()[0]
         return None if found >= at_least else f"{found} stories from {first:%Y-%m-%d} to {day(end, snapshot)}"
 
-    names = [f"today{value:+d}" if isinstance(value, int) else value for value in (start, end)]
-    return Precondition(f"window {names[0]}..{names[1]} has at least {at_least} stories", holds)
+    return Precondition(f"window today{start:+d}..today{end:+d} has at least {at_least} stories", holds)
 
 
 def fetch_unmet(case: Case, cur: Any, snapshot: Any) -> list[str]:

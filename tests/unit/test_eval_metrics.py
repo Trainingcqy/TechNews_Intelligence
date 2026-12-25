@@ -233,8 +233,7 @@ _READ = _row(100, "fulltext", body_in_block=True)
 def test_funnel_stops_at_the_first_missed_level(evidence, searches, facts, reached, failure):
     turn = _turn("f", evidence=evidence, searches=searches)
     judgments = [] if facts is None else [_judgment(turn, "facts", _facts(facts))]
-    assert funnel([turn], judgments, {"f": BODY_FACT}) == [GroupOutcome("f", 0, turn["request_id"], 0, reached,
-                                                                        failure)]
+    assert funnel([turn], judgments, {"f": BODY_FACT}) == [GroupOutcome("f", turn["request_id"], reached, failure)]
 
 
 def test_funnel_skips_levels_that_do_not_apply():
@@ -248,10 +247,10 @@ def test_funnel_skips_levels_that_do_not_apply():
     reversed_facts = {"facts": [{"index": 1, "stated": False}, {"index": 0, "stated": True}], "forbidden": []}
     judgments = [_judgment(fact, "facts", _facts([True, True])), _judgment(event, "facts", reversed_facts)]
     assert funnel([fact, event, entity, void], judgments, questions) == [
-        GroupOutcome("f", 0, fact["request_id"], 0, "correct", None),
-        GroupOutcome("e", 0, event["request_id"], 0, "correct", None),
-        GroupOutcome("e", 0, event["request_id"], 1, "cited", "not_stated"),
-        GroupOutcome("en", 0, entity["request_id"], 0, "cited", None),
+        GroupOutcome("f", fact["request_id"], "correct", None),
+        GroupOutcome("e", event["request_id"], "correct", None),
+        GroupOutcome("e", event["request_id"], "cited", "not_stated"),
+        GroupOutcome("en", entity["request_id"], "cited", None),
     ]
 
 
@@ -259,7 +258,7 @@ def test_level_counts_gate_each_level_on_the_applicable_levels_before_it():
     questions = {"b": BODY_FACT, "n": {**BODY_FACT, "body_only": False}, "en": {"category": "entity"}}
 
     def outcome(case, reached, failure):
-        return GroupOutcome(case, 0, "r", 0, reached, failure)
+        return GroupOutcome(case, "r", reached, failure)
 
     outcomes = [outcome("b", None, "no_search"), outcome("b", "appeared", "listed_only"),
                 outcome("b", "citable", "body_not_read"), outcome("b", "read", "not_cited"),

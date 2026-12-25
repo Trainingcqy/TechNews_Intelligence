@@ -31,10 +31,11 @@ def _require_project_venv() -> None:
 
 
 def _run_dir(prefix: str, name: str | None, tag: str | None) -> Path:
-    """The directory of the run named by --name, else the new directory of a run named after the minute it starts.
-    Creating that directory here is what keeps two runs started in the same minute from sharing it."""
+    """The directory of the run named by --name, which must exist, else the new directory of a run named after the
+    minute it starts. Creating that directory here is what keeps two runs started in the same minute from sharing
+    it."""
     if name:
-        return RUNS_DIR / name
+        return _existing_run_dir(name)
     run_dir = RUNS_DIR / "-".join(part for part in (prefix, datetime.now().strftime("%Y%m%d-%H%M"), tag) if part)
     try:
         run_dir.mkdir(parents=True)
@@ -231,7 +232,6 @@ def _dataset_run(args: argparse.Namespace, dataset: str, conditions: dict) -> Pa
                                         **{key: value for key, value in conditions.items()
                                            if key in ("model", "effort")}})
     else:
-        run_dir.mkdir(parents=True, exist_ok=True)
         conditions = {"suite": "external", **harness.code_state(), "dataset": dataset,
                       "files_sha256": files_sha256, **conditions,
                       "started_at": datetime.now(timezone.utc).isoformat()}

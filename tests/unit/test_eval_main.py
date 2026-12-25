@@ -26,6 +26,9 @@ def test_a_new_run_does_not_take_the_directory_of_a_run_started_in_the_same_minu
     assert (first.name, tagged.name) == ("benchmark-20261202-2117", "benchmark-20261202-2117-defect-one-story")
     assert first.is_dir() and tagged.is_dir()
     assert cli._run_dir("benchmark", first.name, None) == first
+    with pytest.raises(SystemExit, match="no run named benchmark-20261202-2171"):
+        cli._run_dir("benchmark", "benchmark-20261202-2171", None)
+    assert sorted(path.name for path in (tmp_path / "runs").iterdir()) == [first.name, tagged.name]
 
 
 def test_the_commands_run_only_under_the_project_venv(tmp_path, monkeypatch):

@@ -28,7 +28,6 @@ CREATE TABLE IF NOT EXISTS news.channel (
     name           TEXT NOT NULL,
     fetch_kind     TEXT NOT NULL CHECK (fetch_kind IN ('feed', 'sitemap')),
     endpoint       TEXT NOT NULL,
-    purpose        TEXT NOT NULL DEFAULT 'corpus' CHECK (purpose IN ('corpus', 'reference')),
     publisher_id   BIGINT REFERENCES news.publisher (publisher_id),
     lang           TEXT NOT NULL DEFAULT 'en',
     enabled        BOOLEAN NOT NULL DEFAULT TRUE,
@@ -193,21 +192,9 @@ CREATE TABLE IF NOT EXISTS news.stage_failure (
 CREATE INDEX IF NOT EXISTS idx_stage_failure_created ON news.stage_failure (created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_stage_failure_article ON news.stage_failure (article_id);
 
--- 9. Reference headlines (acceptance only; never joined into the corpus)
-CREATE TABLE IF NOT EXISTS news.reference_headline (
-    headline_id    BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    channel_id     BIGINT NOT NULL REFERENCES news.channel (channel_id),
-    external_id    TEXT NOT NULL,
-    title          TEXT NOT NULL,
-    target_url     TEXT,
-    target_url_key TEXT,
-    outlet         TEXT,
-    published_at   TIMESTAMPTZ,
-    first_seen_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
-    CONSTRAINT uq_reference_headline UNIQUE (channel_id, external_id)
-);
-
 -- No code uses these; a database created before this file stopped defining them still has them.
 DROP INDEX IF EXISTS news.idx_article_title_trgm;
 DROP TABLE IF EXISTS news.discussion;
 ALTER TABLE news.sighting DROP COLUMN IF EXISTS score, DROP COLUMN IF EXISTS comment_count;
+DROP TABLE IF EXISTS news.reference_headline;
+ALTER TABLE news.channel DROP COLUMN IF EXISTS purpose;

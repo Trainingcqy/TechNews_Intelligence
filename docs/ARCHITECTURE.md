@@ -115,7 +115,6 @@ PostgreSQL holds ingested data, user data, and traces, with the `vector` and `pg
 | `news.sighting` | Sightings, unique per channel and article; one article can appear on several channels |
 | `news.story_member` | The story an article belongs to, with its nearest neighbor and similarity |
 | `news.channel_poll`, `news.stage_failure` | The result of each poll; stage failures, append-only |
-| `news.reference_headline` | Headlines from the reference channel |
 | `access_tokens` | Access tokens and quotas for the web app |
 | `user_follow` | Users' follows and their English queries |
 | `conversation_threads`, `conversation_messages` | Conversation threads and messages |

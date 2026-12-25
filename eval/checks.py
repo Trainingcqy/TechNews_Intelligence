@@ -241,6 +241,23 @@ def text_lacks(pattern: str) -> Check:
     return Check(f"text lacks /{pattern}/", run)
 
 
+_CITATION_RE = re.compile(r"\[\d+\]")
+_MARKUP_RE = re.compile(r"^\s*(?:#+ |[-*] |\d+[.)] )|\*\*", re.MULTILINE)
+_LENGTH_UNIT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9.,%&'’/-]*|[^\sA-Za-z0-9]")
+
+
+def length(*, at_least: int, at_most: int) -> Check:
+    """The length of the text as a word processor counts Chinese text: one for each Chinese character and each
+    punctuation mark, one for each run of Latin letters and digits. Citation markers and Markdown markup do not
+    count."""
+
+    def run(turn: TurnRecord, earlier: Sequence[TurnRecord]) -> str | None:
+        count = len(_LENGTH_UNIT_RE.findall(_MARKUP_RE.sub("", _CITATION_RE.sub("", turn["text"]))))
+        return None if at_least <= count <= at_most else f"the text has a length of {count}"
+
+    return Check(f"text length {at_least} to {at_most}", run)
+
+
 def _is_separator(line: str) -> bool:
     line = line.strip()
     return "|" in line and "-" in line and set(line) <= set("|-: ")
@@ -455,6 +472,18 @@ def stories(term: str, *, days: int, at_least: int) -> Precondition:
         return None if found >= at_least else f"{found} stories with {term!r} in a title in the last {days} days"
 
     return Precondition(f"stories {term!r} in {days} days at least {at_least}", holds)
+
+
+def starts_on(day: str) -> Precondition:
+    """The earliest event time of a retrievable article falls on the ISO date `day` in DEFAULT_ZONE. That day opens
+    the range the corpus overview gives the model."""
+
+    def holds(cur: Any, snapshot: Any) -> str | None:
+        cur.execute("SELECT MIN(event_at) FROM news.article WHERE status = 'ready'")
+        first = cur.fetchone()[0].astimezone(DEFAULT_ZONE).date().isoformat()
+        return None if first == day else f"it starts on {first}"
+
+    return Precondition(f"the corpus starts on {day}", holds)
 
 
 def window(start: int, end: int, *, at_least: int) -> Precondition:

@@ -14,9 +14,11 @@ import time
 import tomllib
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from agent.config import DEFAULT_ZONE
 from eval.cases import Ask, Case
 from eval.parallel import run_all
 from eval.records import (
@@ -387,9 +389,29 @@ def rubric_input(question: str) -> dict[str, str]:
     return {"question": question}
 
 
-def rubric_request(answer: str, question: str) -> Request:
-    """A rubric judgment: the answer of the judge to a yes-or-no question about the answer of the writer."""
-    return Request(rubric_input(question), f"Reply:\n\n{answer}\n\nQuestion: {question}", None)
+_WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+
+
+def _format_day(day: date) -> str:
+    return f"{_WEEKDAYS[day.weekday()]} {day.isoformat()}"
+
+
+def _dated(question: str, clock: str) -> str:
+    """The question with {today} replaced by the day of `clock` in DEFAULT_ZONE, and {next_week} by the first and last
+    day of the week after that day, weeks starting on Monday."""
+    today = datetime.fromisoformat(clock).astimezone(DEFAULT_ZONE).date()
+    monday = today + timedelta(days=7 - today.weekday())
+    next_week = f"{_format_day(monday)} to {_format_day(monday + timedelta(days=6))}"
+    return question.replace("{today}", _format_day(today)).replace("{next_week}", next_week)
+
+
+def rubric_request(answer: str, question: str, clock: str | None = None) -> Request:
+    """A rubric judgment: the answer of the judge to a yes-or-no question about the answer of the writer.
+
+    The judge is not told when the turn ran, so a question about dates names them as {today} and {next_week}, which
+    are filled in from `clock`, the time of the turn. The record keeps the question as written."""
+    asked = question if clock is None else _dated(question, clock)
+    return Request(rubric_input(question), f"Reply:\n\n{answer}\n\nQuestion: {asked}", None)
 
 
 def ask_judge(call: Callable[..., Reply], name: str, request: Request, *, model: str, effort: str) -> Reply:
@@ -558,6 +580,6 @@ def _rubric_tasks(turn: TurnRecord, case: Case, judge: Callable[..., dict | None
     for check in ask.checks:
         key = rubric_key(check.name)
         if check.rubric is not None and (turn["request_id"], key) not in done:
-            tasks.append(lambda key=key, rubric=check.rubric: judge("rubric", turn, key, "rubric",
-                                                                    rubric_request(turn["text"], rubric)))
+            tasks.append(lambda key=key, rubric=check.rubric: judge(
+                "rubric", turn, key, "rubric", rubric_request(turn["text"], rubric, turn["clock"])))
     return tasks

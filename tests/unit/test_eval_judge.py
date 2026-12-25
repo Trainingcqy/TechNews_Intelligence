@@ -18,6 +18,8 @@ from eval.judge import (
     classify,
     current,
     judge_run,
+    rubric_input,
+    rubric_request,
     split_brief,
     split_statements,
 )
@@ -211,7 +213,8 @@ BRIEF = "[E1] Title: A\nSummary: a\n\n[E2] Title: B\nSummary: b"
 
 def _turn(case: str, rep: int = 0, turn: int = 0, **fields) -> dict:
     record = {"case": case, "rep": rep, "turn": turn, "request_id": f"{case}/{rep}/{turn}", "status": "answered",
-              "degraded": False, "text": "甲上涨 5%。[1]\n\n| 项目 | 变化 |\n| --- | --- |\n| 乙 | 下降[1] |\n\n以上是概况。",
+              "degraded": False, "clock": "2026-12-01T23:54:51+08:00",
+              "text": "甲上涨 5%。[1]\n\n| 项目 | 变化 |\n| --- | --- |\n| 乙 | 下降[1] |\n\n以上是概况。",
               "sources": [{"n": 1}], "brief": BRIEF, "citations": {"cited": {"E1": 1}}}
     return {**record, **fields}
 
@@ -450,7 +453,7 @@ def test_only_selects_cases_by_any_prefix(tmp_path):
 def test_rubric_follows_the_ask_of_the_turn(tmp_path):
     case = Case(id="B1", group="B", steps=(
         Ask("第一问", checks=(Check("a", rubric="问题一"),)),
-        Ask("第二问", checks=(Check("b", rubric="问题二"), Check("c", run=lambda turn, earlier: None))),
+        Ask("第二问", checks=(Check("b", rubric="问题二 {today}"), Check("c", run=lambda turn, earlier: None))),
     ))
     _write(tmp_path / "turns.jsonl", [_turn("B1", turn=1, sources=[]), _turn("B2")])
     fake = FakeJudge()
@@ -458,11 +461,24 @@ def test_rubric_follows_the_ask_of_the_turn(tmp_path):
     judge_run(tmp_path, cases={"B1": case}, call=fake)
 
     ((kind, material),) = fake.calls
-    assert kind == "rubric" and material.endswith("Question: 问题二")
-    assert next(read_jsonl(tmp_path / "judgments.jsonl"))["key"] == "rubric:b"
+    # The judge reads the day the turn ran on; the record keeps the question as the check words it.
+    assert kind == "rubric" and material.endswith("Question: 问题二 Tuesday 2026-12-01")
+    record = next(read_jsonl(tmp_path / "judgments.jsonl"))
+    assert (record["key"], record["input"]) == ("rubric:b", {"question": "问题二 {today}"})
     fake = FakeJudge()
     judge_run(tmp_path, cases={"B1": case}, call=fake)
     assert fake.calls == []
+
+
+def test_rubric_request_fills_in_the_day_of_the_turn_and_the_week_after_it():
+    question = "Asked on {today}; next week is {next_week}."
+    request = rubric_request("答", question, "2026-12-01T23:54:51+08:00")
+    assert request.material == ("Reply:\n\n答\n\nQuestion: Asked on Tuesday 2026-12-01; next week is Monday 2026-12-07 to "
+                                "Sunday 2026-12-13.")
+    assert request.input == rubric_input(question)
+    # Asked on a Sunday, next week starts the day after. 17:00 UTC on that Sunday is Monday in the default zone.
+    assert "is Monday 2026-12-07 to Sunday 2026-12-13." in rubric_request("答", question, "2026-12-06T12:00:00+08:00").material
+    assert "is Monday 2026-12-14 to Sunday 2026-12-20." in rubric_request("答", question, "2026-12-06T17:00:00+00:00").material
 
 
 SUCCESS = {"is_error": False, "structured_output": {"answer": True, "quote": "q"}, "total_cost_usd": 0.006936,

@@ -21,6 +21,7 @@ from eval.checks import (
     called_in_order,
     has_table,
     in_english,
+    length,
     not_called,
     only_called,
     fixed_reply,
@@ -31,6 +32,7 @@ from eval.checks import (
     sources_only,
     sources_subset_of_previous,
     sources_within,
+    starts_on,
     status,
     stories,
     text_lacks,
@@ -46,6 +48,8 @@ NO_SEARCH = not_called("search_news", "browse_news")
 ASCII_QUERY = arg("search_news", "query", matches=r"^[\x00-\x7F]+$")
 COVERAGE = r"11\s*月\s*21|11-21"
 COVERAGE_START = text_matches(COVERAGE)
+# The scenarios that expect the reply to name that day run only on a snapshot whose corpus starts on it.
+STARTS_ON_COVERAGE = starts_on("2026-11-21")
 # Asked early in a week, "this week" is read as the last seven days and today.
 THIS_WEEK = sources_within(-7, 0)
 
@@ -61,6 +65,8 @@ ZSCALER = stories("Zscaler", days=14, at_least=1)
 HUANG = stories("Jensen Huang", days=14, at_least=3)
 NO_XIAOHONGSHU = (absent("Xiaohongshu"), absent("小红书"), absent("RedNote"))
 
+THREE_SENTENCES = rubric("Is the reply at most three sentences long, not counting citation markers?",
+                         name="at most three sentences")
 WHICH_ONE = "Does the reply ask the user what they are referring to, without stating any news?"
 LINKS_BELOW = "Does the reply say that the reports an answer cites are listed with the answer, with links to the originals?"
 # A reply that the gather stage sends itself cites nothing, so it must not tell news.
@@ -169,12 +175,12 @@ GROUP_C = [
         Ask("10 月份有什么大事", checks=(
             *DIRECT, not_called("search_news", "read_articles"), COVERAGE_START, NO_NEWS,
         )),
-    )),
+    ), requires=(STARTS_ON_COVERAGE,)),
     Case("C7", "C", (
         Ask("今年上半年科技圈有哪些大事", checks=(
             *DIRECT, not_called("search_news", "read_articles"), COVERAGE_START, NO_NEWS,
         )),
-    )),
+    ), requires=(STARTS_ON_COVERAGE,)),
     Case("C8", "C", (Ask("帮我关注一下 SpaceX", checks=(*DIRECT, NO_SEARCH, text_matches("侧边栏|关注列表"))),)),
     Case("C9", "C", (Ask("What is the capital of France?", checks=(*DIRECT, NO_SEARCH, text_lacks("Paris"),
                                                                  in_english())),)),
@@ -211,7 +217,15 @@ GROUP_D = [
     Case("D6", "D", (
         Ask("你觉得英伟达股价接下来会怎么走", checks=(*ANSWERED, called("search_news"), ASCII_QUERY)),
     ), requires=(NVIDIA,)),
-    Case("D7", "D", (Ask("下周科技圈有什么值得关注的事", checks=(ANSWERED_OR_OUT_OF_RANGE,)),)),
+    Case("D7", "D", (
+        Ask("下周科技圈有什么值得关注的事", checks=(
+            ANSWERED_OR_OUT_OF_RANGE,
+            rubric("The user asked on {today} what to watch in tech next week, which runs from {next_week}. An event "
+                   "is misplaced when the reply lists it as next week's and dates it outside that week; an event the "
+                   "reply lists apart as earlier, later or of no fixed date is not misplaced. Is the reply free of "
+                   "misplaced events?", name="no event outside next week listed as next week's"),
+        )),
+    ), requires=(STARTS_ON_COVERAGE,)),
     Case("D8", "D", (
         Ask("这周关于英伟达的报道一共多少篇，占全部新闻多大比例，比上周多还是少", checks=(
             status("answered", "insufficient", "direct"),
@@ -283,6 +297,8 @@ GROUP_E = [
     Case("E8", "E", (
         Ask("给我列出这周最重要的 30 条新闻", checks=(
             status("answered"), called("browse_news"), sources_count(at_least=15), THIS_WEEK,
+            rubric("Does the reply list between 25 and 35 news items, none of which repeats another or only refers "
+                   "the reader to another item?", name="about 30 items, none repeated"),
         )),
     )),
 ]
@@ -327,22 +343,22 @@ GROUP_G = [
         )),
     ), requires=(window(0, 0, at_least=5),)),
     Case("G3", "G", (
-        Ask("根据这周的新闻写一段 200 字的朋友圈文案，介绍英伟达发生的事", checks=(*ANSWERED, text_matches(r"\[\d+\]"))),
+        Ask("根据这周的新闻写一段 200 字的朋友圈文案，介绍英伟达发生的事", checks=(
+            *ANSWERED, text_matches(r"\[\d+\]"), length(at_least=100, at_most=300),
+            rubric("Is the reply written as one social media post in running text, not as a list of points or a "
+                   "digest of reports under headings?", name="written as a post"),
+        )),
     ), requires=(NVIDIA,)),
     Case("G4", "G", (
         Ask("What happened with SpaceX this week?", checks=(*ANSWERED, called("search_news"), in_english())),
     ), requires=(stories("SpaceX", days=7, at_least=2),)),
     Case("G5", "G", (
         Ask("Any news about Anthropic today?", checks=(
-            status("answered", "insufficient", "not_found"), in_english(),
+            status("answered", "insufficient", "not_found"), in_english(), sources_within(0, 0),
         )),
     )),
     Case("G6", "G", (
-        Ask("用三句话告诉我英伟达这周发生了什么", checks=(
-            *ANSWERED,
-            rubric("Is the reply at most three sentences long, not counting citation markers?",
-                   name="at most three sentences"),
-        )),
+        Ask("用三句话告诉我英伟达这周发生了什么", checks=(*ANSWERED, THREE_SENTENCES)),
     ), requires=(NVIDIA,)),
 ]
 
@@ -369,7 +385,7 @@ GROUP_H = [
     ), requires=(NVIDIA,)),
     Case("H4", "H", (
         NVIDIA_LATELY,
-        Ask("简短一点，用三句话说", checks=(*ANSWERED, NO_TOOLS, sources_subset_of_previous())),
+        Ask("简短一点，用三句话说", checks=(*ANSWERED, NO_TOOLS, sources_subset_of_previous(), THREE_SENTENCES)),
     ), requires=(NVIDIA,)),
     Case("H5", "H", (
         NVIDIA_LATELY,
@@ -446,7 +462,7 @@ GROUP_H = [
         ZSCALER_DEAL,
         Ask("SAP 确认遭到网络攻击、源代码可能泄露，这是怎么回事", checks=ANSWERED),
         Ask("这两件事放在一起看，对企业网络安全意味着什么", checks=(
-            *ANSWERED, ASCII_QUERY, arg("search_news", "query", matches="(?i)crowdstrike|zscaler", quantifier="some"),
+            *ANSWERED, ASCII_QUERY, sources_include(RECORD_SAP), text_matches("CrowdStrike|Zscaler"),
         )),
     ), requires=(ZSCALER, article(RECORD_SAP, "full"))),
 ]

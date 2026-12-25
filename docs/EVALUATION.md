@@ -66,11 +66,11 @@ Runner rules:
 
 ### Behavior regression suite
 
-Scenarios are written in `eval/behavior/scenarios.py`. Assertions are functions in `eval/checks.py` that take turn records and return a pass or the reason for failure. They cover status, tool calls and their arguments, sources, the wording and language of the body, and yes-or-no questions for the judge.
+Scenarios are written in `eval/behavior/scenarios.py`. Assertions are functions in `eval/checks.py` that take turn records and return a pass or the reason for failure. They cover status, tool calls and their arguments, sources, the wording, length, and language of the body, and yes-or-no questions for the judge.
 
 Every turn also has four global assertions: the body has no status line, URL, or evidence ID, and the answer contains Chinese when the question does.
 
-Scenarios that depend on snapshot content state a premise, such as an entity having no reports, which `validate` checks with SQL on the snapshot database. Scenarios whose premise fails are not run and do not enter the denominator.
+Scenarios that depend on snapshot content state a premise, such as an entity having no reports or the day the corpus starts on, which `validate` checks with SQL on the snapshot database. Scenarios whose premise fails are not run and do not enter the denominator.
 
 | Group | Request types | Scenarios |
 | --- | --- | --- |
@@ -158,6 +158,7 @@ Hits of the reference search and of the searches made during answering are cross
   - Statements without support, and statements with news facts but no citation, go to the second round, which checks them against all reports the synthesis model received.
   - When everything the first round reported as not found is found in the reports, the statement is `miscited`, split into uncited and wrong citation by whether the statement has a citation.
   - When some content is still not found or contradicts the reports, the statement is `unsupported`.
+- The judge is not told when the question was asked. A scenario's yes-or-no question about dates is written with `{today}` and `{next_week}`, which are replaced, when it is sent, by the day of the turn's clock and the first and last day of the following week; the judgment record keeps the question as written.
 - A judgment records what it judged and is invalidated when that no longer matches the current records, gold labels, or the yes-or-no question of its scenario; it is redone when the run resumes.
 
 ### Judge calibration
@@ -209,7 +210,7 @@ The baseline is the version before the fixes for the [issues found by the evalua
 
 ### Behavior regression suite
 
-80 scenarios, 5 runs each. The baseline has no H9 to H17, and D4 has no valid run in the baseline: its judge question changed to narrative order, which the baseline was never judged on. Comparisons with the baseline are therefore computed on the 70 shared scenarios. The baseline records were rejudged under the current assertions: A2 and C9, which ask in English, gained an assertion that the answer is in English.
+80 scenarios, 5 runs each. The baseline has no H9 to H17, and D4 has no valid run in the baseline: its judge question changed to narrative order, which the baseline was never judged on. Comparisons with the baseline are therefore computed on the 70 shared scenarios. The baseline records were rejudged under the current assertions: A2 and C9, which ask in English, gained an assertion that the answer is in English. H17, G3, G5, H4, D7, and E8 are the exception, and the table holds their results under the assertions these runs were judged with: H17 required the search query of its third question to name one of the companies, G3, H4, and G5 did not check the length, the number of sentences, or the dates of the sources, and D7 and E8 did not check the content.
 
 | Group | Current, 80 scenarios | Current, 70 shared scenarios | Baseline run 1 | Baseline run 2 |
 | --- | --- | --- | --- | --- |

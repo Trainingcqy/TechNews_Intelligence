@@ -109,6 +109,14 @@ def test_arg_requires_exactly_one_condition():
         checks.arg("s", "k", equals=1, quantifier="most")
 
 
+def test_length_counts_chinese_characters_and_latin_runs_without_markup():
+    # 英伟达 is 3, GPU 1, 涨 1, 5% 1, the full stop 1, OK 1; heading, list and bold marks and citation markers are none.
+    record = turn(text="## 英伟达\n\n- **GPU** 涨 5%。[1][2]\n- OK")
+    passes(checks.length(at_least=8, at_most=8), record)
+    assert "8" in fails(checks.length(at_least=9, at_most=20), record)
+    fails(checks.length(at_least=1, at_most=7), record)
+
+
 def test_sources_count():
     record = turn(sources=[source(n=1), source("https://b.com", n=2)])
     passes(checks.sources_count(at_least=2, at_most=2), record)
@@ -412,6 +420,13 @@ def test_window_covers_both_end_days_in_the_default_zone():
     start, stop = cur.calls[0]
     assert (start.isoformat(), stop.isoformat()) == ("2026-11-30T00:00:00+08:00", "2026-12-02T00:00:00+08:00")
     assert checks.window(-1, 0, at_least=2).holds(FakeCursor((2,)), snapshot) is None
+
+
+def test_starts_on_takes_the_day_in_the_default_zone():
+    # 16:30 UTC on 11-20 is 11-21 in the default zone.
+    first = datetime(2026, 11, 20, 16, 30, tzinfo=timezone.utc)
+    assert checks.starts_on("2026-11-21").holds(FakeCursor((first,)), None) is None
+    assert "2026-11-21" in checks.starts_on("2026-11-20").holds(FakeCursor((first,)), None)
 
 
 def test_term_preconditions_report_what_was_found():

@@ -45,27 +45,23 @@ history_by_chat: TTLCache[int, list[dict]] = TTLCache(
     maxsize=SESSION_CACHE_MAX_CHATS,
     ttl=SESSION_CACHE_TTL_SEC,
 )
-history_limit_by_chat: TTLCache[int, int] = TTLCache(
-    maxsize=SESSION_CACHE_MAX_CHATS,
-    ttl=SESSION_CACHE_TTL_SEC,
-)
 request_times_by_chat: TTLCache[int, list[float]] = TTLCache(
     maxsize=RATE_TRACK_MAX_CHATS,
     ttl=SESSION_CACHE_TTL_SEC,
 )
 
-MAX_HISTORY_TURNS = 20  # Keep only recent turns to cap context growth.
+# The model sees only the last AGENT_HISTORY_TURNS turns. The older ones let read_articles accept links the user sent.
+MAX_HISTORY_TURNS = 20
 
 # Turns of different chats run at once, those of one chat one after another.
 turn_slots = asyncio.Semaphore(4)
 turn_lock_by_chat: WeakValueDictionary[int, asyncio.Lock] = WeakValueDictionary()
 
 
-def _trim_history(history: list[dict], max_turns: int | None = None) -> list[dict]:
-    """Trim history by max turns (default: MAX_HISTORY_TURNS)."""
+def _trim_history(history: list[dict]) -> list[dict]:
+    """Keep the last MAX_HISTORY_TURNS turns."""
     # 每轮 = user + model 各一条，共2条
-    turns = max_turns if max_turns is not None else MAX_HISTORY_TURNS
-    max_messages = max(1, turns) * 2
+    max_messages = MAX_HISTORY_TURNS * 2
     if len(history) > max_messages:
         return history[-max_messages:]
     return history
@@ -337,7 +333,7 @@ async def menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "/menu - 查看命令菜单\n"
         "/whoami - 查看当前 Telegram 身份\n"
         "/status - 查看机器人状态（管理员）\n"
-        "/settings - 查看或修改当前设置（管理员）\n"
+        "/settings - 查看当前设置（管理员）\n"
         "/quota <token> - 查询 API Token 配额（管理员）\n"
         "/follow <检索词> - 添加关注项\n"
         "/unfollow <序号> - 删除关注项\n"
@@ -438,53 +434,18 @@ def _format_model(use: str) -> str:
     return f"{spec.provider} / {spec.model}，temperature {temperature}"
 
 
-_SETTINGS_USAGE = (
-    "用法：\n"
-    "/settings                    查看当前设置\n"
-    "/settings history <1-100>    设置历史轮数上限"
-)
-
-
 async def settings_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await _require_admin(update, "/settings", private_only=True):
         return
-    chat_id = update.effective_chat.id
-    arg = _extract_command_arg(update.message.text or "")
-    if not arg:
-        history_limit = history_limit_by_chat.get(chat_id, MAX_HISTORY_TURNS)
-        await update.message.reply_text(
-            "当前设置：\n"
-            f"- 运行时: Custom LangGraph Agent\n"
-            f"- 取证步数上限: {load_config().max_steps}\n"
-            f"- 取证模型: {_format_model('gather')}\n"
-            f"- 综合模型: {_format_model('final')}\n"
-            f"- 当前 chat 历史轮数上限: {history_limit}\n"
-            f"- 默认历史轮数上限: {MAX_HISTORY_TURNS}\n"
-            "- 消息格式: HTML（仅标题/分段综述加粗）\n\n"
-            + _SETTINGS_USAGE
-        )
-        return
-
-    name, *values = arg.split()
-    if name.lower() == "history":
-        await _history_setting_cmd(update, chat_id, values)
-        return
-    await update.message.reply_text("不支持的设置项。\n" + _SETTINGS_USAGE)
-
-
-async def _history_setting_cmd(update: Update, chat_id: int, values: list[str]) -> None:
-    if not values:
-        await update.message.reply_text("参数错误。\n" + _SETTINGS_USAGE)
-        return
-    try:
-        requested_turns = int(values[0])
-    except Exception:
-        await update.message.reply_text("history 需为整数。\n" + _SETTINGS_USAGE)
-        return
-    max_turns = max(1, min(100, requested_turns))
-    history_limit_by_chat[chat_id] = max_turns
-    history_by_chat[chat_id] = _trim_history(history_by_chat.get(chat_id, []), max_turns=max_turns)
-    await update.message.reply_text(f"已更新：当前 chat history = {max_turns}")
+    await update.message.reply_text(
+        "当前设置：\n"
+        f"- 运行时: Custom LangGraph Agent\n"
+        f"- 取证步数上限: {load_config().max_steps}\n"
+        f"- 取证模型: {_format_model('gather')}\n"
+        f"- 综合模型: {_format_model('final')}\n"
+        f"- 保存的历史轮数上限: {MAX_HISTORY_TURNS}\n"
+        "- 消息格式: HTML（仅标题/分段综述加粗）"
+    )
 
 
 async def quota_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -547,7 +508,6 @@ async def status_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     active_sessions = sum(1 for h in history_by_chat.values() if h)
     total_sessions = len(history_by_chat)
-    override_count = len(history_limit_by_chat)
     window = _rate_limit_window_sec()
     limit = _rate_limit_max_requests()
 
@@ -575,7 +535,6 @@ async def status_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         f"- final_model: {_format_model('final')}",
         f"- db: {'ok' if db_ok else 'error'}",
         f"- sessions(active/total): {active_sessions}/{total_sessions}",
-        f"- chat_history_overrides: {override_count}",
         f"- rate_limit: {limit} req / {window}s",
     ]
     if db_err:
@@ -624,8 +583,7 @@ async def _answer_in_place_of(placeholder, update: Update, user_text: str) -> No
     if history_by_chat.get(chat_id) is history:
         history.append(user_history_item(user_text))
         history.append(model_history_item(answer))
-        history_limit = history_limit_by_chat.get(chat_id, MAX_HISTORY_TURNS)
-        history_by_chat[chat_id] = _trim_history(history, max_turns=history_limit)
+        history_by_chat[chat_id] = _trim_history(history)
     try:
         await placeholder.delete()
     except Exception:
@@ -655,7 +613,7 @@ async def _post_init(app) -> None:
         BotCommand("menu", "查看命令菜单"),
         BotCommand("whoami", "查看当前身份"),
         BotCommand("status", "查看系统状态(管理员)"),
-        BotCommand("settings", "查看或修改当前设置"),
+        BotCommand("settings", "查看当前设置"),
         BotCommand("quota", "查询 token 配额(管理员)"),
         BotCommand("follow", "添加关注项"),
         BotCommand("unfollow", "删除关注项"),

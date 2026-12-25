@@ -30,7 +30,6 @@ def reset_bot_runtime_state(bot_mod):  # noqa: ANN001
     os.environ.update(env)
     bot_mod.request_times_by_chat.clear()
     bot_mod.history_by_chat.clear()
-    bot_mod.history_limit_by_chat.clear()
 
 
 class _FakeMessage:

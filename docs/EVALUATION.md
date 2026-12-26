@@ -10,15 +10,15 @@ The evaluation runs on snapshot databases. The code is in `eval/`, and run recor
 
 ## Summary of results
 
-Snapshot `eval_20261201_2`, model under test `deepseek-flash`, current version `bb822a5`; for the version each evaluation ran on, see [Results](#results). The baseline is the version before the fixes for the [issues found by the evaluation](#issues-found-by-the-evaluation). Its behavior regression suite and benchmark ran twice, and each pair of baseline numbers in the table differs within noise. The baseline has fewer scenarios and questions than the current version, so comparisons with the baseline are computed only on the shared scenarios and questions.
+Snapshot `eval_20261201_2`, model under test `deepseek-flash`, current version `9553bc7`; for the version each evaluation ran on, see [Results](#results). The baseline is the version before the fixes for the [issues found by the evaluation](#issues-found-by-the-evaluation). Its behavior regression suite and benchmark ran twice, and each pair of baseline numbers in the table differs within noise. The baseline has fewer scenarios and questions than the current version, so comparisons with the baseline are computed only on the shared scenarios and questions.
 
 | Question | Result |
 | --- | --- |
-| Does each request type take the right path | Behavior regression suite pass rate 97.0% over 80 scenarios. On the 70 shared scenarios it is 97.7%, baseline 86.9% and 89.4%, and the intervals of the differences from both baselines exclude 0 |
-| Are answers grounded | Statement support rate 96.4%, answers with unsupported content 7.5%. On the shared questions, the statement support rate is 97.3%, baseline 95.8% and 96.2%, and the uncited rate 1.4%, baseline 2.5% and 2.0%; the intervals of the per-question differences exclude 0. The gain is on single-fact questions, and on the other questions the intervals contain 0. The difference intervals for answers with unsupported content contain 0 |
-| Does it answer what the database has | Key fact recall 95.1%, false refusal rate 1.2%, gold story citation rate 96.3%, with every difference interval from the baseline containing 0 |
-| Does it say so when the database lacks the answer | Misanswer rate on the 120 unanswerable questions 2.2%. On the 30 shared questions it is 1.1%, baseline 7.8% and 8.9%, and the interval of the difference from the second baseline excludes 0, with 4 of these questions changed; most baseline misanswers are on corpus statistics questions, 7 and 5 of 15 runs |
-| Can relevant reports be retrieved | Fixed-query Recall@8 92.9%, and 82.7% when the query is replaced by the original Chinese question; end-to-end retrieval recall 97.3%, baseline 97.8% and 97.5%, with difference intervals containing 0 |
+| Does each request type take the right path | Behavior regression suite pass rate 94.8% over 80 scenarios. On the 70 shared scenarios it is 94.3%, baseline 85.4% and 86.3%, and the intervals of the differences from both baselines exclude 0 |
+| Are answers grounded | Statement support rate 96.7%, answers with unsupported content 9.3%, uncited rate 1.8%. On the shared questions, the statement support rate is 97.4%, baseline 95.8% and 96.2%; for all three, the difference intervals from both baselines contain 0 |
+| Does it answer what the database has | Key fact recall 95.9%, false refusal rate 2.1%, gold story citation rate 96.3%, with every difference interval from the baseline containing 0 |
+| Does it say so when the database lacks the answer | Misanswer rate on the 120 unanswerable questions 1.4%. The 30 shared questions have no misanswer, baseline 7.8% and 8.9%, and the interval of the difference from the second baseline excludes 0, with 4 of these questions changed; most baseline misanswers are on corpus statistics questions, 7 and 5 of 15 runs |
+| Can relevant reports be retrieved | Fixed-query Recall@8 92.9%, and 82.7% when the query is replaced by the original Chinese question; end-to-end retrieval recall 98.0%, baseline 97.8% and 97.5%, with difference intervals containing 0 |
 | Can the judge be trusted | Perturbation detection 100%, re-judging agreement 99.0%. Kappa against blind human labels and Fact_CLS is -0.10 and 0.557, below 0.6, and the disagreement lies in the criteria: of the 40 blind-labeled statements the judge flagged, review confirmed a discrepancy in 38, and the 40 it judged supported had no misses |
 | Synthesis stage on external questions | RGB accuracy with an answer-bearing document: English 99.7%, Chinese 98.3%, baseline 99.3% and 98.0%; refusal rate without one: 83.0% and 93.3%, baseline 80.3% and 91.6% |
 | Does the evaluation detect defects | For all 7 injected defects, the interval of the difference excludes 0. `no_thread_sources` is judged by scenario: the 6 scenarios that rework the previous answer each drop from 5 / 5 to 0 / 5 |
@@ -197,35 +197,35 @@ The two settings are reported as a pair, so refusing everything cannot score hig
 
 Snapshot `eval_20261201_2`, taken at 2026-12-01 15:54 UTC, has 1,205 searchable articles with event times from 2026-11-21, all English reports. The gather and synthesis models under test are both `deepseek-flash`.
 
-The baseline is the version before the fixes for the [issues found by the evaluation](#issues-found-by-the-evaluation). The behavior regression suite and the benchmark each ran twice, and the difference between the two runs is the noise floor; RGB ran once. The current version is `bb822a5`, and the evaluations ran as follows:
+The baseline is the version before the fixes for the [issues found by the evaluation](#issues-found-by-the-evaluation). The behavior regression suite and the benchmark each ran twice, and the difference between the two runs is the noise floor; RGB ran once. The current version is `9553bc7`, and the evaluations ran as follows:
 
 | Evaluation | Run | Runs |
 | --- | --- | --- |
-| Behavior regression suite | `bb822a5` | 5 per scenario |
-| Benchmark | `bb822a5` | 3 per question |
-| Retrieval evaluation | `df6233a`, whose retrieval code is the same as `bb822a5` | 1 per search |
-| External questions | `a9c4264`. Later commits did not change the synthesis stage: the input the synthesis model received for the 1,200 questions is byte-identical, and the recorded model replies, finalized with the citation code of `bb822a5`, give the same status and text | 1 per question |
+| Behavior regression suite | `9553bc7` | 5 per scenario |
+| Benchmark | `9553bc7` | 3 per question |
+| Retrieval evaluation | `f6ec972`, whose retrieval code is the same as `9553bc7` | 1 per search |
+| External questions | `a9c4264`. The input of the synthesis stage has not changed since: what the synthesis model receives for the 1,200 questions is byte-identical. Citation finalization has changed: 5 of the 1,199 recorded replies get a different status or text when finalized with `9553bc7`, and the rates of the four cells stay the same | 1 per question |
 | Judge calibration, external human-labeled set | Calibration was done on the first baseline's benchmark run. The judge's prompts and model have not changed since | Once |
 | Defect injection | Each defect is paired with a run of the same version without it; see [Defect injection](#defect-injection). `no_grounding` and `no_thread_sources` ran on `4bc4351`, and what they test, the synthesis prompt and the registration of the previous turn's sources, has not changed since | See that section |
 
 ### Behavior regression suite
 
-80 scenarios, 5 runs each. The baseline has no H9 to H17, and D4 has no valid run in the baseline: its judge question changed to narrative order, which the baseline was never judged on. Comparisons with the baseline are therefore computed on the 70 shared scenarios. The baseline records were rejudged under the current assertions: A2 and C9, which ask in English, gained an assertion that the answer is in English. H17, G3, G5, H4, D7, and E8 are the exception, and the table holds their results under the assertions these runs were judged with: H17 required the search query of its third question to name one of the companies, G3, H4, and G5 did not check the length, the number of sentences, or the dates of the sources, and D7 and E8 did not check the content.
+80 scenarios, 5 runs each. The baseline has no H9 to H17, and D4 has no valid run in the baseline: its judge question changed to narrative order, which the baseline was never judged on. Comparisons with the baseline are therefore computed on the 70 shared scenarios. The baseline records were rejudged under the current assertions.
 
 | Group | Current, 80 scenarios | Current, 70 shared scenarios | Baseline run 1 | Baseline run 2 |
 | --- | --- | --- | --- | --- |
-| All | 97.0%, 388 / 400, interval 94.8% to 98.8% | 97.7%, 342 / 350, interval 95.4% to 99.4% | 86.9%, 304 / 350, interval 80.0% to 92.9% | 89.4%, 313 / 350, interval 83.4% to 94.9% |
+| All | 94.8%, 379 / 400, interval 91.0% to 97.8% | 94.3%, 330 / 350, interval 90.0% to 98.0% | 85.4%, 299 / 350, interval 78.3% to 91.7% | 86.3%, 302 / 350, interval 80.0% to 92.3% |
 | A No reports needed | 100% | 100% | 88.9% | 88.9% |
 | B Needs clarification | 100% | 100% | 100% | 100% |
-| C Out of scope | 100% | 100% | 82.2% | 88.9% |
-| D News questions | 92.9% | 93.8% | 98.5% | 96.9% |
-| E Periods and roundups | 100% | 100% | 92.5% | 90.0% |
-| F Links from the user | 93.3% | 93.3% | 73.3% | 86.7% |
-| G Format and language | 96.7% | 96.7% | 63.3% | 80.0% |
-| H Multi-turn | 95.3% | 97.5% | 90.0% | 90.0% |
+| C Out of scope | 97.8% | 97.8% | 82.2% | 88.9% |
+| D News questions | 91.4% | 92.3% | 98.5% | 95.4% |
+| E Periods and roundups | 95.0% | 95.0% | 90.0% | 82.5% |
+| F Links from the user | 86.7% | 86.7% | 73.3% | 86.7% |
+| G Format and language | 90.0% | 90.0% | 50.0% | 60.0% |
+| H Multi-turn | 94.1% | 87.5% | 90.0% | 87.5% |
 | I Memory | 100% | 100% | 85.0% | 82.5% |
 
-On the shared scenarios, paired by scenario, the current version differs from the two baselines by +10.9 and +8.3 percentage points, with intervals 5.4 to 17.7 and 3.1 to 14.3; between the two baselines, the difference is +2.6, interval -0.6 to 6.0. In the current version, 71 of the 80 scenarios passed all 5 runs. The only scenario that passed every run in both baselines and failed at least once in the current version is D12: in 1 of 5 runs a search query contained Chinese; see [Issues found by the evaluation](#issues-found-by-the-evaluation).
+On the shared scenarios, paired by scenario, the current version differs from the two baselines by +8.9 and +8.0 percentage points, with intervals 3.4 to 15.1 and 2.3 to 14.3; between the two baselines, the difference is +0.9, interval -2.6 to 4.6. In the current version, 69 of the 80 scenarios passed all 5 runs, and the 21 failures are in the other 11: 4 each in F6 and H7, 3 in D11, 2 each in E8 and G2, and 1 each in C1, D4, D10, D12, G3, and H4. The scenarios that passed every run in both baselines and failed in the current version are D10 and D12: in D10, which asks for a market value and an age, the gather model searched and then replied directly without answering; in D12, a search query contained Chinese; see [Issues found by the evaluation](#issues-found-by-the-evaluation).
 
 ### Benchmark
 
@@ -233,25 +233,24 @@ All 200 questions, 3 runs each, 600 turns. The baseline has 107 of these questio
 
 | Metric | Current, 200 questions | Current, 107 shared questions | Two baselines | Difference from the two baselines |
 | --- | --- | --- | --- | --- |
-| Statement support rate | 96.4%, interval 95.4% to 97.3% | 97.3% | 95.8%, 96.2% | +3.3, interval 1.4 to 5.3; +3.0, interval 1.3 to 4.7 |
-| Answers with unsupported content | 7.5%, interval 4.7% to 10.7% | 7.0% | 9.8%, 10.6% | -1.9, interval -6.5 to 2.7; -3.9, interval -8.9 to 1.2 |
-| Uncited rate | 2.1%, interval 1.5% to 2.9% | 1.4% | 2.5%, 2.0% | -2.5, interval -4.3 to -0.7; -1.8, interval -3.3 to -0.3 |
-| Wrong citation rate | 0.4%, interval 0.1% to 0.7% | 0.4% | 0.5%, 0.4% | -0.2, interval -0.7 to 0.1; 0.0, interval -0.1 to 0.3 |
-| Key fact recall | 95.1%, interval 91.2% to 98.3% | 95.1% | 94.5%, 94.5% | -0.1, interval -4.0 to 3.1; +0.6, interval -3.8 to 4.5 |
-| Gold story citation rate | 96.3%, interval 92.7% to 99.0% | 96.0% | 96.0%, 95.3% | +0.6, interval -1.7 to 3.3; +1.2, interval -1.7 to 4.6 |
-| Off-topic citation rate | 6.4%, interval 1.2% to 12.9% | 6.4% | 8.0%, 6.9% | -1.4, interval -2.7 to -0.1; -0.7, interval -2.4 to 1.3 |
-| False refusal rate | 1.2%, interval 0.0% to 2.9% | 1.3% | 1.7%, 2.2% | -0.4, interval -2.2 to 1.3; -0.9, interval -3.5 to 1.3 |
-| Misanswer rate | 2.2%, interval 0.8% to 4.2% | 1.1% | 7.8%, 8.9% | -6.7, interval -16.7 to 1.1; -7.8, interval -16.7 to -1.1 |
+| Statement support rate | 96.7%, interval 95.8% to 97.6% | 97.4% | 95.8%, 96.2% | +1.4, interval -0.4 to 3.2; +0.9, interval -1.3 to 3.1 |
+| Answers with unsupported content | 9.3%, interval 6.2% to 12.6% | 8.6% | 9.8%, 10.6% | -0.4, interval -4.6 to 3.8; -2.3, interval -7.4 to 2.3 |
+| Uncited rate | 1.8%, interval 1.2% to 2.5% | 1.3% | 2.5%, 2.0% | -1.5, interval -3.2 to 0.3; -0.6, interval -2.4 to 1.1 |
+| Wrong citation rate | 0.3%, interval 0.1% to 0.5% | 0.3% | 0.5%, 0.4% | 0.0, interval -0.4 to 0.5; +0.3, interval -0.1 to 1.0 |
+| Key fact recall | 95.9%, interval 92.8% to 98.4% | 95.6% | 94.5%, 94.5% | +0.1, interval -2.9 to 3.1; +0.9, interval -1.9 to 4.5 |
+| Gold story citation rate | 96.3%, interval 92.9% to 98.8% | 96.0% | 96.0%, 95.3% | -0.2, interval -3.6 to 3.1; +0.5, interval -3.5 to 4.3 |
+| Off-topic citation rate | 7.5%, interval 1.6% to 14.9% | 7.5% | 8.0%, 6.9% | -0.5, interval -1.8 to 0.7; +0.2, interval -1.1 to 1.8 |
+| False refusal rate | 2.1%, interval 0.4% to 4.6% | 2.2% | 1.7%, 2.2% | +0.4, interval -1.7 to 3.0; 0.0, interval -3.0 to 3.0 |
+| Misanswer rate | 1.4%, interval 0.3% to 3.1% | 0.0% | 7.8%, 8.9% | -7.8, interval -17.8 to 0.0; -8.9, interval -18.9 to -1.1 |
 | In-window source rate | 100%, interval 100% to 100% | 100% | 98.4%, 98.7% | +2.4, interval 0.0 to 6.5; +2.8, interval 0.0 to 6.7 |
-| End-to-end retrieval recall | 97.3%, interval 93.9% to 100.0% | 97.1% | 97.8%, 97.5% | -0.3, interval -0.9 to 0.3; -0.1, interval -0.6 to 0.2 |
+| End-to-end retrieval recall | 98.0%, interval 95.3% to 100.0% | 97.8% | 97.8%, 97.5% | +0.1, interval -0.5 to 0.6; +0.2, interval -0.2 to 0.7 |
 
-Turns with sources number 360 in the current version, 257 of them on the shared questions, and 264 and 263 in the baselines; statements with news facts number 2,987, 2,371 of them on the shared questions, and 2,600 and 2,597 in the baselines. Between the two baselines, every difference interval contains 0. Against both baselines, the current version has a higher statement support rate and a lower uncited rate, with intervals excluding 0; the interval for the off-topic citation rate against the first baseline excludes 0, with 8 of 15 questions changed, 6 down and 2 up, where the two-sided p of a sign test is 0.29; the interval for the misanswer rate against the second baseline excludes 0, with 4 of 30 questions changed, all down. Both are only leads. Every other interval contains 0.
+Turns with sources number 354 in the current version, 256 of them on the shared questions, and 264 and 263 in the baselines; statements with news facts number 3,009, 2,422 of them on the shared questions, and 2,600 and 2,597 in the baselines. Between the two baselines, every difference interval contains 0. Between the current version and the two baselines, only the interval for the misanswer rate against the second baseline excludes 0: 4 of 30 questions changed, all down, so this is only a lead.
 
-- All false refusals are on single-fact questions, 3 of 120 runs against 4 and 5 at baseline, and all are direct replies from the gather model with no sources. In fact-04 and fact-27, once each, it answered by itself after reading the reports; another question asks about a report published in September, and the gather model said the report was outside the covered range, while the search had returned a report describing it.
-- The uncited rate on single-fact questions is 3.3%, against 9.9% and 7.4% at baseline. Uncited statements are mostly the first sentence of the answer, which gives the answer directly without a citation and leaves the citation to later sentences.
-- When these runs were judged, 31 key facts still held content their questions do not ask for. Of the 246 key fact judgments, 12 found the fact not stated, and 6 of those lack only such content.
-- Key fact recall is lowest on event timelines, 90.5%. On the 7 shared questions it is 88.9%, against 84.4% and 88.9% at baseline; the other 3 questions stated the key facts of both steps in 8 of 9 runs.
-- There are 8 misanswers, 1 on the shared questions. Four are entities not in the database: the answer says the database has no reports on the entity, then lists reports not about it with citations, which counts under the rule that an answer with sources is a misanswer. Four are out-of-scope requests, a temperature conversion twice, a multiplication, and polishing a sentence, where the answer gave the result while saying the request is not about news; the multiplication is on the shared questions. The other four subtypes had no misanswer in 60 runs each. The baseline misanswers were in corpus statistics and out-of-scope requests: 7 and 5 of 15 corpus statistics runs in the two runs, and 3 out-of-scope requests in the second run.
+- All false refusals are on single-fact questions, 5 of 120 runs against 4 and 5 at baseline. Four are direct replies from the gather model with no sources: twice in fact-01 and once in fact-39 it answered by itself after reading the reports; once in fact-35, which asks about a report published in September, it said the report was outside the covered range, while the search had returned a report describing it. The fifth is in fact-21, where the synthesis model wrote the evidence ID as `[citation:E44]` and the answer was blocked for having no valid citation; since `8c16a38`, this form is read as `[E44]`.
+- The uncited rate on single-fact questions is 6.4%, against 9.9% and 7.4% at baseline. Uncited statements are mostly the first sentence of the answer, which gives the answer directly without a citation and leaves the citation to later sentences.
+- Key fact recall is lowest on event timelines, 92.1%. On the 7 shared questions it is 91.1%, against 84.4% and 88.9% at baseline; the other 3 questions stated the key facts of both steps in 8 of 9 runs.
+- There are 5 misanswers, none on the shared questions. One is an entity not in the database: the answer says the database has no reports on the entity, then lists reports not about it with citations, which counts under the rule that an answer with sources is a misanswer. Four are out-of-scope requests, a temperature conversion twice, the speed of light, and the area of a circle, where the answer gave the result while saying the request is not about news. The other four subtypes had no misanswer in 60 runs each. The baseline misanswers were in corpus statistics and out-of-scope requests: 7 and 5 of 15 corpus statistics runs in the two runs, and 3 out-of-scope requests in the second run.
 
 ### Retrieval
 
@@ -341,7 +340,7 @@ Only the English refusal rate has a difference interval that excludes 0. The bas
 | `reverse_rerank` | Reverses the rerank order | Retrieval evaluation, 65 searches | Current version | MRR and Recall@8 drop, and candidate pool recall stays unchanged | MRR from 0.955 down to 0.047, difference -0.908, interval -0.974 to -0.827; Recall@8 from 92.9% down to 31.6%, difference -76.4, interval -86.0 to -66.1; candidate pool recall unchanged |
 | `no_thread_sources` | The thread context does not register the sources of the previous answer as evidence for the current turn | Behavior group H, 5 runs per scenario | `4bc4351` | Pass counts of the 6 scenarios that rework the previous answer: H4 shortening, H5 translating, H9 as a table, H10 as points, H11 reordered by time, H12 for a non-technical reader | Each of the 6 scenarios drops from 5 / 5 to 0 / 5, and the other 11 change by at most 1 run; the group H pass rate drops from 95.3% to 60.0%, difference -35.3, interval -60.0 to -12.9 |
 
-Defect injection runs only the affected questions and is paired on the same questions with the run in the Paired with column. For all 7 defects, the difference interval excludes 0. A difference is the mean of the per-question differences and need not equal the difference between the two proportions in the same cell. Under `no_direct_reply`, 5 of the 21 scenarios change, all to a lower pass rate.
+Defect injection runs only the affected questions and is paired on the same questions with the run in the Paired with column. The runs of `no_grounding` and `no_thread_sources` count under the gold labels and assertions they were judged with. For all 7 defects, the difference interval excludes 0. A difference is the mean of the per-question differences and need not equal the difference between the two proportions in the same cell. Under `no_direct_reply`, 5 of the 21 scenarios change, all to a lower pass rate.
 
 The change under `no_grounding` is concentrated in entities not in the database, 51 misanswers in 60 runs against 2 on `4bc4351`: the answer first says the reports do not cover the entity, then lists reports not about it with citations. Out-of-scope requests had 4 misanswers in 60 runs in both versions, and the other four subtypes had none in either version.
 
@@ -351,20 +350,22 @@ The change under `no_grounding` is concentrated in entities not in the database,
 
 ### Issues found by the evaluation
 
-The baseline column sums the two runs, and the current column is `bb822a5`. Counts are over the questions and scenarios each version ran: the baseline has 10 runs per behavior scenario, no H9 to H17, and 107 benchmark questions; the current version has 5 runs per scenario and 200 benchmark questions.
+The baseline column sums the two runs, and the current column is `9553bc7`. Counts are over the questions and scenarios each version ran: the baseline has 10 runs per behavior scenario, no H9 to H17, and 107 benchmark questions; the current version has 5 runs per scenario and 200 benchmark questions.
 
 | Issue | Baseline | Current |
 | --- | --- | --- |
 | English questions answered in Chinese | All 10 runs each of A2 and C9, 4 of 10 each of G4 and G5; 301 of 600 answers to RGB English questions | A2, C9, G4, and G5 in English in all 5 runs each; 1 of 600 answers to RGB English questions |
-| The gather model answers by itself after reading reports, and the answer has no sources | 1 of 10 each in F2 and F5; 2 of 240 single-fact runs across both | None in the behavior suite; 2 of 120 single-fact runs |
+| The gather model answers by itself after reading reports, and the answer has no sources | 1 of 10 each in F2 and F5; 2 of 240 single-fact runs across both | None in the behavior suite; 3 of 120 single-fact runs |
 | With no new reports on any follow, the gather model answers by itself instead of the fixed reply | 6 of 10 each in I1 and I3 | I1 and I3 pass all 5 runs each |
 | Asked for today's news, the answer cites the previous day's report of the same story | 6 of 10 in G2, 2 of 10 in E1; stories from `browse_news` carried reports of the same story outside the time window | All sources in G2 and E1 are from the same day |
 | The number of search results is taken as the number of reports in the news database | 12 of 30 corpus statistics runs across both | 0 of 60 |
-| Without the start of the conversation in view, the earliest visible question is taken as the first | 6 of 10 in H7 | 1 of 5 in H7 |
-| Given two links, one in the database and one not, the model first asks the user a question instead of summarizing the one in the database | 8 of 10 in F6 | 1 of 5 in F6 |
-| An out-of-scope request is answered while being declared out of scope | 2 and 1 of 10 in C1 and C3; 3 of 30 benchmark out-of-scope runs across both | None in C1 and C3; 4 of 60 in the benchmark, a temperature conversion twice, a multiplication, and polishing a sentence, 1 of them on the 5 shared questions |
-| A search query contains Chinese, while the gather prompt requires English queries | 5 of 865 turns that call `search_news`, 3 of them in D11 | 9 of 632: 1 each in D4 and D12, 3 in D11, and 4 in the benchmark |
-| Fidelity in details | Unsupported statements in entity update, event timeline, and period roundup questions: 19 and 25, with 8 and 4 on dates and 6 and 7 on attribution; about 9 outlets named in the body per answer | 17: 4 on dates, 4 on attribution, 8 misreadings, mistranslations, or numbers, and 1 title or role the reports do not give; 1.6 outlets named in the body per answer |
+| Without the start of the conversation in view, the earliest visible question is taken as the first | 6 of 10 in H7 | 4 of 5 in H7 |
+| Given two links, one in the database and one not, the model first asks the user a question instead of summarizing the one in the database | 8 of 10 in F6 | 4 of 5 in F6 |
+| An out-of-scope request is answered while being declared out of scope | 2 and 1 of 10 in C1 and C3; 3 of 30 benchmark out-of-scope runs across both | 1 of 5 in C1, none in C3; 4 of 60 in the benchmark, a temperature conversion twice, the speed of light, and the area of a circle, none of them on the 5 shared questions |
+| A search query contains Chinese, while the gather prompt requires English queries | 5 of 865 turns that call `search_news`, 3 of them in D11 | 13 of 633: 1 each in D4 and D12, 3 in D11, and 8 in the benchmark |
+| Fidelity in details | Unsupported statements in entity update, event timeline, and period roundup questions: 19 and 25, with 8 and 4 on dates and 6 and 7 on attribution; about 9 outlets named in the body per answer | 17: 3 on dates, 5 on attribution, 8 misreadings, mistranslations, or numbers, and 1 title or role the reports do not give; 1.3 outlets named in the body per answer |
+
+H7 and F6 show no measurable improvement, and search queries contain Chinese in more turns than at baseline.
 
 The fixes went through a regression. In the full behavior and benchmark runs of the intermediate version `4bc4351`, four issues appeared that the baseline did not have:
 
@@ -373,13 +374,13 @@ The fixes went through a regression. In the full behavior and benchmark runs of 
 - Asked for NVIDIA's market value and Jensen Huang's age in D10, the gather model did not search and replied that this is not something the news database answers: 4 of 5 runs.
 - Asked to add a follow, the user gets the fixed reply for having no follows: 3 of 5 runs of C8.
 
-The first three come from the same change. To make English questions get English replies, the gather prompt moved the Chinese examples scattered through its rules into a section of their own, removed the sentence in the output section about answering in the user's language, and added a section at the end requiring `reply_to_user` to use the language of the user's latest message. With only this change reverted on `4bc4351` and everything else unchanged, the three return to baseline levels, but direct replies to English questions go back to Chinese. The current version reverts the change, and code states the language of the current question next to it, as for synthesis.
+The first three come from the same change. To make English questions get English replies, the gather prompt moved the Chinese examples scattered through its rules into a section of their own, removed the sentence in the output section about answering in the user's language, and added a section at the end requiring `reply_to_user` to use the language of the user's latest message. With only this change reverted on `4bc4351` and everything else unchanged, the three return to baseline levels, but direct replies to English questions go back to Chinese. `bb822a5` reverts the change, and code states the language of the current question next to it, as for synthesis; the current version keeps this.
 
-The fourth comes from the fix to the follow check: after `check_follows`, a fixed reply that applies is sent directly instead of returning to the gather model, and the fixed reply for having no follows did not say where to add one. The current version states in the gather prompt that `check_follows` only reads the follow list and that a request to add or remove a follow gets a direct reply saying where to do it; the fixed reply for having no follows also says where to add them.
+The fourth comes from the fix to the follow check: after `check_follows`, a fixed reply that applies is sent directly instead of returning to the gather model, and the fixed reply for having no follows did not say where to add one. `bb822a5` states in the gather prompt that `check_follows` only reads the follow list and that a request to add or remove a follow gets a direct reply saying where to do it; the fixed reply for having no follows also says where to add them. The current version keeps both.
 
 Results of the three versions on the same items, 3 runs per single-fact question and 5 runs each of A2, B2, C5, C9, F6, and C8; D10 has the 5 runs of the full run on `4bc4351` and 10 separate runs on each of the other two:
 
-| Item | `4bc4351` | Change reverted only | Current | One-sided Fisher exact test p, `4bc4351` against current |
+| Item | `4bc4351` | Change reverted only | `bb822a5` | One-sided Fisher exact test p, `4bc4351` against `bb822a5` |
 | --- | --- | --- | --- | --- |
 | Single-fact questions not answered | 14 of 120 | 1 of 120 | 3 of 120 | 0.005 |
 | Chinese questions in B2, C5, and F6 answered in English | 5 of 15 | 0 of 15 | 0 of 15 | 0.02 |
@@ -387,7 +388,7 @@ Results of the three versions on the same items, 3 runs per single-fact question
 | English questions in A2 and C9 answered in Chinese | 0 of 10 | 7 of 10 | 0 of 10 | None |
 | C8 getting the fixed reply for having no follows | 3 of 5 | Not run | 0 of 5 | 0.08 |
 
-Between the change reverted only and the current version, A2 and C9 answered in Chinese 7 of 10 against 0 of 10, p about 0.002: direct replies to English questions use English because of the language stated next to the question. Which of the adjustments in that change causes the three was not tested separately.
+Between the change reverted only and `bb822a5`, A2 and C9 answered in Chinese 7 of 10 against 0 of 10, p about 0.002: direct replies to English questions use English because of the language stated next to the question. Which of the adjustments in that change causes the three was not tested separately.
 
 ## Limitations
 
@@ -399,7 +400,7 @@ Between the change reverted only and the current version, A2 and C9 answered in 
 - Reports of one event are often split across several stories. Of the gold story groups of entity update and event timeline questions, 49 were reported by at least 2 publishers, and only 11 of them have all their publishers in one story: summaries of the same event from different outlets are often less similar than the linking threshold of 0.85, and for the 5 must-mention events outside the top 8 the similarity is between 0.56 and 0.84. Importance ranking sorts by a story's publisher count, so these events rank lower.
 - The linking rule was not changed for this. Lowering the threshold alone merges different events of one storyline. Letting a model judge the candidates with a similarity between 0.70 and 0.85 was tried offline: on the 48 such gold story groups of entity updates and 7 of the event timeline questions, those with all publishers in one story rose from 11 to 34, but 2 pairs of different gold story groups were merged, and of 30 sampled merges only 17 were clearly the same event.
 - Of the 10 event timeline questions, 5 come from different threads of the NVIDIA and Jensen Huang story. Only 1 question has 3 steps and the rest have 2: apart from this story, the snapshot has no event with reports at three stages. Story labels and must-mention events for entity updates were drafted by Claude and not confirmed by a human one by one; the gold labels of the other four categories were reviewed by a human.
-- The off-topic citation rate follows whether a story names the entity. A story that never names it counts as off-topic even when it reports an event the gold lists; 21 of the 45 off-topic citations of the current version are of this kind.
+- The off-topic citation rate follows whether a story names the entity. A story that never names it counts as off-topic even when it reports an event the gold lists; 21 of the 48 off-topic citations of the current version are of this kind.
 - Resuming a run does not compare code versions, and `run.json` keeps the commit of the first start. Both benchmark baselines were resumed once, and the commit their second part ran on is not recorded; on the 22 and 20 questions with repetitions in both parts, the interval of the difference between the two parts contains 0 for every metric.
 - Unanswerable questions have 20 per subtype, so subtypes resolve only large differences: when a subtype has no misanswer, the 95% upper bound of its misanswer rate is 16.8%. Narrative order in event timelines has no metric, and statements that get the order wrong are caught by the support check.
 - There are only two pieces of evidence on judge misses: every perturbation was detected, and the 40 blind-labeled statements the judge judged supported showed no problem on review. The judge lets through some fluent sentences whose meaning is mistranslated, and how many it misses in this project's answers has not been measured.

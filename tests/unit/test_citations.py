@@ -284,6 +284,30 @@ def test_finalize_keeps_a_name_that_looks_like_an_id(given_in: str) -> None:
     assert [source.url for source in answer.sources] == ["https://a.com/1", "https://b.com/3"]
 
 
+@pytest.mark.parametrize(
+    ("question", "body", "expected"),
+    [
+        ("有什么新闻", "8 亿参数，收购额 43.9 亿美元，估值 780 亿美元 [E1]。",
+         "80 亿参数，收购额 439 亿美元，估值 7800 亿美元 [1]。"),
+        # The report gives both $7 billion and $700 million.
+        ("融资多少", "融资 7 亿美元，估值 70 亿美元 [E1]。", "融资 7 亿美元，估值 70 亿美元 [1]。"),
+        ("收购额是 43.9 亿美元吗", "是 439 亿美元，不是 43.9 亿美元 [E1]。", "是 439 亿美元，不是 43.9 亿美元 [1]。"),
+        # Only a report that this line does not cite says 6 billion.
+        ("有什么新闻", "营收 6 亿美元 [E1]。\n另一家见 [E3]。", "营收 6 亿美元 [1]。\n另一家见 [2]。"),
+    ],
+)
+def test_finalize_corrects_billions_written_as_yi(question: str, body: str, expected: str) -> None:
+    registry = _registry()
+    registry.get("E1").article = replace(
+        ARTICLE, summary="An 8-billion-parameter model. The $43.9 billion deal. Worth up to US$780bn. "
+                         "It raised $700m at a $7 billion valuation.")
+    registry.get("E3").article = replace(registry.get("E3").article, summary="Revenue was $6 billion.")
+
+    answer, _ = finalize_answer(f"STATUS: answered\n{body}", registry, question)
+
+    assert answer.text == expected
+
+
 def test_finalize_without_valid_citation_is_blocked_in_question_language() -> None:
     answer, _ = finalize_answer("STATUS: answered\nConclusion [E2].", _registry(), "What happened?")
     assert (answer.status, answer.text, answer.sources, answer.error_code) == (

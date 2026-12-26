@@ -69,6 +69,12 @@ _WIDE_BRACKET_RE = re.compile(r"［(E\d{1,3}(?:\s*[,，、]\s*E\d{1,3})*)］")
 # DeepSeek's search prompt has the model cite as [citation:X]; now and then it writes an evidence id that way.
 _PREFIXED_ID_RE = re.compile(r"\[citation:(E\d{1,3})\]")
 EID_MARKER_RE = re.compile(r"\[E\d{1,3}(?:\s*[,，、]\s*E\d{1,3})*\]")
+# A number counted in 亿, which is 100 million.
+_YI_RE = re.compile(r"(?<![\d.,])(\d[\d,]*(?:\.\d+)?)(?=\s*亿)")
+_AMOUNT_RE = re.compile(
+    r"(?<![\d.,])(\d[\d,]*(?:\.\d+)?)[\s-]*(trillion|billion|million|tn|bn|mn|[tbm])?(?![a-z])", re.IGNORECASE
+)
+_UNIT_BY_INITIAL = {"": 1, "m": 10**6, "b": 10**9, "t": 10**12}
 # Deletions leave a placeholder so that the cleanup at the end of resolve_citations touches only the spots
 # where something was removed, never brackets or spacing the model wrote itself.
 _DELETED = "\x00"
@@ -145,10 +151,12 @@ def words_like_ids(*texts: str) -> frozenset[str]:
     return frozenset(match.group(0) for text in texts for match in EID_RE.finditer(text))
 
 
+def _report_text(evidence: Evidence) -> str:
+    return "\n".join((evidence.article.title, evidence.article.summary, evidence.fulltext or ""))
+
+
 def _given_words(question: str, registry: EvidenceRegistry) -> frozenset[str]:
-    texts = [question.upper()]
-    for evidence in registry.items():
-        texts += [evidence.article.title, evidence.article.summary, evidence.fulltext or ""]
+    texts = [question.upper(), *map(_report_text, registry.items())]
     texts += [*registry.follows_without_news, *(name for names in registry.follows_by_eid.values() for name in names)]
     return words_like_ids(*texts)
 
@@ -190,6 +198,38 @@ def resolve_citations(body: str, registry: EvidenceRegistry,
     return text, sources, check
 
 
+def _amounts(text: str) -> list[tuple[float, int]]:
+    """The numbers in a text, each with the value of the unit after it."""
+    return [(float(digits.replace(",", "")), _UNIT_BY_INITIAL[unit[:1].lower()])
+            for digits, unit in _AMOUNT_RE.findall(text)]
+
+
+def _only_in_billions(number: float, amounts: list[tuple[float, int]]) -> bool:
+    """Whether the amounts give this number in billions and give nothing close to this number of 亿."""
+    stated = number * 10**8
+    return (number, 10**9) in amounts and not any(abs(n * unit - stated) <= 0.05 * stated for n, unit in amounts)
+
+
+def _correct_billions(text: str, cited: tuple[tuple[str, int], ...], registry: EvidenceRegistry, question: str) -> str:
+    """The writer at times turns "8 billion" into 8 亿, which is 800 million. A number in 亿 is multiplied by ten when
+    the reports cited on its line give it in billions and give nothing close to what it says. A number that the
+    question gives in 亿 is left alone: the answer may repeat it to say that it is wrong."""
+    amounts_by_number = {number: _amounts(_report_text(registry.get(eid))) for eid, number in cited}
+    asked = _YI_RE.findall(question)
+
+    def correct(match: re.Match[str], amounts: list[tuple[float, int]]) -> str:
+        number = float(match.group(1).replace(",", ""))
+        if match.group(1) in asked or not _only_in_billions(number, amounts):
+            return match.group(0)
+        return f"{number * 10:.10g}"
+
+    lines = []
+    for line in text.split("\n"):
+        amounts = [amount for n in NUMERIC_CITATION_RE.findall(line) for amount in amounts_by_number.get(int(n), [])]
+        lines.append(_YI_RE.sub(lambda match: correct(match, amounts), line))
+    return "\n".join(lines)
+
+
 def finalize_answer(raw: str, registry: EvidenceRegistry, question: str) -> tuple[Answer, CitationCheck]:
     language = reply_language(question)
     if not raw.strip():
@@ -197,7 +237,7 @@ def finalize_answer(raw: str, registry: EvidenceRegistry, question: str) -> tupl
     status, body = split_status(raw)
     text, sources, check = resolve_citations(strip_emoji(body), registry, _given_words(question, registry))
     check = replace(check, status_line=status)
-    text = text.strip()
+    text = _correct_billions(text, check.cited, registry, question).strip()
     if status == "insufficient":
         if not text:
             return Answer(status="error", text=ERROR_TEXT[language], error_code="empty_synthesis"), check

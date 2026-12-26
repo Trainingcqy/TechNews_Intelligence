@@ -420,6 +420,21 @@ def test_argument_error_then_model_corrects(turn):
     assert r.events == [UNDERSTANDING, Progress("正在分析结果"), SEARCHING, FOUND, WRITING]
 
 
+@pytest.mark.parametrize("beside", [[("c1", "search_news", {"query": "Gemini"})], []])
+def test_arguments_that_are_not_json_are_rejected_and_the_model_corrects(turn, beside):
+    unparsed = {"name": "search_news", "args": '{"query": "Genie 4", "days": 7', "id": "c2", "error": "not JSON"}
+    broken = AIMessage(content="", tool_calls=_calls(*beside).tool_calls, invalid_tool_calls=[unparsed])
+    r = turn([broken, _calls(("c3", "search_news", {"query": "Genie 4"})), DONE], [ANSWERED])
+
+    assert r.answer.status == "answered"
+    sent = next(m for m in r.gather.calls[1] if isinstance(m, AIMessage))
+    results = [m for m in r.gather.calls[1] if isinstance(m, ToolMessage)]
+    # The provider refuses a request in which a call of the assistant message has no tool message.
+    sent_ids = [call["id"] for call in [*sent.tool_calls, *sent.invalid_tool_calls]]
+    assert sent_ids == [m.tool_call_id for m in results] == [*(call_id for call_id, _, _ in beside), "c2"]
+    assert results[-1].content.startswith(nodes.UNPARSED_ARGS_TEXT)
+
+
 def test_each_step_result_ends_with_the_remaining_budget(turn):
     r = turn([_search("Genie 4"), _calls(("c2", "read_articles", {"ids": ["E1"]})), DONE], [ANSWERED],
              config=AgentConfig(max_steps=3))

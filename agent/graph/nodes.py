@@ -43,6 +43,8 @@ from common.urls import extract_urls, url_key
 from .state import TurnRuntime
 
 CALL_LIMIT_TEXT = "This step exceeded its call limit; this call was not run."
+UNPARSED_ARGS = "unparsed_arguments"
+UNPARSED_ARGS_TEXT = "Invalid arguments: the arguments are not valid JSON."
 # The gather model writes this word alone to hand the turn over to synthesis.
 DONE = "DONE"
 
@@ -136,7 +138,14 @@ def _open_step_and_ask(runtime: TurnRuntime, messages: list[BaseMessage], step_i
     # The step stays open until collect has registered this step's evidence.
     runtime.step_span = start_span("step", attributes={"step": step_index + 1})
     with within(runtime.step_span):
-        return call_with_tools(runtime.models[0], messages, tool_schemas())
+        reply = call_with_tools(runtime.models[0], messages, tool_schemas())
+    if not reply.invalid_tool_calls:
+        return reply
+    # A call whose arguments are not JSON is left out of tool_calls, yet the client sends it back, and the provider
+    # refuses a request in which a call has no tool message. As a call that holds its argument text, it is rejected.
+    unparsed = [{"type": "tool_call", "id": call["id"], "name": call["name"], "args": {UNPARSED_ARGS: call["args"]}}
+                for call in reply.invalid_tool_calls]
+    return reply.model_copy(update={"tool_calls": [*reply.tool_calls, *unparsed], "invalid_tool_calls": []})
 
 
 def _is_done_beside_reply(text: str, reply_check_by_index: dict[int, str | ToolOutcome]) -> bool:
@@ -179,6 +188,8 @@ def _prepare_step_call(runtime: TurnRuntime, index: int, call: dict,
                        reply_check_by_index: dict[int, str | ToolOutcome]) -> PreparedCall | ToolOutcome:
     if index >= runtime.config.max_calls_per_step:
         return reject(index, call["id"], call["name"], CALL_LIMIT_TEXT, "call_limit")
+    if UNPARSED_ARGS in call["args"]:
+        return reject(index, call["id"], call["name"], UNPARSED_ARGS_TEXT, "invalid_args")
     # A reply_to_user call left here is invalid, and check_reply has rejected it.
     return reply_check_by_index.get(index) or prepare_call(index, call, state=runtime.tool_state, config=runtime.config)
 

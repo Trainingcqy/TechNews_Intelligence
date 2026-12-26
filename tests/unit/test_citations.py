@@ -246,7 +246,8 @@ def test_finalize_insufficient_does_not_need_citations() -> None:
     assert (check.status_line, check.removed_eids) == ("insufficient", ("E9",))
 
 
-@pytest.mark.parametrize("raw, status_line", [("STATUS: answered\n结论 [E3] 😀", "answered"), ("结论 [E3] 😀", None)])
+@pytest.mark.parametrize("raw, status_line", [("STATUS: answered\n结论 [E3] 😀", "answered"), ("结论 [E3] 😀", None),
+                                              ("STATUS: answered\n结论 [citation:E3][citation:E9] 😀", "answered")])
 def test_finalize_answered_with_valid_citation(raw: str, status_line: str | None) -> None:
     answer, check = finalize_answer(raw, _registry(), "问题")
     assert (answer.status, answer.text) == ("answered", "结论 [1]")

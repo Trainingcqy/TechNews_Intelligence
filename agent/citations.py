@@ -66,6 +66,8 @@ NUMERIC_CITATION_RE = re.compile(r"\[(\d{1,3})\]")
 _EID_LIST_RE = re.compile(r"\[(E\d{1,3}(?:\s*[,，、]\s*E\d{1,3})+)\]")
 EID_RE = re.compile(r"\[E(\d{1,3})\]|(?<![A-Za-z0-9_\[])E(\d{1,3})(?![A-Za-z0-9_\]-])")
 _WIDE_BRACKET_RE = re.compile(r"［(E\d{1,3}(?:\s*[,，、]\s*E\d{1,3})*)］")
+# DeepSeek's search prompt has the model cite as [citation:X]; now and then it writes an evidence id that way.
+_PREFIXED_ID_RE = re.compile(r"\[citation:(E\d{1,3})\]")
 EID_MARKER_RE = re.compile(r"\[E\d{1,3}(?:\s*[,，、]\s*E\d{1,3})*\]")
 # Deletions leave a placeholder so that the cleanup at the end of resolve_citations touches only the spots
 # where something was removed, never brackets or spacing the model wrote itself.
@@ -154,7 +156,8 @@ def _given_words(question: str, registry: EvidenceRegistry) -> frozenset[str]:
 def resolve_citations(body: str, registry: EvidenceRegistry,
                       words: frozenset[str] = frozenset()) -> tuple[str, tuple[Source, ...], CitationCheck]:
     """words are the bare ids that are names in what the writer was given; they stay as they are."""
-    text, removed_numeric = NUMERIC_CITATION_RE.subn(_DELETED, _WIDE_BRACKET_RE.sub(r"[\1]", body))
+    body = _PREFIXED_ID_RE.sub(r"[\1]", _WIDE_BRACKET_RE.sub(r"[\1]", body))
+    text, removed_numeric = NUMERIC_CITATION_RE.subn(_DELETED, body)
     text = _EID_LIST_RE.sub(lambda m: "".join(f"[{eid.strip()}]" for eid in re.split(r"[,，、]", m.group(1))), text)
     text, removed_urls = URL_RE.subn(_DELETED, text)
 

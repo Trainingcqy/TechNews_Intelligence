@@ -19,11 +19,10 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
       - name: Deploy via SSH
-        uses: appleboy/ssh-action@v1.0.3
+        # The image that appleboy/ssh-action@v1.0.3 runs, drone-ssh 1.7.3. It receives the SSH key, so it is named by its
+        # digest: the tag of the action and the image tag in its Dockerfile can both be moved to other code.
+        uses: docker://ghcr.io/appleboy/drone-ssh@sha256:179cbd253771007f2ebcaf7a3860afe059207351de1f3378efafac93bd310158
         with:
           host: ${{ secrets.SSH_HOST }}
           username: ${{ secrets.SSH_USER }}

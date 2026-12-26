@@ -60,11 +60,31 @@ def test_reader_is_asked_for_json_and_the_suggested_option_is_tried_once(recorde
     ]
     _run(store.FetchItem(7, "https://www.theverge.com/kagi", "Kagi launches an email service"))
     first, second = recorded["requests"]
-    assert first["Accept"] == "application/json" and "X-Timeout" not in first
+    assert first["Accept"] == "application/json" and "X-Timeout" not in first and "X-Target-Selector" not in first
     assert second["X-Timeout"] == "30"
     (success,) = recorded["success"]
     assert success["body"].startswith("full article") and success["title"] is None
     assert success["body_level"] == "full"
+
+
+def test_ars_technica_is_read_by_selector_and_the_suggested_option_keeps_it(recorded):
+    recorded["responses"] += [
+        _reader("partial page " * 40, warning="This page maybe not yet fully loaded, consider explicitly specify a timeout."),
+        _reader("full article " * 80),
+    ]
+    _run(store.FetchItem(7, "https://arstechnica.com/gadgets/2026/12/kagi/", "Kagi launches an email service"))
+    first, second = recorded["requests"]
+    assert first["X-Target-Selector"] == second["X-Target-Selector"] == ".post-content"
+    assert second["X-Timeout"] == "30"
+
+
+def test_page_without_the_selected_elements_is_read_whole(recorded):
+    recorded["responses"] += [_reader(""), _reader("full article " * 80)]
+    _run(store.FetchItem(7, "https://arstechnica.com/gadgets/2026/12/kagi/", "Kagi launches an email service"))
+    first, second = recorded["requests"]
+    assert "X-Target-Selector" in first and "X-Target-Selector" not in second
+    (success,) = recorded["success"]
+    assert success["body"].startswith("full article") and recorded["failure"] == []
 
 
 def test_free_part_of_a_paywalled_article_is_an_excerpt(recorded):

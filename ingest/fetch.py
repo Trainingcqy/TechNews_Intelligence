@@ -12,11 +12,15 @@ from ingest.config import IngestConfig
 from ingest.discover.sitemap import placeholder_title
 from ingest.models import ReaderResult
 from ingest.reader import parse_reader_response
+from common.urls import host_of
 
 logger = logging.getLogger(__name__)
 
 READER_URL = "https://r.jina.ai/"
 _DETAIL_BODY_CHARS = 500
+# Sites that split an article among sibling elements, of which Reader at times returns only the later ones, and the
+# selector that takes them all.
+_TARGET_SELECTORS = {"arstechnica.com": ".post-content"}
 
 _IMAGE_RE = re.compile(r"!\[.*?\]\(.*?\)")
 _LINK_RE = re.compile(r"\[([^\]]+)\]\(http.*?\)")
@@ -47,14 +51,25 @@ def _read(item: store.FetchItem, config: IngestConfig, expected_title: str | Non
     return response, parse_reader_response(response.status, text, url=item.url, expected_title=expected_title)
 
 
+def _read_article(item: store.FetchItem, config: IngestConfig,
+                  expected_title: str | None) -> tuple[http.HttpResponse, ReaderResult]:
+    selector = _TARGET_SELECTORS.get(host_of(item.url))
+    # A page without the selected elements gives no article, so it is then read whole.
+    for headers in ([{"X-Target-Selector": selector}, {}] if selector else [{}]):
+        response, result = _read(item, config, expected_title, headers)
+        if result.retry_headers:
+            # Reader suggested an option, such as waiting longer for a page that had not finished loading.
+            response, result = _read(item, config, expected_title, {**headers, **result.retry_headers})
+        if result.ok:
+            break
+    return response, result
+
+
 def _fetch(item: store.FetchItem, transaction: store.Transaction, config: IngestConfig) -> None:
     # A sitemap entry has only a placeholder title, so there is no title to compare with the page.
     expected_title = None if item.title == placeholder_title(item.url) else item.title
     try:
-        response, result = _read(item, config, expected_title, {})
-        if result.retry_headers:
-            # Reader suggested an option, such as waiting longer for a page that had not finished loading.
-            response, result = _read(item, config, expected_title, result.retry_headers)
+        response, result = _read_article(item, config, expected_title)
     except http.TransportError as exc:
         with transaction() as cur:
             store.record_failure(cur, item.article_id, "fetch", exc.kind, str(exc), config)

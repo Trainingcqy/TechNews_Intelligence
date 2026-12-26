@@ -1129,6 +1129,7 @@ body {
     padding: 10px 18px;
     border-radius: 24px;
     background: var(--user-bubble);
+    white-space: pre-wrap;
 }
 
 /* Markdown rendering inside agent messages */
@@ -1192,6 +1193,30 @@ body {
     border-radius: 8px;
     overflow-x: auto;
     margin: 8px 0;
+}
+
+/* A table wider than the answer scrolls sideways. The minimum width keeps a long column from squeezing a short one to a
+   character per line; it shrinks with the screen, so that four or five columns still fit a phone. */
+.msg-content table {
+    display: block;
+    overflow-x: auto;
+    border-collapse: collapse;
+    margin: 8px 0;
+}
+
+.msg-content th,
+.msg-content td {
+    min-width: min(6em, 12vw);
+    padding: 6px 12px 6px 0;
+    border-bottom: 1px solid var(--border-color);
+    text-align: left;
+    vertical-align: top;
+}
+
+.msg-content blockquote {
+    margin: 8px 0;
+    padding-left: 12px;
+    border-left: 3px solid var(--border-color);
 }
 
 .msg-content hr {
